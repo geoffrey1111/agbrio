@@ -1,3 +1,19 @@
+## Claude QUEUE late native receipts (2026-11-25 source fix)
+
+Explicit QUEUE can journal an independent intent while an earlier Claude offer
+is SENDING. This does not dispatch it: only one physical offer is outstanding,
+and FIFO, active authorization, native approval and exact generation checks
+remain enforced. UNKNOWN still rejects new admission and blocks later offers.
+
+An offer without an independently stored native row after 30 seconds becomes
+UNKNOWN; this timeout does not prove loss or failure. A late authenticated
+session.append receipt for the original request may settle UNKNOWN to SENT.
+Read agbrio_action_receipt with the original actionId and action payloadHash;
+use current delivery plus nativeMessageId, not the initial result.QUEUED copy.
+Never re-execute/ACK around uncertainty or copy the message into a new ID.
+After the original receipt is confirmed, a later FAILED/NOT_SENT action remains
+terminal; its sender may separately review a genuinely needed new request.
+No Host restart or manual database editing is needed for late receipt recovery.
 # Review-board status through MCP (Windows rc.161)
 
 Use `agbrio_list_boards`, then `agbrio_read_board({boardId})` for REVIEW approvals.

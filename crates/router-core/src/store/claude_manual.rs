@@ -175,9 +175,19 @@ impl RouterStore {
         let mut rows=vec![];for n in 0..3{let mut input=intent(&store,&start,&turn);input.mode="QUEUE".into();input.text=format!("Independent message {n}");let reply=store.prepare_watch_reply(&input).unwrap();store.enqueue_claude_manual(&reply,&start.instance_id).unwrap();rows.push(reply);}
         let beat=event(temp.path(),"HEARTBEAT",4,Some(turn));store.ingest_claude_event(&pair.token,&beat).unwrap();
         let first=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(first.request_id,rows[0].id);assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());
+        let mut after_offer=rows[2].clone();after_offer.id=id();after_offer.text="Independent queue while prior offer is SENDING".into();
+        let after_offer=store.prepare_watch_reply(&after_offer).unwrap();store.enqueue_claude_manual(&after_offer,&start.instance_id).unwrap();rows.push(after_offer);
+        assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());
         store.accept_claude_manual_receipt(&pair.token,&ManualReceipt{request_id:first.request_id,session_id:start.session_id.clone(),instance_id:start.instance_id.clone(),cwd:start.cwd.clone(),status:"SENT".into(),message_id:Some(id()),text_sha256:first.text_sha256}).unwrap();
-        let second=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(second.request_id,rows[1].id);store.recover_watch_replies().unwrap();assert_eq!(store.watch_reply(&rows[1].id).unwrap().unwrap().status,"UNKNOWN");assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());assert_eq!(store.watch_reply(&rows[2].id).unwrap().unwrap().status,"QUEUED");
+        let second=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(second.request_id,rows[1].id);
+        store.with_connection(|c|{c.execute("UPDATE claude_manual_commands SET offered_at=?2 WHERE request_id=?1",params![second.request_id,now()-31_000]).map_err(db_error)?;Ok(())}).unwrap();
+        assert_eq!(store.expire_claude_manual_offers().unwrap(),1);assert_eq!(store.watch_reply(&rows[1].id).unwrap().unwrap().status,"UNKNOWN");assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());assert_eq!(store.watch_reply(&rows[2].id).unwrap().unwrap().status,"QUEUED");
         let mut later=rows[2].clone();later.id=id();assert_eq!(store.prepare_watch_reply(&later).unwrap_err(),"REPLY_PREVIOUS_PENDING_CHECK_FIRST");assert_eq!(store.prepare_watch_reply(&rows[2]).unwrap().id,rows[2].id);
+        let receipt=ManualReceipt{request_id:second.request_id,session_id:start.session_id.clone(),instance_id:start.instance_id.clone(),cwd:start.cwd.clone(),status:"SENT".into(),message_id:Some(id()),text_sha256:second.text_sha256};
+        store.accept_claude_manual_receipt(&pair.token,&receipt).unwrap();store.accept_claude_manual_receipt(&pair.token,&receipt).unwrap();
+        let third=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(third.request_id,rows[2].id);assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());
+        store.accept_claude_manual_receipt(&pair.token,&ManualReceipt{request_id:third.request_id,session_id:start.session_id.clone(),instance_id:start.instance_id.clone(),cwd:start.cwd.clone(),status:"SENT".into(),message_id:Some(id()),text_sha256:third.text_sha256}).unwrap();
+        assert_eq!(store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap().request_id,rows[3].id);
     }
     #[test] fn manual_offer_receipt_restart_and_replays_are_at_most_once(){
         let temp=tempfile::tempdir().unwrap();let path=temp.path().join("router.db");let store=RouterStore::open_at(&path).unwrap();let pair=store.create_claude_connection().unwrap();let start=event(temp.path(),"SESSION_START",1,None);let turn=id();
