@@ -360,3 +360,6 @@ MCP连接可读写获授权的Codex对话，但不等于Claude原生通知组件
 ## 资源告警过期保护
 
 插件0.1.17对自身持久资源记录做2分钟采样期限校验，包括原生提示真正进入处理前的门。过期只回报失效，不重发；未知的历史发送保留原回执边界。该门不阻止用户直接输入、手机用户回复或Codex任务通知。更新插件缓存后，还需在原会话空闲执行 `/reload-plugins`；查看真实心跳版本，不以安装包/缓存版本代替已加载证明。已在线连接可能被复用，点击连接不等于升级了插件缓存；使用Claude插件管理的更新操作或官方 `claude plugin update agbrio-bridge@agbrio-observation --scope user`。
+
+## 2026-11-26 owner default: queue all new Claude messages
+Desktop/PWA replies and new reviewed MCP/CLI SEND_CHAT intents use QUEUE automatically, including idle targets. read_chat.sendContext advertises mode QUEUE and queueRequested true. Legacy caller AUTO/SEND is normalized before the review/hash is created. Existing receipts and approved payloads are immutable; no uncertain request is resubmitted. The Host offers one native prompt only when the original conversation allows it; it never aborts/steers an active Claude turn. Native approvals, quota failure and UNKNOWN remain fences. Bridge/native task notices retain their existing guarded between-turn paths; no business replay or live installation is performed.

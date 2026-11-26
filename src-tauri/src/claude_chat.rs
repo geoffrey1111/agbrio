@@ -95,6 +95,10 @@ fn command_with_assistant(core:&RouterCore,c:ChatCommand,assistant:bool)->Result
             let session=crate::claude_code::observed_session(core,native_id(&thread_id)?,Some(&w.cwd))?;
             if generation!=w.generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}
             if !matches!(mode.as_str(),"SEND"|"QUEUE")||options.model.is_some()||options.effort.is_some(){return Err("CLAUDE_REPLY_OPTIONS_UNSUPPORTED".into());}
+            // Owner policy: new manual replies always wait for the current turn.
+            // Existing identities and already reviewed assistant payloads stay immutable.
+            let prior=core.store.watch_reply(&id)?;
+            let (mode,queue_requested)=if !assistant&&prior.as_ref().is_none_or(|r|r.mode=="QUEUE"){("QUEUE".to_string(),true)}else{(mode,queue_requested)};
             let text=crate::watch_chat::claude_attachment_text(&w,&text,&options)?;
             let input=WatchReply{id,thread_id,cwd:w.cwd,generation,source_sequence,expected_turn_id,mode,text,options:serde_json::to_value(options).map_err(|_|"CLAUDE_RESPONSE_INVALID")?,payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
             // A duplicate ID checks the exact payload and returns its old receipt;

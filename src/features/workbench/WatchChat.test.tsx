@@ -112,7 +112,7 @@ it('does not turn pinch zoom into keyboard height and keeps the draft on dismiss
  expect(shell.style.getPropertyValue('--aiwr-chat-height')).toBe('844px');expect(input).toHaveValue('保留草稿');
  expect(shell.dataset.keyboard).toBe('false');
 });
-it('a quiet Claude sender retains the draft and only queues after an explicit choice',async()=>{
+it('a Claude sender defaults to queue without exposing guidance or requiring a mode choice',async()=>{
  const native={...original,threadId:'claude_code:10000000-0000-4000-8000-000000000001'};
  const chat={...state,provider:'CLAUDE_CODE' as const,inputReady:false,watch:{...state.watch,threadId:native.threadId}};
  let queued:WatchReply|undefined;
@@ -123,8 +123,8 @@ it('a quiet Claude sender retains the draft and only queues after an explicit ch
  render(<WatchChat original={native} api={{state:async()=>({...chat,replies:queued?[queued]:[]}),command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
  expect(screen.queryByText(/回复会先排队/)).toBeNull();
  fireEvent.change(screen.getByRole('textbox'),{target:{value:'Owner approved actual reply'}});
- await screen.findByText('发送连接尚未就绪，可选择排队');
- expect(screen.getByRole('button',{name:'调整当前任务'})).toBeDisabled();expect(command.mock.calls.filter(([c])=>c.action==='SEND')).toHaveLength(0);fireEvent.click(screen.getByRole('button',{name:'排队'}));fireEvent.click(screen.getByRole('button',{name:'排队，完成后发送'}));
+ await screen.findByRole('button',{name:'排队，完成后发送'});
+ expect(screen.queryByRole('button',{name:'引导'})).toBeNull();expect(command.mock.calls.filter(([c])=>c.action==='SEND')).toHaveLength(0);fireEvent.click(screen.getByRole('button',{name:'排队，完成后发送'}));
  await screen.findByRole('button',{name:'已排队'});expect(screen.getAllByRole('button',{name:'已排队'})).toHaveLength(1);expect(screen.queryByText(/请先处理这条回复/)).toBeNull();
  expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({threadId:native.threadId,text:'Owner approved actual reply'});
  expect(screen.getByRole('textbox')).toHaveValue('');
@@ -145,9 +145,9 @@ it('Claude uses the exact original session and inherited settings without acknow
  const realMatchMedia=window.matchMedia;const phoneMedia=vi.spyOn(window,'matchMedia').mockImplementation(query=>({...realMatchMedia(query),matches:query.includes('max-width:760px')}));fireEvent.click(screen.getByRole('button',{name:'＋ 附件'}));expect(screen.getByText('最多 4 个附件，每个 10 MB，总计 40 MB。上传后可移除，发送时才交给这个对话。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'照片或截图'}));phoneMedia.mockRestore();
  fireEvent.change(view.container.querySelector('input[type=file]')!,{target:{files:[new File(['png'],'phone.png',{type:'image/png'})]}});await screen.findByRole('button',{name:'移除 phone.png'});
  fireEvent.change(screen.getByRole('textbox'),{target:{value:'Actual requested text'}});
- await waitFor(()=>expect(screen.getByRole('button',{name:'发送回复'})).toBeEnabled());
- fireEvent.click(screen.getByRole('button',{name:'发送回复'}));
- await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({threadId:native.threadId,text:'Actual requested text',mode:'SEND',options:{model:null,effort:null,attachments:['10000000-0000-4000-8000-000000000099']}}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'排队，完成后发送'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button',{name:'排队，完成后发送'}));
+ await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({threadId:native.threadId,text:'Actual requested text',mode:'QUEUE',queueRequested:true,options:{model:null,effort:null,attachments:['10000000-0000-4000-8000-000000000099']}}));
  expect(screen.queryByRole('button',{name:'知道了'})).not.toBeInTheDocument();
  await waitFor(()=>expect(screen.getAllByText('Actual requested text')).toHaveLength(1));
  expect(view.container.querySelector('.v4-chat-attachments')).not.toHaveAttribute('open');expect(view.container.querySelector('.v4-chat-attachments')).toHaveTextContent('D:/fixture/attachment.png');

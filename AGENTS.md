@@ -42,3 +42,5 @@ not native caller attestation or implicit creator-zone inference. No transfers,
 manager appointments, cross-grant creations or scope changes through that path.
 AGY terminal metadata uses existing deduplicated TURN_RESULT notice receipts;
 UNKNOWN never proves completion and never triggers a duplicate notification.
+
+Owner decision 2026-11-26: all new ordinary messages to Claude default to QUEUE, including desktop/PWA and reviewed MCP/CLI sends. Normalize new delegated payloads before review; preserve existing request payloads/receipts. Wait for the original turn without interrupt/steer; retain permission, generation, grant and UNKNOWN fences. No live Host/plugin maintenance is authorized by this policy change.

@@ -18,6 +18,7 @@ fn reviewed_claude_text_roundtrip_uses_one_native_offer_and_independent_receipt(
  let read=call("agbrio_read_chat",json!({"threadId":thread})).unwrap();assert_eq!(read["sendCapabilities"]["text"],true);assert_eq!(read["sendContext"]["generation"],watch.generation);assert!(read["history"]["messages"].is_array());
  let input=json!({"threadId":thread,"generation":watch.generation,"text":"Authorized fixture message","mode":"AUTO"});
  let action=call("agbrio_prepare_action",json!({"requestId":"fixture-send","operation":"SEND_CHAT","input":input})).unwrap();
+ assert_eq!(action["input"]["mode"],"QUEUE");assert_eq!(action["input"]["queueRequested"],true);
  let review=json!({"actionId":action["id"],"expectedHash":action["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Authorized fixture message to the exact manager"});
  assert_eq!(call("agbrio_execute_action",review.clone()).unwrap()["status"],"APPLIED");assert_eq!(call("agbrio_execute_action",review).unwrap()["status"],"APPLIED");
  let reference=json!({"actionId":action["id"],"expectedHash":action["payloadHash"]});

@@ -30,5 +30,5 @@ mod tests;
 pub(crate) fn read(core:&RouterCore,thread:String,cursor:Option<String>)->Result<Value,String>{
  let state=crate::claude_chat::state(core,&thread)?;
  let history=crate::claude_chat::command(core,ChatCommand::History{thread_id:thread.clone(),cursor})?;
- Ok(json!({"state":state,"history":history,"sendContext":{"threadId":thread,"generation":state["watch"]["generation"],"sourceSequence":null,"mode":"AUTO","expectedTurnId":state["watch"]["snapshot"]["turnId"]},"sendCapabilities":{"text":true,"steer":false,"queueRequiresExplicitRequest":true,"nativeApprovalBypass":false}}))
+ Ok(json!({"state":state,"history":history,"sendContext":{"threadId":thread,"generation":state["watch"]["generation"],"sourceSequence":null,"mode":"QUEUE","queueRequested":true,"expectedTurnId":state["watch"]["snapshot"]["turnId"]},"sendCapabilities":{"text":true,"steer":false,"queueRequiresExplicitRequest":false,"defaultMode":"QUEUE","nativeApprovalBypass":false}}))
 }

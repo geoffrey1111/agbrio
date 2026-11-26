@@ -56,8 +56,10 @@ pub(crate) fn normalize(input:&mut router_core::store::assistant_actions::Action
  let op=decode(&input.operation,input.input.clone())?;
  match op {
   Operation::CreateChat{provider,directory,..}=>input.input["directory"]=json!(if provider=="PI"{crate::pi::application::normalize_directory(&directory)?}else{create_directory(&directory)?}),
-  Operation::SendChat{mode,queue_requested,..}=>{
-   if !queue_requested&&matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"){input.input["mode"]=json!("AUTO");}
+  Operation::SendChat{thread_id,mode,queue_requested,..}=>{
+   if thread_id.starts_with(router_core::store::claude_manual::PREFIX)&&matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"){
+    input.input["mode"]=json!("QUEUE");input.input["queueRequested"]=json!(true);
+   }else if !queue_requested&&matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"){input.input["mode"]=json!("AUTO");}
   },_=>{}
  }Ok(())
 }
