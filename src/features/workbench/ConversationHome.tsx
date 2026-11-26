@@ -135,17 +135,16 @@ export function ConversationHome({onOpenManagement,selectedKey,bridges,activity,
    const [tone,state]=parentTone(watch,tree,failureDismissed,now);
    const at=Math.max(messageTime(watch.lastMessageAt),...pi.map(c=>messageTime(c.lastMessageAt)));
    return{key:`w:${watch.threadId}`,kind:"WATCH",title:watch.label,meta:`${threadProviderLabel(watch.threadId)}${watch.cwd?` · ${folder(watch.cwd)}`:""}`,source:threadProviderLabel(watch.threadId),preview:failureDismissed?"":messagePreview(watch.snapshot.text),at,tone,state,unread:false,newResult:watch.unreadResult===true&&!seen(watch.threadId,watch.lastMessageAt),tree,watch};});
-  const rank={run:0,wait:1,done:2};
-  return [...b,...w].sort((x,y)=>rank[x.tone]-rank[y.tone]||y.at-x.at||(x.key<y.key?-1:x.key>y.key?1:0));
+  return [...b,...w].sort((x,y)=>y.at-x.at||(x.key<y.key?-1:x.key>y.key?1:0));
  },[bridges,activity,activityClock,watches,isDismissed,seen,now]);
  const counts={run:rows.filter(r=>r.tone==="run").length};
  const q=query.trim().toLocaleLowerCase().replace(/^codex:\/\/threads\//,'');
  const childHit=(r:Row)=>Boolean(q&&r.tree&&[...r.tree.active,...r.tree.ended].some(e=>e.title.toLocaleLowerCase().includes(q)));
  const visible=rows.filter(r=>(filter==="ALL"||filter==="RUN"&&r.tone==="run"||filter===r.kind)&&(!q||`${r.title} ${r.meta} ${r.watch?.threadId??''} ${r.watch?.cwd??''}`.toLocaleLowerCase().includes(q)||childHit(r)));
- const quietIds=new Set(watches.filter(w=>isQuietWatch(w)).map(w=>w.threadId));
+ const quietIds=new Set(watches.filter(w=>isQuietWatch(w,now)).map(w=>w.threadId));
  const quiet=!q?visible.filter(r=>r.tone==="done"&&r.watch&&quietIds.has(r.watch.threadId)):[];
  const collapsed=new Set(quiet.map(r=>r.key));
- const active=visible.filter(r=>r.tone!=="done"),rest=visible.filter(r=>r.tone==="done"&&!collapsed.has(r.key));
+ const recent=visible.filter(r=>!collapsed.has(r.key));
  const [quietError,setQuietError]=useState<string|null>(null);
  async function showQuiet(w:CodexWatch){if(!watchApi?.show)return;setQuietError(null);try{await watchApi.show(w.threadId);}catch(e){setQuietError(watchStartError(e));}}
  const openWatch=(w:CodexWatch,target?:WatchOpenTarget)=>{if(!target?.childId){markResultSeen(w.threadId,w.lastMessageAt);
@@ -172,7 +171,7 @@ export function ConversationHome({onOpenManagement,selectedKey,bridges,activity,
  {watchReadFailed&&<p role="status" className="v4-meta">{uiText("对话状态未更新，正在自动重试。")}</p>}
   <label className="v6-search"><Search size={16} aria-hidden/><input type="search" aria-label={uiText("搜索对话、子对话或项目")} placeholder={uiText("搜索对话、子对话或项目")} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label={uiText("清除搜索")} onClick={()=>setQuery("")}><X size={16}/></button>}</label>
   <LayoutGroup id="v6-chips"><div className="v6-chips" role="group" aria-label={uiText("筛选")}>{chips.map(([id,label,n])=><motion.button key={id} type="button" whileTap={{scale:.92}} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{filter===id&&<motion.span className="v6-chip-fill" layoutId="v6-chip-fill" transition={spring}/>}<span>{label}{n?<b>{n}</b>:null}</span></motion.button>)}</div></LayoutGroup>
-  {visible.length>0&&<div className="v6-list"><AnimatePresence>{[...active.map(item),...(rest.length?[<motion.small layout="position" key="section" className="v6-section">{active.length?uiText("其他"):uiText("最近")}</motion.small>]:[]),...rest.map(item)]}</AnimatePresence></div>}
+  {recent.length>0&&<div className="v6-list"><AnimatePresence>{recent.map(item)}</AnimatePresence></div>}
   {quiet.length>0&&<details className="v6-quiet-watches"><summary>{uiText("较早的对话")} <span>{quiet.length}</span></summary><p>{uiText("三天未更新的对话收在这里，仍会继续监听。有新进展或手动移回最近后重新显示。")}</p><div className="v6-list">{quiet.map(r=><div className="v6-quiet-item" key={r.key}>{item(r)}{watchApi?.show&&<button type="button" className="v6-quiet-restore" aria-label={uiText("移回最近：{0}",r.title)} onClick={()=>void showQuiet(r.watch!)}>{uiText("移回最近")}</button>}</div>)}</div>{quietError&&<p role="alert">{quietError}</p>}</details>}
   {!visible.length&&<div className="v6-empty">{rows.length?<p>{uiText("没有符合条件的对话")}</p>:<><MessageSquare size={30} aria-hidden/>{!watchReadFailed&&<h2>{uiText("还没有关注的对话")}</h2>}<p>{uiText("监听电脑上的 Codex 或 Claude Code 对话，或者把两个对话连成 Bridge。")}</p><button type="button" className="v6-primary" onClick={()=>setSheet("CHOOSE")}>{uiText("开始")}</button></>}</div>}
   <AnimatePresence>{undo&&<motion.div className="v6-toast" role="status" initial={{y:24,opacity:0}} animate={{y:0,opacity:1}} exit={{y:24,opacity:0}} transition={spring}>{uiText("已停止监听")}<button type="button" onClick={()=>void restoreWatch(undo)}>{uiText("撤销")}</button></motion.div>}</AnimatePresence>

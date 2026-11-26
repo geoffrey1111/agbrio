@@ -8,6 +8,26 @@ import type { ChatMessage, WatchChatApi, WatchChatState, WatchReply } from "./wa
 const original={sequence:17,threadId:"exact-original",label:"原对话",cwd:"D:\\project-a",snapshot:{state:"RESULT_READY",turnId:"turn-a",itemId:"item-a",text:"完整原文"},observedAt:1};
 const state:WatchChatState={watch:{...original,enabled:true,generation:2,checkedAt:1,errorCode:null},host:"电脑A",ownedTurnId:null,externalBusy:false,replies:[],requests:[],goal:null};
 const response=(id:string,status:WatchReply["status"]="SENT"):WatchReply=>({id,threadId:original.threadId,sourceSequence:17,expectedTurnId:"turn-a",mode:"SEND",text:"第一条回复",status,turnId:"turn-b",errorCode:null,createdAt:1,options:{attachments:[]}});
+it('continues a completed AGY conversation without Codex context or model overrides',async()=>{
+ const threadId='antigravity:continue-fixture';
+ const watch={...state.watch,threadId,checkedAt:Date.now()};
+ let current:WatchChatState={...state,provider:'ANTIGRAVITY',watch,replies:[]};
+ const command=vi.fn(async(c:Record<string,unknown>)=>{
+  if(c.action==='SEND'){
+   expect(c).toMatchObject({sourceSequence:null,expectedTurnId:null,mode:'SEND',options:{model:null,effort:null}});
+   const r={...response(String(c.id),'SENT'),threadId};current={...current,replies:[r]};return r;
+  }
+  return {messages:[],nextCursor:null};
+ });
+ sessionStorage.setItem(`aiwr-watch-draft:${threadId}`,JSON.stringify({text:'',files:[],model:'stale-model',effort:'high'}));
+ render(<WatchChat original={watch} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByText('完整原文');fireEvent.change(screen.getByRole('textbox'),{target:{value:'continue with this instruction'}});
+ fireEvent.click(screen.getByRole('button',{name:'发送回复'}));
+ await waitFor(()=>expect(command.mock.calls.filter(([c])=>c.action==='SEND')).toHaveLength(1));
+ await waitFor(()=>expect(sessionStorage.getItem(`aiwr-watch-draft:${threadId}:pending`)).toBeNull());
+ fireEvent.change(screen.getByRole('textbox'),{target:{value:'another independent instruction'}});
+ expect(screen.getByRole('button',{name:'发送回复'})).toBeEnabled();
+});
 it('does not place cached commentary after the latest page of the same steered turn',async()=>{
  const message=(id:string,role:'user'|'assistant',text:string):ChatMessage=>({id,turnId:'turn-a',role,text});
  const early=message('early','assistant','较早的方案说明'),middle=message('middle','assistant','较早的确认说明'),latest=message('item-a','assistant','完整原文');

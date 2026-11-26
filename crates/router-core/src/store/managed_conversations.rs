@@ -117,7 +117,7 @@ impl RouterStore {
    if !valid{return Err("MANAGED_CONVERSATION_EPOCH_CHANGED".into());}
    let old:Option<(String,usize)>=tx.query_row("SELECT role,length(CAST(text AS BLOB)) FROM managed_public_messages WHERE thread_id=?1 AND id=?2",params![key,id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
    if old.as_ref().is_some_and(|(r,n)|r!=role||*n+text.len()>500000){return Err("MANAGED_MESSAGE_LIMIT".into());}
-   tx.execute("INSERT INTO managed_public_messages(thread_id,id,role,text,at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(thread_id,id) DO UPDATE SET text=managed_public_messages.text||excluded.text",params![key,id,role,text,now()]).map_err(db_error)?;
+   tx.execute("INSERT INTO managed_public_messages(thread_id,id,role,text,at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(thread_id,id) DO UPDATE SET text=managed_public_messages.text||excluded.text,at=excluded.at",params![key,id,role,text,now()]).map_err(db_error)?;
    tx.commit().map_err(db_error)?;Ok(())
   })
     }
@@ -141,6 +141,9 @@ impl RouterStore {
    tx.execute("DELETE FROM managed_public_messages WHERE thread_id=?1",[key]).map_err(db_error)?;
    for (i,(role,text)) in rows.iter().enumerate(){tx.execute("INSERT INTO managed_public_messages(thread_id,id,role,text,at) VALUES(?1,?2,?3,?4,?5)",params![key,format!("acp-history:{i}"),role,text,now()]).map_err(db_error)?;}
    tx.commit().map_err(db_error)?;Ok(())})
+    }
+    pub fn managed_message_at(&self, key: &str) -> Result<Option<i64>, String> {
+        self.with_connection(|c| c.query_row("SELECT MAX(at) FROM managed_public_messages WHERE thread_id=?1", [key], |r| r.get(0)).map_err(db_error))
     }
     pub fn managed_public_history(&self, key: &str, before: Option<i64>) -> Result<Value, String> {
         self.with_connection(|c|{
@@ -202,6 +205,12 @@ mod tests {
         let h = s.managed_public_history(&meta.thread_id, None).unwrap();
         assert_eq!(h["messages"][0]["text"], "one");
         assert_eq!(h["messages"][1]["text"], "two\nthree");
+        let at=s.managed_message_at(&meta.thread_id).unwrap().unwrap();
+        assert_eq!(at,h["messages"][1]["timestamp"].as_i64().unwrap());
+        assert_eq!(s.managed_message_at("missing").unwrap(),None);
+        // Observation/polling does not create activity and prevent quiet folding.
+        s.codex_watch_unavailable(&meta.thread_id,1).unwrap();
+        assert_eq!(s.managed_message_at(&meta.thread_id).unwrap(),Some(at));
         meta.epoch = "second".into();
         s.register_managed_conversation(&meta).unwrap();
         assert!(s

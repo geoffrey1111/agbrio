@@ -25,6 +25,8 @@ pub(crate) fn list(core:&RouterCore)->Result<Vec<WatchView>,String>{
         crate::codex_watch::refresh_display_label(&mut watch);
         if watch.thread_id.starts_with(crate::antigravity::PREFIX) {
             watch.runtime=crate::antigravity::observed_runtime(&core.store,&watch.thread_id);
+            let last_message_at=core.store.managed_message_at(&watch.thread_id).ok().flatten();
+            return WatchView{watch,task_tree:None,last_message_at,pi_parent:None};
         }
         let desktop_title=native_id(&watch.thread_id).ok().and_then(|sid|desktop.iter().find(|s|s.session_id==sid&&!s.archived&&(router_core::claude_code::same_root(&s.cwd,&watch.cwd)||router_core::claude_code::spare_root(&watch.cwd)))).and_then(|s|s.title.as_deref());
         if let Some(title)=desktop_title{watch.label=title.to_owned();}
