@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {emit,refreshCwd} from '../claude-code-plugin/hooks/register.mjs';
+import {emit,refreshCwd,textHash} from '../claude-code-plugin/hooks/register.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const sid='10000000-0000-4000-8000-000000000001',instance='20000000-0000-4000-8000-000000000001';
 const SPARE=String.raw`C:\Users\x\.claude\spares\spare-a`,PROJECT=String.raw`D:\project`;
@@ -30,4 +30,29 @@ test('a spare session follows its current folder for later events',async()=>{
  const f=fixture(()=>true);await emit(f.$,f.state,'SESSION_START');
  await refreshCwd(f.$,f.state);await emit(f.$,f.state,'HEARTBEAT');
  assert.deepEqual(f.posts.map(e=>e.cwd),[SPARE,PROJECT]);
+});
+
+
+test('a native queued prompt cannot block observation heartbeats or completion events',async()=>{
+ const f=fixture(()=>true),store=new Map();let release,started,submits=0,offers=0;
+ const submitStarted=new Promise(resolve=>started=resolve);
+ const gate=new Promise(resolve=>release=resolve);
+ const command={requestId:'30000000-0000-4000-8000-000000000001',sessionId:sid,instanceId:instance,cwd:SPARE,text:'approved queued message',textSha256:await textHash('approved queued message')};
+ f.$.store={get:async k=>store.get(k),set:async(k,v)=>store.set(k,v)};
+ f.$.prompt={submit:async()=>{submits++;started(true);await gate;return{};}};
+ f.$.http.fetch=async(_,init)=>{f.posts.push(JSON.parse(init.body));return{ok:true,status:200,text:JSON.stringify(offers++===0?{command}:{})};};
+ try{
+  const drained=await Promise.race([emit(f.$,f.state,'SESSION_START').then(()=>true),new Promise(r=>setTimeout(()=>r(false),100))]);
+  assert.equal(drained,true);assert.equal(await Promise.race([submitStarted,new Promise(r=>setTimeout(()=>r(false),100))]),true);await emit(f.$,f.state,'HEARTBEAT');await emit(f.$,f.state,'COMPLETE');
+  assert.equal(submits,1);assert.equal(f.state.pending.length,0);assert.equal(f.posts.at(-1).kind,'COMPLETE');
+ }finally{release();}
+});
+
+test('bounded observation overflow is reported but never permanently stops liveness',async()=>{
+ let online=false;const f=fixture(()=>online);
+ for(let n=0;n<64;n++)await emit(f.$,f.state,'RUNNING').catch(()=>{});
+ await assert.rejects(()=>emit(f.$,f.state,'COMPLETE'),/AGBRIO_ADAPTER_QUEUE_FULL/);
+ assert.equal(f.state.stopped,false);assert.equal(f.state.pending.length,64);assert.equal(f.state.droppedEvents,1);
+ online=true;await emit(f.$,f.state,'HEARTBEAT').catch(()=>{});await f.state.queue;
+ assert.equal(f.state.pending.length,0);await emit(f.$,f.state,'HEARTBEAT');assert.equal(f.state.stopped,false);
 });

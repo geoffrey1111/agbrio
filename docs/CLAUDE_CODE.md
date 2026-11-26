@@ -349,6 +349,18 @@ claude plugin update agbrio-bridge@agbrio-observation --scope user
 
 Then use Claude Code’s official `/reload-plugins` when the conversation is idle. Never stop a running task merely to update a plugin. The CLI cache version does not prove an already-open session adopted it.
 
+Plugin 0.1.26 keeps observation delivery independent of a queued native prompt's
+completion. The bounded queue (64 content events / 4 MB, plus one coalesced
+heartbeat) reports `AGBRIO_ADAPTER_QUEUE_FULL` and `droppedEvents` instead of
+permanently stopping the publisher. Already admitted event identities remain
+queued and retry on subsequent activity; excess new observation events are
+rejected visibly. This does not discard Host task notices or resend prompts.
+For an affected 0.1.25 session, update the plugin using the official command
+above, then reload in the original session and verify `/agbrio-status` reports
+0.1.26 and advancing delivery counters. Verify a fresh Host session lease;
+installation alone is not recovery. Host BACKLOG notices remain available for
+read-only review, and UNKNOWN native attempts are never automatically replayed.
+
 
 ## 持续接收 Codex 任务提醒
 
