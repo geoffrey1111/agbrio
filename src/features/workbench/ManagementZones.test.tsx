@@ -3,6 +3,11 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {ManagementZones,constellation,tierOf} from './ManagementZones';
 import type {ManagementSnapshot,ManagementApi,ManagedConversation} from './managementZoneApi';
 afterEach(()=>{cleanup();sessionStorage.clear();});
+it('does not offer adoption for another zone manager or an already assigned executor',async()=>{
+ const {api}=fixture(data=>{data.legacyAssignments=[{managerId:'claude_code:old',threadId:'new'},{managerId:'claude_code:old',threadId:'exec'}];});
+ await screen.findByRole('button',{name:/美术制作/,pressed:true});
+ expect(screen.queryByText('已有分工可以直接接管')).toBeNull();expect(api.change).not.toHaveBeenCalled();
+});
 const row=(id:string,label:string,provider:ManagedConversation['provider']='CODEX'):ManagedConversation=>({threadId:id,label,provider,cwd:'D:/project',generation:3,state:'RUNNING',checkedAt:Date.now(),available:true,watchEnabled:true});
 function fixture(beforeRender?:(data:ManagementSnapshot)=>void){
  const first=row('claude_code:old','原管理','CLAUDE_CODE'),second=row('new','新管理'),source=row('exec','执行对话');

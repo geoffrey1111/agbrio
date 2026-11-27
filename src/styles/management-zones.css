@@ -149,8 +149,8 @@ html .management-page .mz-list .mz-member[data-tier] .v6-avatar img{box-shadow:n
 .management-legacy h2{font-size:var(--v7-fs-reader)}
 .management-legacy p{margin:2px 0 0;color:var(--v7-ink-2);font-size:var(--v7-fs-2)}
 .management-page .management-legacy>button{justify-content:flex-start;gap:12px;text-align:start;background:var(--v7-surface);border-radius:var(--v7-r-ctl);padding:8px 12px}
-html .management-page .management-legacy .v6-avatar{width:32px;height:32px}
-.management-legacy>button>span:not(.mz-legacy-go){flex:1;min-width:0;overflow-wrap:anywhere}
+html .management-page .management-legacy .v6-avatar{flex:0 0 32px;width:32px;height:32px}
+.management-legacy>button>span:not(.mz-legacy-go):not(.v6-avatar){flex:1;min-width:0;overflow-wrap:anywhere}
 .management-legacy small{display:block;color:var(--v7-muted);font-size:var(--v7-fs-meta)}
 .mz-legacy-go{color:var(--v7-accent-ink);font-weight:600;font-size:var(--v7-fs-row)}
 

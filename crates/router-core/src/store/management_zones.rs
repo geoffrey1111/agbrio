@@ -347,7 +347,7 @@ impl RouterStore {
         let ids=ids.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
         let candidates:Vec<_>=ids.into_iter().filter_map(|id|conversation(c,&id).ok()).collect();
         // Existing subscriptions are proposals for adoption, not implicit ownership.
-        let mut legacy=c.prepare("SELECT DISTINCT receiver_sid,thread_id FROM claude_codex_subscriptions WHERE status='ACTIVE' AND management_zone_id IS NULL AND expires_at>?1 AND NOT EXISTS(SELECT 1 FROM management_members m WHERE m.thread_id=claude_codex_subscriptions.thread_id) ORDER BY receiver_sid,thread_id LIMIT 1024").map_err(db_error)?;
+        let mut legacy=c.prepare("SELECT DISTINCT receiver_sid,thread_id FROM claude_codex_subscriptions WHERE status='ACTIVE' AND management_zone_id IS NULL AND expires_at>?1 AND NOT EXISTS(SELECT 1 FROM management_members m WHERE m.thread_id=claude_codex_subscriptions.thread_id) AND NOT EXISTS(SELECT 1 FROM management_zones z WHERE z.manager_id=claude_codex_subscriptions.thread_id) ORDER BY receiver_sid,thread_id LIMIT 1024").map_err(db_error)?;
         let legacy=legacy.query_map([now()],|r|Ok(json!({"managerId":format!("claude_code:{}",r.get::<_,String>(0)?),"threadId":r.get::<_,String>(1)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
         Ok(json!({"zones":result,"candidates":candidates,"legacyAssignments":legacy}))
     })}
@@ -629,6 +629,16 @@ impl RouterStore {
 
 #[cfg(test)]mod area_delete_adopt_regressions{
  use super::tests::*;use super::*;
+ #[test]fn legacy_source_that_is_an_existing_manager_is_not_an_adoption_candidate(){
+  let(_d,s,claude,codex,source)=fixture();let w=s.registered_codex_watch(&source).unwrap();
+  let b=codex_notices::Binding{receiver_sid:claude.strip_prefix("claude_code:").unwrap().into(),receiver_cwd:w.cwd.clone(),thread_id:source.clone(),generation:w.generation,source_cwd:w.cwd,anchor_turn:"first".into(),mode:"TASK".into(),goal_key:None,expires_at:253402300799000};let sub=s.register_codex_notice(&b).unwrap();
+  assert_eq!(s.management_zones().unwrap()["legacyAssignments"].as_array().unwrap().len(),1);
+  create(&s,"Manager",&codex);
+  // Historical subscription persists even after its source becomes a manager.
+  s.with_connection(|c|{c.execute("UPDATE claude_codex_subscriptions SET thread_id=?1 WHERE id=?2",params![codex,sub.id]).map_err(db_error)?;Ok(())}).unwrap();
+  assert_eq!(s.management_zones().unwrap()["legacyAssignments"],json!([]));
+  assert_eq!(s.codex_notice_sources(Some(&codex)).unwrap().len(),1);
+ }
  #[test]fn delete_nonempty_area_is_atomic_replayable_and_preserves_native_watches(){
   let(_d,s,claude,codex,source)=fixture();let zone=create(&s,"Delete",&claude);let other=create(&s,"Keep",&codex);add(&s,&zone,&source,1).unwrap();
   s.publish_management_event(&source,1,"ready","TURN_RESULT","completed",None,now()).unwrap();s.publish_management_event(&source,1,"unknown","TURN_RESULT","completed",None,now()).unwrap();

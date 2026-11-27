@@ -114,20 +114,20 @@ it('does not report an acknowledged watch write as failed when its follow-up lis
  render(<ConversationHome bridges={[]} activity={{}} activityClock={Date.now()} watchApi={a.api} addRequest={0} onOpenBridge={vi.fn()} onOpenWatch={vi.fn()}/>);fireEvent.click(screen.getByRole('button',{name:'开始'}));fireEvent.click(await screen.findByText('监听一个对话'));const dialog=await screen.findByRole('dialog');fireEvent.click(await within(dialog).findByText('selected'));
  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());expect(a.api.enable).toHaveBeenCalledOnce();
 });
-it('orders all states by public message time and retains the running filter',async()=>{
+it('keeps running first, then attention, then other conversations, newest message within each layer',async()=>{
  const a=fixture([watch('new-completed',900),watch('old-running',100,'RUNNING'),watch('recent-running',200,'RUNNING'),watch('claude_code:waiting',700,'ACTION_REQUIRED')]);
  render(<ConversationHome bridges={[{id:'bridge',name:'middle-bridge',lifecycle:'ACTIVE',updatedAt:Date.now()+1000,lastMessageAt:messageEpoch+800}]} activity={{}} activityClock={Date.now()} watchApi={a.api} addRequest={0} onOpenBridge={vi.fn()} onOpenWatch={vi.fn()}/>);
- await waitFor(()=>expect(order()).toEqual(['new-completed','middle-bridge','claude_code:waiting','recent-running','old-running']));
- expect(screen.queryByText('其他')).toBeNull();
- act(()=>a.push([watch('new-completed',1000),watch('old-running',300,'RUNNING'),watch('recent-running',200,'RUNNING'),watch('claude_code:waiting',700,'ACTION_REQUIRED')]));expect(order()).toEqual(['new-completed','middle-bridge','claude_code:waiting','old-running','recent-running']);
+ await waitFor(()=>expect(order()).toEqual(['recent-running','old-running','claude_code:waiting','new-completed','middle-bridge']));
+ const section=screen.getByText('其他');expect(section.previousElementSibling).toHaveTextContent('claude_code:waiting');expect(section.nextElementSibling).toHaveTextContent('new-completed');
+ act(()=>a.push([watch('new-completed',1000),watch('old-running',300,'RUNNING'),watch('recent-running',200,'RUNNING'),watch('claude_code:waiting',700,'ACTION_REQUIRED')]));expect(order()).toEqual(['old-running','recent-running','claude_code:waiting','new-completed','middle-bridge']);
  fireEvent.click(screen.getByRole('button',{name:'执行中2'}));await waitFor(()=>expect(order()).toEqual(['old-running','recent-running']));await waitFor(()=>expect(screen.queryByText('其他')).toBeNull());
 });
-it('keeps a completed AGY conversation in its message position across state transitions',async()=>{
- const a=fixture([watch('runner',100,'RUNNING'),watch('antigravity:new-result',900)]);
+it('moves a finished conversation into others and a newly running conversation to the top',async()=>{
+ const a=fixture([watch('runner',100,'RUNNING'),watch('new-result',900)]);
  render(<ConversationHome bridges={[]} activity={{}} activityClock={Date.now()} watchApi={a.api} addRequest={0} onOpenBridge={vi.fn()} onOpenWatch={vi.fn()}/>);
- await waitFor(()=>expect(order()).toEqual(['antigravity:new-result','runner']));
- act(()=>a.push([watch('runner',100),watch('antigravity:new-result',900,'RUNNING')]));expect(order()).toEqual(['antigravity:new-result','runner']);expect(screen.queryByText('其他')).toBeNull();
- act(()=>a.push([watch('runner',100),watch('antigravity:new-result',900)]));await waitFor(()=>expect(screen.queryByText('其他')).toBeNull());expect(order()).toEqual(['antigravity:new-result','runner']);
+ await waitFor(()=>expect(order()).toEqual(['runner','new-result']));
+ act(()=>a.push([watch('runner',100),watch('new-result',900,'RUNNING')]));expect(order()).toEqual(['new-result','runner']);expect(screen.getByText('其他')).toBeVisible();
+ act(()=>a.push([watch('runner',100),watch('new-result',900)]));await waitFor(()=>expect(screen.getByText('最近')).toBeVisible());expect(order()).toEqual(['new-result','runner']);
 });
 it('moves a conversation only on a new message and preserves that order through search and remount',async()=>{
  const a=fixture([watch('a',200),watch('b',100)]);const props={bridges:[],activity:{},activityClock:Date.now(),watchApi:a.api,addRequest:0,onOpenBridge:vi.fn(),onOpenWatch:vi.fn()};const view=render(<ConversationHome {...props}/>);

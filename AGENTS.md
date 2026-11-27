@@ -6,6 +6,10 @@ Owner subsequently selected fixed metadata at the next original Claude main-sess
 
 # Agbrio source development
 
+Owner correction 2026-11-27: preserve the conversation list's execution-first
+groups and separator. Fix provider message timestamps within those groups;
+a sorting bug does not authorize removing the established grouping behavior.
+
 Owner decision 2026-11-22: every active INSTANCE assistant connection may create
 and manage Pi conversations inside existing owner-authorized workspaces. Do not
 pin Pi access to an old Claude connection. Keep grant revocation/expiry, reviewed
