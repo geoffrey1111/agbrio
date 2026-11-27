@@ -21,7 +21,7 @@ fn fixture(mode: &str, shared: bool) -> (tempfile::TempDir, RouterCore) {
             },
         )
         .unwrap();
-    let script = r#"const fs=require('node:fs'),rl=require('node:readline').createInterface({input:process.stdin}),root=process.argv[1],mode=process.argv[2];rl.on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;fs.appendFileSync(root+'/rpc.jsonl',JSON.stringify(r)+'\n');let result={};const thread={id:'fixture-empty-completed',cwd:root,status:{type:mode==='ACTIVE'?'active':mode==='COLD'?'notLoaded':mode==='UNKNOWN'?'unknown':'idle'}};if(r.method==='thread/read'||r.method==='thread/resume')result={thread};else if(r.method==='thread/turns/list')result={data:[{id:'completed-empty',status:mode==='INTERRUPTED'?'interrupted':'completed',itemsView:'notLoaded'}],nextCursor:null};else if(r.method==='thread/items/list')result={data:[],nextCursor:null};else if(r.method==='thread/goal/get')result={goal:null};else if(r.method==='turn/start')result={turn:{id:'new-fictional-turn'}};else if(r.method!=='initialize'){process.stdout.write(JSON.stringify({id:r.id,error:{code:-32600,message:'Unexpected '+r.method}})+'\n');return;}process.stdout.write(JSON.stringify({id:r.id,result})+'\n');});"#;
+    let script = r#"const fs=require('node:fs'),rl=require('node:readline').createInterface({input:process.stdin}),root=process.argv[1],mode=process.argv[2];let resumed=false;rl.on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;fs.appendFileSync(root+'/rpc.jsonl',JSON.stringify(r)+'\n');let result={};const thread={id:'fixture-empty-completed',cwd:root,status:{type:mode==='ACTIVE'||mode==='RACE_ACTIVE'&&resumed?'active':mode==='COLD'?'notLoaded':mode==='UNKNOWN'?'unknown':'idle'}};if(r.method==='thread/read'||r.method==='thread/resume'){if(r.method==='thread/resume'){resumed=true;if(mode==='LOCKED'){process.stdout.write(JSON.stringify({id:r.id,error:{code:-32600,message:'owned by another application'}})+'\n');return;}}result={thread};}else if(r.method==='thread/turns/list')result={data:[{id:mode==='RACE_TURN'&&resumed?'newer-turn':'completed-empty',status:mode==='INTERRUPTED'?'interrupted':'completed',itemsView:'notLoaded'}],nextCursor:null};else if(r.method==='thread/items/list')result={data:[],nextCursor:null};else if(r.method==='thread/goal/get')result={goal:null};else if(r.method==='turn/start')result={turn:{id:'new-fictional-turn'}};else if(r.method!=='initialize'){process.stdout.write(JSON.stringify({id:r.id,error:{code:-32600,message:'Unexpected '+r.method}})+'\n');return;}process.stdout.write(JSON.stringify({id:r.id,result})+'\n');});"#;
     let mut command = std::process::Command::new("node");
     command.args(["-e", script]).arg(d.path()).arg(mode);
     let listener: Arc<dyn Fn(&Value) + Send + Sync> = Arc::new(|_| {});
@@ -127,4 +127,35 @@ fn terminal_reconcile_preserves_newer_owned_turn_and_exact_identity() {
         .is_none());
     drop(session);
     core.shutdown_owned_adapter();
+}
+
+#[test]
+fn nonshared_completed_send_acquires_writer_without_faking_terminal_receipt() {
+    let (d,core)=fixture("IDLE",false);
+    let view=serde_json::to_value(crate::watch_chat::state(&core,THREAD).unwrap()).unwrap();
+    assert_eq!(view["latestTurn"]["confirmedTerminal"],false);
+    let result=crate::watch_chat::command(&core,crate::watch_chat::ChatCommand::Send{
+        thread_id:THREAD.into(),id:"00000000-0000-4000-8000-000000000016".into(),generation:1,source_sequence:None,expected_turn_id:Some("completed-empty".into()),mode:"SEND".into(),queue_requested:false,text:"fictional next instruction".into(),options:Default::default()
+    }).unwrap();
+    assert_eq!(result["status"],"SENT");
+    let rows:Vec<Value>=std::fs::read_to_string(d.path().join("rpc.jsonl")).unwrap().lines().map(|r|serde_json::from_str(r).unwrap()).collect();
+    let resume=rows.iter().position(|r|r["method"]=="thread/resume").unwrap();
+    let send=rows.iter().position(|r|r["method"]=="turn/start").unwrap();
+    assert!(resume<send);
+    assert!(rows[resume+1..send].iter().any(|r|r["method"]=="thread/turns/list"));
+    assert!(core.session.lock().unwrap().adapter.as_ref().unwrap().terminal_turn_status(THREAD,"completed-empty").is_none());
+    core.shutdown_owned_adapter();
+}
+#[test]
+fn nonshared_completed_send_preserves_writer_conflicts_and_turn_races() {
+    for mode in ["LOCKED","RACE_ACTIVE","RACE_TURN","ACTIVE","UNKNOWN","INTERRUPTED"] {
+        let (d,core)=fixture(mode,false);
+        let result=crate::watch_chat::command(&core,crate::watch_chat::ChatCommand::Send{
+            thread_id:THREAD.into(),id:"00000000-0000-4000-8000-000000000017".into(),generation:1,source_sequence:None,expected_turn_id:Some("completed-empty".into()),mode:"SEND".into(),queue_requested:false,text:"fictional next instruction".into(),options:Default::default()
+        });
+        if let Ok(value)=result {assert_ne!(value["status"],"SENT","{mode}");}
+        let requests=std::fs::read_to_string(d.path().join("rpc.jsonl")).unwrap();
+        assert!(!requests.lines().any(|r|serde_json::from_str::<Value>(r).unwrap()["method"]=="turn/start"),"{mode}");
+        core.shutdown_owned_adapter();
+    }
 }

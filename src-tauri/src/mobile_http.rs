@@ -242,6 +242,7 @@ pub(crate) async fn start_with_web_auth(core:RouterCore,config:MobileHttpConfig,
     let watch_api = Router::new()
         .route("/v1/mobile/codex-quota",get(codex_quota_read))
         .route("/v1/mobile/claude-quota",get(claude_quota_read))
+        .route("/v1/mobile/antigravity-quota",get(antigravity_quota_read))
         .route("/v1/mobile/character-board",get(character_board_snapshot).layer(tower_http::compression::CompressionLayer::new()))
         .route("/v1/mobile/character-board/view",get(character_board_view).layer(tower_http::compression::CompressionLayer::new()))
         .route("/v1/mobile/character-board/review",post(character_board_review))
@@ -609,6 +610,10 @@ async fn assistant_settings_view(State(state):State<MobileHttpState>,headers:Hea
 }
 async fn assistant_connect_instance(State(state):State<MobileHttpState>,headers:HeaderMap,Json(input):Json<router_core::store::assistant::AssistantConnectionInput>)->ApiResult<router_core::store::assistant::AssistantGrant>{
  authenticated(&headers,&state,true).await?;state.core.store.connect_assistant_instance(input).map(Json).map_err(core_error)
+}
+async fn antigravity_quota_read(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<crate::codex_quota::Quota>{
+ authenticated(&headers,&state,false).await?;
+ Ok(Json(run_core_blocking("Antigravity quota",||Ok(crate::antigravity_quota::read())).await?))
 }
 async fn claude_quota_read(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<crate::codex_quota::Quota>{
  authenticated(&headers,&state,false).await?;

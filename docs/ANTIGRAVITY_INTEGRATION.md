@@ -154,3 +154,25 @@ The exact subscription/turn/state notice identity deduplicates repeated scans;
 old UNKNOWN notice claims stay fenced. Completed joined chats can be discovered
 once on a later scan; this is metadata notification, not business task replay.
 AGY sources are excluded from the native Codex thread poller.
+
+
+## Subscription quota (desktop and paired phone)
+
+Settings > Usage includes Antigravity model-group quotas. The same account as
+native agy supplies the five-hour/weekly remaining percentages and reset times:
+
+```powershell
+agy --print /usage --output-format json --print-timeout 15s
+```
+
+This built-in CLI command returns command.name=usage, num_turns=0 and an empty
+conversation_id; it does not invoke a model or create a conversation. Agbrio
+projects only group names, valid remaining fractions and reset times. Epoch-zero
+reset times mean unavailable, not 1970. No credential files, chat contents or
+account identity are returned. Reads use a short-lived hidden process with an
+18-second bound, 64 KiB output bound and 60-second successful-result cache; they
+do not hold the ACP session gate or stop live tasks. Desktop invokes
+antigravity_quota_read; paired phones use the authenticated GET
+/v1/mobile/antigravity-quota route. A failed refresh is labelled as stale and
+never turns old data into a fresh reading. AGY running follow-ups remain QUEUE;
+this quota addition does not add native steering support.

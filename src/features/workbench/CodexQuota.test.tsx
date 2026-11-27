@@ -37,3 +37,16 @@ it('explains unavailable Claude percentages instead of presenting token counts a
  render(<CodexQuota provider="Claude Code" api={{read:async()=>({status:'AVAILABLE',reason:'LOCAL_ESTIMATE',observedAt:1,buckets:[{id:'claude',windows:[{slot:'primary',usedPercent:0,remainingPercent:0,usedTokens:1000,windowDurationMins:300,resetsAt:null}]}]})}}/>);
  await screen.findByText('等待 Claude 更新额度');fireEvent.click(screen.getByRole('button',{name:'查看 Claude Code 额度'}));expect(screen.getByText(/尚未读到 Claude 的最新额度/)).toBeVisible();expect(screen.queryByRole('meter')).toBeNull();
 });
+
+it('shows AGY model group quotas and preserves the last reading on a native refresh failure',async()=>{
+ const data:CodexQuotaSnapshot={status:'AVAILABLE',reason:'NATIVE_CLI',observedAt:1791540000000,buckets:[{id:'Gemini Models',windows:[{slot:'primary',usedPercent:25,remainingPercent:75,windowDurationMins:300,resetsAt:null},{slot:'secondary',usedPercent:13,remainingPercent:87,windowDurationMins:10080,resetsAt:1791543600}]},{id:'Claude and GPT models',windows:[{slot:'primary',usedPercent:0,remainingPercent:100,windowDurationMins:300,resetsAt:null}]}]};
+ const read=vi.fn().mockResolvedValueOnce(data).mockResolvedValue({status:'UNAVAILABLE',reason:'CLI_USAGE_UNAVAILABLE',observedAt:2,buckets:[]});
+ render(<CodexQuota provider="Antigravity" api={{read}}/>);
+ await screen.findByText('5 小时剩余 75%');fireEvent.click(screen.getByRole('button',{name:'查看 Antigravity 额度'}));
+ expect(screen.getByText('Gemini Models')).toBeVisible();expect(screen.getByText('Claude and GPT models')).toBeVisible();expect(screen.getAllByRole('meter')).toHaveLength(3);
+ fireEvent.click(screen.getByRole('button',{name:'刷新额度'}));await screen.findByText('连接暂不可用，以下为上次读取结果。');expect(screen.getAllByRole('meter')[0]).toHaveAttribute('aria-valuenow','75');
+});
+it('explains missing AGY login without showing Claude or invented percentages',async()=>{
+ render(<CodexQuota provider="Antigravity" api={{read:async()=>({status:'UNAVAILABLE',reason:'CLI_USAGE_UNAVAILABLE',observedAt:1,buckets:[]})}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'查看 Antigravity 额度'}));await screen.findByText('暂不可读取。请确认电脑上的 agy CLI 已安装并登录，再刷新额度。');expect(screen.queryByRole('meter')).toBeNull();
+});

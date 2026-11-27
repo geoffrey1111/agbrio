@@ -504,3 +504,20 @@ it('AGY renders pending native echo and cached snapshot once and displays the na
  expect(screen.getByText('gemini-native · high')).toBeVisible();
  expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
 });
+
+it('sends a new instruction after a commentary-only completed turn instead of disabling steering',async()=>{
+ const next:WatchChatState={...state,watch:{...state.watch,snapshot:{state:'RESULT_PENDING',turnId:'turn-a',itemId:null,text:''}},latestTurn:{threadId:original.threadId,turnId:'turn-a',status:'completed',errorCode:null,willRetry:false,confirmedTerminal:false}};
+ const command=vi.fn(async(c:Record<string,unknown>)=>c.action==='HISTORY'?{messages:[],nextCursor:null}:response(String(c.id)));
+ render(<WatchChat original={original} api={{state:async()=>next,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByText('本轮已结束');fireEvent.change(screen.getByRole('textbox'),{target:{value:'next independent instruction'}});
+ expect(screen.queryByText('当前暂不支持引导，可选择排队')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'发送回复'}));
+ await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({mode:'SEND',queueRequested:false,expectedTurnId:'turn-a'}));
+});
+it('does not treat an older completed diagnostic as the current idle turn',async()=>{
+ const next:WatchChatState={...state,watch:{...state.watch,snapshot:{state:'RESULT_PENDING',turnId:'turn-a',itemId:null,text:''}},latestTurn:{threadId:original.threadId,turnId:'old-turn',status:'completed',errorCode:null,willRetry:false,confirmedTerminal:true}};
+ render(<WatchChat original={original} api={{state:async()=>next,command:vi.fn()}} onBack={()=>{}}/>);
+ await screen.findByText('当前暂不支持引导，可选择排队');
+ fireEvent.change(screen.getByRole('textbox'),{target:{value:'next instruction'}});
+ expect(screen.getByRole('button',{name:'调整当前任务'})).toBeDisabled();
+});

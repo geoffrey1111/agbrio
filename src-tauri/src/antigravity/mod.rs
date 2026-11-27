@@ -82,7 +82,7 @@ struct Client {
     gate: Mutex<()>,
     capabilities: Value,
 }
-fn executable() -> Result<PathBuf, String> {
+pub(crate) fn executable() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("AGBRIO_AGY_EXECUTABLE") {
         let path = PathBuf::from(path);
         if !path.is_absolute() || !path.is_file() {

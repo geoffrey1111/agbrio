@@ -194,6 +194,24 @@ fn require_async_turn(status:Option<&str>,diagnostic:Option<&router_core::codex:
  Ok(())
 }
 
+// A persisted completed projection alone cannot authorize another write. Only an
+// explicit SEND may acquire the native writer, then recheck exact idle identity
+// and the same completed turn. Passive reads and queue workers never acquire it.
+fn prepare_completed_send(s:&mut Session,w:&CodexWatch,latest:&router_core::store::codex_watch::WatchSnapshot)->Result<bool,String>{
+ let a=s.adapter.as_mut().ok_or("Codex backend disconnected")?;
+ if a.is_shared()||latest.state!="RESULT_PENDING"||!a.latest_turn_diagnostic(&w.thread_id).is_some_and(|d|Some(d.turn_id.as_str())==latest.turn_id.as_deref()&&d.status=="completed"&&d.will_retry==Some(false)){return Ok(false)}
+ let before=metadata(a,w)?;
+ if before.pointer("/thread/status/type").and_then(Value::as_str)!=Some("idle"){return Ok(false)}
+ crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?)?;
+ a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;
+ let (_,_,fresh)=crate::codex_watch::inspect(a,&w.thread_id)?;
+ let after=metadata(a,w)?;
+ if after.pointer("/thread/status/type").and_then(Value::as_str)!=Some("idle")||a.active_turn_id(&w.thread_id).is_some(){return Err("REPLY_TARGET_ALREADY_RUNNING".into())}
+ if fresh.turn_id!=latest.turn_id||fresh.state!="RESULT_PENDING"||!a.latest_turn_diagnostic(&w.thread_id).is_some_and(|d|Some(d.turn_id.as_str())==latest.turn_id.as_deref()&&d.status=="completed"&&d.will_retry==Some(false)){return Err("REPLY_TURN_CHANGED_REFRESH".into())}
+ s.ready_threads.insert(w.thread_id.clone());
+ Ok(true)
+}
+
 fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource_deadline:Option<i64>,recovery:Option<&WatchReply>)->Result<WatchReply,String>{
  let is_async_answer=r.text.trim_start().starts_with("<send_user_message_question_reply>");
  let (owned,busy,latest,loaded_shared)={let a=s.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("Codex backend disconnected")?;let mut m=metadata(a,w)?;if m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded"){if r.mode!="SEND"{return Err("REPLY_THREAD_NOT_LOADED_USE_AUTO_NOT_SENT".into());}a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;s.ready_threads.insert(w.thread_id.clone());m=metadata(a,w)?;}let (_,_,snap)=crate::codex_watch::inspect(a,&w.thread_id).map_err(|e|format!("REPLY_TARGET_READ_UNAVAILABLE_NOT_SENT: {e}; refresh this exact chat and prepare a new reviewed request after recovery; do not replay this action or silently queue"))?;(a.active_turn_id(&w.thread_id),m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"),snap,a.is_shared()&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("idle"))};
@@ -206,8 +224,8 @@ fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource
  }
  if r.mode=="STEER" {if !(owned.is_some()&&owned.as_deref()==r.expected_turn_id.as_deref()||s.adapter.as_ref().is_some_and(|a|a.is_shared_subscribed(&w.thread_id))&&busy&&s.adapter.as_ref().and_then(|a|a.observed_turn_id(&w.thread_id))==r.expected_turn_id&&r.expected_turn_id.is_some()){return Err("REPLY_TURN_CHANGED_REFRESH".into());}}
  else {if owned.is_some()||busy||latest.state=="RUNNING"{return Err("REPLY_TARGET_ALREADY_RUNNING".into());}
-  if matches!(latest.state.as_str(),"UNKNOWN"|"RESULT_PENDING"|"INCOMPLETE")&&!latest.turn_id.as_deref().is_some_and(|t|s.adapter.as_ref().unwrap().terminal_turn_status(&w.thread_id,t).is_some()){return Err("REPLY_EXTERNAL_STATE_UNCONFIRMED".into());}
   let expected=if r.mode=="QUEUE"{core.store.queued_watch_reply_target(&r.id)?}else{r.expected_turn_id.clone()};if expected!=latest.turn_id{return Err("REPLY_TURN_CHANGED_REFRESH".into());}
+  if matches!(latest.state.as_str(),"UNKNOWN"|"RESULT_PENDING"|"INCOMPLETE")&&!latest.turn_id.as_deref().is_some_and(|t|s.adapter.as_ref().unwrap().terminal_turn_status(&w.thread_id,t).is_some())&&!(r.mode=="SEND"&&prepare_completed_send(s,w,&latest)?){return Err("REPLY_EXTERNAL_STATE_UNCONFIRMED".into());}
   // Match the existing Bridge sender: a verified loaded shared idle chat accepts
   // genuine supplemental input without pausing/recreating its native Goal.
   if !loaded_shared {
