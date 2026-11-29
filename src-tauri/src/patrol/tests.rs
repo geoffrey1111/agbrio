@@ -5,6 +5,16 @@ use std::{
 };
 const ROOT: &str = "00000000-0000-4000-8000-000000000001";
 #[test]
+fn proven_terminal_activity_already_quiet_does_not_wait_another_interval() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    let mut o = idle();
+    o.last_activity = 90 * MINUTE;
+    step(&c, 100, o, &sends, &notices);
+    assert_eq!(sends.get(), 1);
+}
+#[test]
 fn fresh_busy_projection_avoids_rpc_and_preserves_exact_own_turn() {
     let (_t, c) = fixture();
     c.store

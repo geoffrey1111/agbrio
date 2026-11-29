@@ -519,7 +519,14 @@ fn evaluate(
         )?;
         return Ok(());
     }
-    let idle = *d.state.idle_since.get_or_insert(at);
+    // Terminal native observations and their last activity can already prove
+    // the quiet threshold. Do not impose an extra full polling interval.
+    let quiet_since = if o.last_activity > 0 {
+        o.last_activity.min(at)
+    } else {
+        at
+    };
+    let idle = *d.state.idle_since.get_or_insert(quiet_since);
     if at - idle < i64::from(c.quiet_minutes) * MINUTE
         || at - o.last_activity < i64::from(c.quiet_minutes) * MINUTE
     {

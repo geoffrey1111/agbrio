@@ -49,9 +49,9 @@ rejected; do not erase the journal to work around that fence.
 - Any running manager/member means no action. Fresh busy projections avoid
   native RPC reads entirely. Otherwise require exact native idle state, no
   unanswered requests/active Goal, no pending or UNKNOWN deliveries, and a
-  continuously observed idle segment plus last activity older than the quiet
-  threshold. Initial idle observation starts the quiet clock, so the first
-  wake may wait until the following scheduled check.
+  last activity older than the quiet threshold. Terminal native activity already
+  older than the threshold can qualify on the first check. If no activity time
+  is available, start an observed quiet clock rather than invent an old date.
 - Root's latest reply first line beginning `【停：等用户】` or `【停：等决策】`
   suppresses waking and produces one owner notification per native turnId,
   including the original line, selected areas and exact turnId.
