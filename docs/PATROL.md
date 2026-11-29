@@ -1,0 +1,95 @@
+# Host-local Codex idle patrol
+
+This optional owner feature checks selected management areas and sends one fixed
+wake instruction to the configured Codex manager. Scheduling, decisions, stop
+markers, receipts and notifications run in Host. No Claude API, model call or
+Claude conversation message is used. Claude area-manager state is observed only
+from existing local plugin/native records. Only the awakened Codex turn can use
+model quota. Patrol does not dispatch business tasks itself.
+
+## Configure through the current-user CLI
+
+Use the installed `app-control/control.ps1`. Store a private JSON configuration
+locally; do not commit actual conversation or management-area IDs:
+
+```json
+{
+  "rootThreadId": "<native Codex manager UUID>",
+  "zoneIds": ["<management area UUID>", "<another area UUID>"],
+  "intervalMinutes": 30,
+  "quietMinutes": 10
+}
+```
+
+Root must already manage one selected area. All managers and members are checked,
+including members hidden from the execution-only management view. Current native
+state checks support Codex and locally observed Claude Code. Other providers,
+missing conversations, stale/unconfirmed native state or changed membership fail
+closed and are recorded; they never prove idle. This feature does not modify
+area membership, grants, models or permissions.
+
+```powershell
+& 'D:/apps/AI Work Router/app-control/control.ps1' -Command PatrolEnable -PatrolConfigFile 'D:/private/patrol.json'
+& 'D:/apps/AI Work Router/app-control/control.ps1' -Command PatrolStatus
+& 'D:/apps/AI Work Router/app-control/control.ps1' -Command PatrolDisable
+```
+
+Enable/disable require the current Host instance and use the owner request replay
+journal. Configuration, idle-episode state, original receipt IDs, hourly count,
+audit rows and notification deduplication survive restarts. Disabling preserves
+them and prevents new wake sends. Re-enable without a file reuses the saved
+configuration. Changing responsibility while an unresolved idle wake exists is
+rejected; do not erase the journal to work around that fence.
+
+## Decisions and repeat protection
+
+- Check every configured interval, default 30 minutes. No optional completion
+  event trigger is installed. A lightweight local-state check observes renewed
+  executor work between intervals; it sends nothing.
+- Any running manager/member means no action. Fresh busy projections avoid
+  native RPC reads entirely. Otherwise require exact native idle state, no
+  unanswered requests/active Goal, no pending or UNKNOWN deliveries, and a
+  continuously observed idle segment plus last activity older than the quiet
+  threshold. Initial idle observation starts the quiet clock, so the first
+  wake may wait until the following scheduled check.
+- Root's latest reply first line beginning `【停：等用户】` or `【停：等决策】`
+  suppresses waking and produces one owner notification per native turnId,
+  including the original line, selected areas and exact turnId.
+- The fixed instruction below resolves AUTO against Root's current native state;
+  only ordinary SEND is accepted. Busy/changed Root is never steered or queued.
+  Existing writer, generation, native-turn and UNKNOWN fences remain active.
+- Commit one unique wake intent before submission. Never retry an ambiguous
+  attempt, including a crash between journal and native receipt. Root's own
+  patrol-triggered running turn does not rearm the episode. Actual renewed work
+  is required. At most two wake intents per rolling hour, including failed or
+  uncertain attempts.
+- After a wake, if Root has answered without a stop marker and no work has
+  resumed for 30 minutes, notify the owner once: `巡检叫醒后仍空着`. This
+  follow-up is checked at 30 minutes even with a longer regular interval.
+  Unconfirmed delivery gets a separate honest receipt warning, not a success
+  claim or another send. Pending requests/receipts continue to block automatic
+  action; inspect the original receipt, never resend it blindly.
+
+Fixed wake instruction:
+
+> 巡检：工程区和特效区现在都没有线在跑。按守则“窗口不断档”检查 Main 和工程2：队列里有能做的就当轮派出去；要交给特效或数值的窗口，当轮通知对方。如果确实卡在用户或决策上，这一轮回复第一行写 `【停：等用户】<要用户定什么>` 或 `【停：等决策】<等谁定什么>`，其余照常推进。
+
+## Evidence and notifications
+
+`PatrolStatus` returns configuration, original wake receipt, the eight most
+recent checks and eight most recent alerts. Every full check stores one SQLite
+audit row with time, per-area state counts, decision (`不动`, `叫醒`, `提醒用户`,
+`读取失败`) and receipt ID. Sending updates the same check's row. Private chat
+history is not copied into audit logs; a stop alert retains only the required
+first line and turnId. Full audit and alert records remain in the profile DB.
+
+Windows uses the existing Agbrio desktop notification identity/channel. Alerts
+also remain in `PatrolStatus`; `desktopDelivery` reports OS acceptance or
+unavailability and does not claim the user saw a toast. OS notifications may be
+disabled or suppressed by Windows. No Claude relay is used as a fallback.
+
+The feature ships disabled. Offline native-protocol fixtures test successful
+SEND receipts and non-replay; they do not demonstrate a real paid model turn
+or an actual user-visible desktop toast. Installing/restarting Host and enabling
+the owner's configuration are separate owner-run steps. Restart may interrupt
+active tasks; it never automatically replays them.

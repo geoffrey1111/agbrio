@@ -105,6 +105,11 @@ Authenticated owner text replies require plugin 0.1.3 actually advertising manua
 
 ## 10. Updates, recovery and support
 
+Optional owner automation: [Host-local Codex idle patrol](PATROL.md) documents
+`PatrolEnable`, `PatrolStatus` and `PatrolDisable`, private configuration and
+receipt-safe recovery. It is disabled until explicitly configured; it never
+messages Claude or calls Claude APIs.
+
 - **Windows:** check app updates or use the latest release page. Keep data; 0.1.34 is historical.
 - **Phone interface:** use About's interface-update control. Web-shell updates do not update Windows Host. Do not clear pairing/drafts to update.
 - **Feedback:** include Agbrio/Codex/Windows versions, entry, connection type, failing step, exact error/time and active-work status. Redact private text, username paths, full callback URLs, tokens, codes and keys. [Report a bug](https://github.com/geoffrey1111/agbrio/issues/new?template=bug_report.yml).

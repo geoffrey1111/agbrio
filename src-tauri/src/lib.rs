@@ -53,6 +53,7 @@ mod local_control;
 mod codex_quota;
 mod claude_quota;
 mod antigravity_quota;
+mod patrol;
 mod claude_transcript;
 mod claude_titles;
 mod claude_task_tree;
@@ -1155,6 +1156,7 @@ fn configure_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = watch_notifications::repair_legacy_toasts(&core.store);
     watch_notifications::start(core.clone());
     watch_chat::start_queue(core.clone());
+    app.state::<HostRuntime>().start_patrol(core.clone());
     watch_notifications::navigate(app.handle(),std::env::args());
     let host = app.state::<HostRuntime>();
     let development_dist = || {

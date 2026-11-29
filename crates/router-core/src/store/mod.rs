@@ -14,6 +14,7 @@ pub mod local_safety;
 pub mod codex_notices;
 pub mod management_zones;
 pub mod management_reminders;
+pub mod patrol;
 pub mod mcp_events;
 pub mod dispatch;
 pub mod migration;
@@ -815,6 +816,7 @@ impl RouterStore {
         assistant_actions::migrate(&mut connection)?;
         conversation_creation::migrate(&mut connection)?;
         managed_conversations::migrate(&mut connection)?;
+        patrol::migrate(&connection)?;
         bridge_notifications::migrate(&mut connection)?;
         goal_control::migrate(&connection)?;
         assistant_processed::migrate(&connection)?;

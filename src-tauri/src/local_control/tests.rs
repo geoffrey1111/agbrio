@@ -7,6 +7,29 @@ fn fixture()->(tempfile::TempDir,RouterCore,HostRuntime){
 }
 fn request(command:&str,expected:Option<&str>)->Vec<u8>{serde_json::to_vec(&json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4().to_string(),"command":command,"expectedInstance":expected})).unwrap()}
 #[test]
+fn patrol_owner_commands_pin_host_validate_zone_and_replay_without_resetting_state(){
+    let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+    let status=dispatch(&core,&host,&request("PATROL_STATUS",None),&mut seen).0;
+    assert_eq!(status["data"]["enabled"],false);
+    assert_eq!(dispatch(&core,&host,&request("PATROL_ENABLE",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+    assert_eq!(dispatch(&core,&host,&request("PATROL_ENABLE",Some("old-host")),&mut seen).0["errorCode"],"APP_CONTROL_INSTANCE_CHANGED");
+    let root=uuid::Uuid::new_v4().to_string();
+    core.store.enable_codex_watch(&root,"Fictional manager","D:/fictional-patrol",&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+    let zone=core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Patrol fixture","managerId":root})).unwrap()).unwrap()["zoneId"].clone();
+    let mut enable:Value=serde_json::from_slice(&request("PATROL_ENABLE",Some(host.instance_id()))).unwrap();
+    enable["patrolConfig"]=json!({"rootThreadId":root,"zoneIds":[zone]});
+    let bytes=serde_json::to_vec(&enable).unwrap();
+    let first=dispatch(&core,&host,&bytes,&mut seen).0;
+    assert_eq!(first["data"]["enabled"],true,"{first}");
+    assert_eq!(first["data"]["config"]["intervalMinutes"],30);
+    assert_eq!(first["data"]["config"]["quietMinutes"],10);
+    assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0,first);
+    let disabled=dispatch(&core,&host,&request("PATROL_DISABLE",Some(host.instance_id())),&mut seen).0;
+    assert_eq!(disabled["data"]["enabled"],false);
+    assert_eq!(disabled["data"]["config"],first["data"]["config"]);
+    assert!(core.session.lock().unwrap().adapter.is_none());
+}
+#[test]
 fn more_than_128_publications_succeed_and_old_replays_keep_the_original_result(){
     let(temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
     let folder=temp.path().join("board");std::fs::create_dir(&folder).unwrap();

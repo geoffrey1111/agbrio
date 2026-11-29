@@ -253,6 +253,7 @@ fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource
   if after.pointer("/thread/status/type").and_then(Value::as_str)!=Some("idle")||after.pointer("/thread/path")!=m.pointer("/thread/path"){return Err("REPLY_RECOVERY_THREAD_NOT_IDLE".into())}
   Some(proof)
  }else{None};
+ crate::patrol::guard(core,r,s)?;
  core.store.claim_watch_reply_with_recovery(&r.id,recovery.zip(evidence.as_ref()).map(|(original,proof)|(original,r,proof)))?;
  let a=s.adapter.as_mut().unwrap();let response=a.request(if r.mode=="STEER"{"turn/steer"}else{"turn/start"},params);
  match response {Ok(v)=>{let t=reply_ack_turn(&r,&v);

@@ -1,0 +1,397 @@
+use super::*;
+use std::{
+    cell::{Cell, RefCell},
+    sync::{Arc, Mutex},
+};
+const ROOT: &str = "00000000-0000-4000-8000-000000000001";
+#[test]
+fn fresh_busy_projection_avoids_rpc_and_preserves_exact_own_turn() {
+    let (_t, c) = fixture();
+    c.store
+        .enable_codex_watch(
+            ROOT,
+            "Fictional busy manager",
+            "D:/fictional-patrol",
+            &router_core::store::codex_watch::WatchSnapshot {
+                state: "RUNNING".into(),
+                turn_id: Some("patrol-root-turn".into()),
+                item_id: None,
+                text: String::new(),
+            },
+        )
+        .unwrap();
+    let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Busy fixture","managerId":ROOT})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    let (rev, mut d) = load(&c).unwrap();
+    d.config.as_mut().unwrap().zone_ids = vec![zone];
+    save(&c, rev, &d, None).unwrap();
+    let o = observe(&c, d.config.as_ref().unwrap()).unwrap();
+    assert_eq!(o.running, vec![ROOT.to_string()]);
+    assert_eq!(o.root_turn.as_deref(), Some("patrol-root-turn"));
+    assert_eq!(o.summary["observation"], "FRESH_BUSY");
+    assert!(c.session.lock().unwrap().adapter.is_none());
+}
+#[test]
+fn patrol_native_fixture_records_exactly_one_sent_receipt() {
+    let (t, c) = fixture();
+    let cwd = t.path().to_str().unwrap();
+    let calls = t.path().join("native-calls.jsonl");
+    c.store
+        .enable_codex_watch(
+            ROOT,
+            "Fictional native manager",
+            cwd,
+            &router_core::store::codex_watch::WatchSnapshot {
+                state: "RESULT_READY".into(),
+                turn_id: Some("old-root-turn".into()),
+                item_id: Some("final".into()),
+                text: "previous fixture result".into(),
+            },
+        )
+        .unwrap();
+    let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Native patrol fixture","managerId":ROOT})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    let (rev, mut d) = load(&c).unwrap();
+    d.config.as_mut().unwrap().zone_ids = vec![zone];
+    let shape = fingerprint(
+        &topology(
+            &c.store.management_zones().unwrap(),
+            d.config.as_ref().unwrap(),
+        )
+        .unwrap(),
+    );
+    save(&c, rev, &d, None).unwrap();
+    let script = r#"const fs=require('node:fs');const [cwd,root,log]=process.argv.slice(1);require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;let result={};if(q.method==='thread/read'||q.method==='thread/resume')result={thread:{id:root,cwd,status:{type:'idle'}}};else if(q.method==='thread/turns/list')result={data:[{id:'old-root-turn',status:'completed',itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[{turnId:'old-root-turn',item:{id:'final',type:'agentMessage',phase:'final_answer',text:'previous fixture result'}}],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){fs.appendFileSync(log,JSON.stringify(q)+'\n');result={turn:{id:'patrol-root-turn'}};}else if(q.method!=='initialize')throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});"#;
+    let mut cmd = std::process::Command::new("node");
+    cmd.args(["-e", script, cwd, ROOT, calls.to_str().unwrap()]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut adapter =
+        crate::codex::adapter::CodexAdapter::start_shared_validation(cmd, Arc::new(|_| {}))
+            .unwrap();
+    adapter.initialize().unwrap();
+    c.session.lock().unwrap().adapter = Some(adapter);
+    let mut o = idle();
+    o.shape = shape;
+    for n in [100, 101, 102] {
+        evaluate(
+            &c,
+            n * MINUTE,
+            &|_| Ok(o.clone()),
+            &|config, obs, id| send(&c, config, obs, id),
+            &|_, _, _| Ok(()),
+        )
+        .unwrap();
+    }
+    let wake = load(&c).unwrap().1.state.wake.unwrap();
+    assert_eq!(wake.status, "SENT");
+    let receipt = c.store.watch_reply(&wake.id).unwrap().unwrap();
+    assert_eq!(receipt.status, "SENT");
+    assert_eq!(receipt.turn_id.as_deref(), Some("patrol-root-turn"));
+    assert_eq!(receipt.text, MESSAGE);
+    let log = std::fs::read_to_string(calls).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    let native: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+    assert_eq!(native["params"]["threadId"], ROOT);
+    assert_eq!(native["params"]["input"][0]["text"], MESSAGE);
+    c.shutdown_owned_adapter();
+}
+fn fixture() -> (tempfile::TempDir, RouterCore) {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/patrol-fixtures");
+    std::fs::create_dir_all(&base).unwrap();
+    let temp = tempfile::tempdir_in(base).unwrap();
+    let core = RouterCore {
+        store: Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap()),
+        session: Arc::new(Mutex::new(Default::default())),
+    };
+    let d = Document {
+        enabled: true,
+        config: Some(Config {
+            root_thread_id: ROOT.into(),
+            zone_ids: vec!["00000000-0000-4000-8000-000000000002".into()],
+            interval_minutes: 1,
+            quiet_minutes: 1,
+        }),
+        ..Default::default()
+    };
+    save(&core, 0, &d, None).unwrap();
+    (temp, core)
+}
+fn idle() -> Observation {
+    Observation {
+        root_turn: Some("old-root-turn".into()),
+        root_generation: 1,
+        summary: json!({"zones":[{"id":"fictional","states":{"RESULT_READY":3}}]}),
+        ..Default::default()
+    }
+}
+fn step(
+    core: &RouterCore,
+    minute: i64,
+    o: Observation,
+    sends: &Cell<usize>,
+    notices: &RefCell<Vec<String>>,
+) {
+    evaluate(
+        core,
+        minute * MINUTE,
+        &|_| Ok(o.clone()),
+        &|c, _, id| {
+            assert_eq!(c.root_thread_id, ROOT);
+            sends.set(sends.get() + 1);
+            Ok(json!({"id":id,"status":"SENT","turnId":"patrol-root-turn"}))
+        },
+        &|_, body, _| {
+            notices.borrow_mut().push(body.into());
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+#[test]
+fn running_members_never_wake_or_notify() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    for n in 100..106 {
+        let mut o = idle();
+        o.running = vec!["executor".into()];
+        step(&c, n, o, &sends, &notices);
+    }
+    assert_eq!(sends.get(), 0);
+    assert!(notices.borrow().is_empty());
+    assert!(c
+        .store
+        .patrol_history(false)
+        .unwrap()
+        .iter()
+        .all(|v| v["decision"] == "不动"));
+}
+#[test]
+fn idle_wakes_once_and_its_own_root_turn_does_not_rearm() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    step(&c, 100, idle(), &sends, &notices);
+    step(&c, 101, idle(), &sends, &notices);
+    let mut running = idle();
+    running.running = vec![ROOT.into()];
+    running.root_turn = Some("patrol-root-turn".into());
+    step(&c, 102, running, &sends, &notices);
+    for n in [103, 131, 132, 133] {
+        step(&c, n, idle(), &sends, &notices);
+    }
+    assert_eq!(sends.get(), 1);
+    assert_eq!(notices.borrow().len(), 1);
+    assert!(notices.borrow()[0].contains("巡检叫醒后仍空着"));
+    let logs = c.store.patrol_history(false).unwrap();
+    assert_eq!(logs.iter().filter(|v| v["at"] == 101 * MINUTE).count(), 1);
+    assert!(logs
+        .iter()
+        .any(|v| v["decision"] == "叫醒" && v["receiptId"].is_string()));
+    assert_eq!(
+        logs.iter().filter(|v| v["decision"] == "提醒用户").count(),
+        1
+    );
+}
+#[test]
+fn first_line_stop_is_reminded_once_per_exact_turn() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    let mut o = idle();
+    o.root_first_line = "【停：等用户】请确认 A 还是 B".into();
+    for n in 100..104 {
+        step(&c, n, o.clone(), &sends, &notices);
+    }
+    assert_eq!(sends.get(), 0);
+    assert_eq!(notices.borrow().len(), 1);
+    assert!(notices.borrow()[0].contains(&o.root_first_line));
+    assert!(notices.borrow()[0].contains("old-root-turn"));
+    o.root_turn = Some("different-root-turn".into());
+    o.root_first_line = "【停：等决策】等管理确定窗口".into();
+    step(&c, 104, o, &sends, &notices);
+    assert_eq!(notices.borrow().len(), 2);
+    assert_eq!(
+        c.store
+            .patrol_history(false)
+            .unwrap()
+            .iter()
+            .filter(|v| v["decision"] == "提醒用户")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn physical_patrol_guard_fences_policy_and_responsibility_changes() {
+    let (_t, c) = fixture();
+    c.store
+        .enable_codex_watch(
+            ROOT,
+            "Fictional manager",
+            "D:/fictional-patrol",
+            &router_core::store::codex_watch::WatchSnapshot {
+                state: "IDLE".into(),
+                turn_id: Some("source".into()),
+                item_id: None,
+                text: String::new(),
+            },
+        )
+        .unwrap();
+    let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Guard fixture","managerId":ROOT})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    let (rev, mut d) = load(&c).unwrap();
+    d.config.as_mut().unwrap().zone_ids = vec![zone];
+    let config = d.config.as_ref().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    d.state.wake = Some(Wake {
+        id: id.clone(),
+        status: "CLAIMED".into(),
+        source_turn: Some("source".into()),
+        shape: fingerprint(&topology(&c.store.management_zones().unwrap(), config).unwrap()),
+        ..Default::default()
+    });
+    save(&c, rev, &d, None).unwrap();
+    let mut r:router_core::store::watch_reply::WatchReply=serde_json::from_value(json!({"id":id,"threadId":ROOT,"cwd":"D:/fictional-patrol","generation":1,"sourceSequence":null,"expectedTurnId":"source","mode":"SEND","text":MESSAGE,"options":{},"payloadHash":"fictional","status":"QUEUED","turnId":null,"errorCode":null,"createdAt":1,"updatedAt":1})).unwrap();
+    let session = c.session.lock().unwrap();
+    assert!(guard(&c, &r, &session).is_ok());
+    r.mode = "STEER".into();
+    assert_eq!(
+        guard(&c, &r, &session).unwrap_err(),
+        "PATROL_POLICY_CHANGED_NOT_SENT"
+    );
+    r.mode = "SEND".into();
+    let (rev, mut d) = load(&c).unwrap();
+    d.state.wake.as_mut().unwrap().shape = "changed".into();
+    save(&c, rev, &d, None).unwrap();
+    assert_eq!(
+        guard(&c, &r, &session).unwrap_err(),
+        "PATROL_MEMBERS_CHANGED_NOT_SENT"
+    );
+    let (rev, mut d) = load(&c).unwrap();
+    d.enabled = false;
+    save(&c, rev, &d, None).unwrap();
+    assert_eq!(
+        guard(&c, &r, &session).unwrap_err(),
+        "PATROL_POLICY_CHANGED_NOT_SENT"
+    );
+    assert!(c.store.watch_reply(&id).unwrap().is_none());
+}
+#[test]
+fn requests_unknown_receipts_and_read_errors_fail_closed() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    let mut o = idle();
+    o.pending = true;
+    for n in 100..104 {
+        step(&c, n, o.clone(), &sends, &notices);
+    }
+    evaluate(
+        &c,
+        105 * MINUTE,
+        &|_| Err("FICTIONAL_READ_FAILED".into()),
+        &|_, _, _| panic!("must not send"),
+        &|_, _, _| panic!("must not notify"),
+    )
+    .unwrap();
+    assert_eq!(sends.get(), 0);
+    assert_eq!(
+        c.store.patrol_history(false).unwrap()[0]["decision"],
+        "读取失败"
+    );
+    assert!(pending(&json!({"replies":[{"status":"UNKNOWN"}]})));
+    assert!(pending(&json!({"asyncQuestions":[{"responseSent":false}]})));
+}
+#[test]
+fn executor_rearms_but_hourly_limit_still_caps_two_wakes() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    for n in [100, 101, 102, 103, 104, 105, 106, 107] {
+        let mut o = idle();
+        if n == 102 || n == 105 {
+            o.running = vec!["executor".into()];
+        }
+        step(&c, n, o, &sends, &notices);
+    }
+    assert_eq!(sends.get(), 2);
+    assert!(c
+        .store
+        .patrol_history(false)
+        .unwrap()
+        .iter()
+        .any(|v| v["errorCode"] == "HOURLY_LIMIT"));
+}
+#[test]
+fn crash_after_intent_and_missing_receipt_never_resends_after_reopen() {
+    let (t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    step(&c, 100, idle(), &sends, &notices);
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        evaluate(
+            &c,
+            101 * MINUTE,
+            &|_| Ok(idle()),
+            &|_, _, _| panic!("fictional crash after journal"),
+            &|_, _, _| Ok(()),
+        )
+    }));
+    assert!(crash.is_err());
+    let id = load(&c).unwrap().1.state.wake.unwrap().id;
+    drop(c);
+    let c = RouterCore {
+        store: Arc::new(crate::RouterStore::open_at(t.path().join("router.db")).unwrap()),
+        session: Arc::new(Mutex::new(Default::default())),
+    };
+    for n in [102, 131, 132] {
+        step(&c, n, idle(), &sends, &notices);
+    }
+    assert_eq!(sends.get(), 0);
+    let w = load(&c).unwrap().1.state.wake.unwrap();
+    assert_eq!(w.id, id);
+    assert_eq!(w.status, "UNKNOWN");
+}
+#[test]
+fn followup_deadline_is_not_delayed_by_a_long_configured_interval() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    step(&c, 100, idle(), &sends, &notices);
+    step(&c, 101, idle(), &sends, &notices);
+    let (rev, mut d) = load(&c).unwrap();
+    d.config.as_mut().unwrap().interval_minutes = 180;
+    save(&c, rev, &d, None).unwrap();
+    step(&c, 131, idle(), &sends, &notices);
+    assert_eq!(notices.borrow().len(), 1);
+    step(&c, 132, idle(), &sends, &notices);
+    assert_eq!(notices.borrow().len(), 1);
+}
+#[test]
+fn disabled_and_invalid_configuration_never_touch_a_provider() {
+    let (_t, c) = fixture();
+    let (rev, mut d) = load(&c).unwrap();
+    d.enabled = false;
+    save(&c, rev, &d, None).unwrap();
+    evaluate(
+        &c,
+        100 * MINUTE,
+        &|_| panic!("disabled read"),
+        &|_, _, _| panic!("disabled send"),
+        &|_, _, _| panic!("disabled notification"),
+    )
+    .unwrap();
+    let cfg: Config = serde_json::from_value(
+        json!({"rootThreadId":ROOT,"zoneIds":["00000000-0000-4000-8000-000000000002"]}),
+    )
+    .unwrap();
+    assert_eq!(cfg.interval_minutes, 30);
+    assert_eq!(cfg.quiet_minutes, 10);
+    cfg.validate().unwrap();
+    let mut bad = cfg;
+    bad.root_thread_id = "claude_code:fake".into();
+    assert!(bad.validate().is_err());
+    assert!(!stop_line("稍后处理\n【停：等用户】不在第一行"));
+}

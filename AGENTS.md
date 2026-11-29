@@ -6,6 +6,14 @@ Owner subsequently selected fixed metadata at the next original Claude main-sess
 
 # Agbrio source development
 
+Owner brief 2026-11-29 permits an explicitly owner-configured Host-local idle
+patrol to send the fixed wake instruction in docs/PATROL.md to its exact Codex
+zone manager. This is a separate owner opt-in, not permission for result relays
+or other autonomous senders. Patrol must never message a Claude conversation
+or call Claude APIs. Keep stop markers, durable once-per-idle intent, hourly
+limits, native idle/writer checks and UNKNOWN non-replay protection. Prepare
+local update/configuration for the owner to run; do not maintain the live Host.
+
 Owner correction 2026-11-27: preserve the conversation list's execution-first
 groups and separator. Fix provider message timestamps within those groups;
 a sorting bug does not authorize removing the established grouping behavior.

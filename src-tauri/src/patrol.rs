@@ -1,0 +1,805 @@
+//! Owner-configured idle patrol. All scheduling/decisions are local and deterministic.
+//! No Claude API or message sender is reachable here; the only write is a guarded
+//! normal SEND to the exact configured Codex manager with a durable original ID.
+use crate::host_application::RouterCore;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{Mutex, OnceLock},
+};
+const MINUTE: i64 = 60_000;
+const MESSAGE:&str="巡检：工程区和特效区现在都没有线在跑。按守则“窗口不断档”检查 Main 和工程2：队列里有能做的就当轮派出去；要交给特效或数值的窗口，当轮通知对方。如果确实卡在用户或决策上，这一轮回复第一行写 `【停：等用户】<要用户定什么>` 或 `【停：等决策】<等谁定什么>`，其余照常推进。";
+static GATE: OnceLock<Mutex<()>> = OnceLock::new();
+fn gate() -> &'static Mutex<()> {
+    GATE.get_or_init(Default::default)
+}
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Config {
+    pub root_thread_id: String,
+    pub zone_ids: Vec<String>,
+    #[serde(default = "interval")]
+    pub interval_minutes: u32,
+    #[serde(default = "quiet")]
+    pub quiet_minutes: u32,
+}
+fn interval() -> u32 {
+    30
+}
+fn quiet() -> u32 {
+    10
+}
+impl Config {
+    fn validate(&self) -> Result<(), String> {
+        if uuid::Uuid::parse_str(&self.root_thread_id).is_err()
+            || self.zone_ids.is_empty()
+            || self.zone_ids.len() > 8
+            || self
+                .zone_ids
+                .iter()
+                .any(|id| uuid::Uuid::parse_str(id).is_err())
+            || self.zone_ids.iter().collect::<HashSet<_>>().len() != self.zone_ids.len()
+            || !(1..=1440).contains(&self.interval_minutes)
+            || !(1..=1440).contains(&self.quiet_minutes)
+        {
+            return Err("PATROL_CONFIG_INVALID".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Wake {
+    id: String,
+    at: i64,
+    source_turn: Option<String>,
+    native_turn: Option<String>,
+    status: String,
+    #[serde(default)]
+    shape: String,
+    #[serde(default)]
+    followup_checked: bool,
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct State {
+    last_check_at: i64,
+    idle_since: Option<i64>,
+    wake: Option<Wake>,
+    hour_wakes: Vec<i64>,
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Document {
+    enabled: bool,
+    config: Option<Config>,
+    state: State,
+}
+fn load(core: &RouterCore) -> Result<(i64, Document), String> {
+    match core.store.patrol_read()? {
+        Some((r, v)) => Ok((
+            r,
+            serde_json::from_value(v).map_err(|_| "PATROL_STATE_INVALID")?,
+        )),
+        None => Ok((0, Document::default())),
+    }
+}
+fn save(core: &RouterCore, rev: i64, d: &Document, audit: Option<Value>) -> Result<i64, String> {
+    core.store.patrol_save(
+        rev,
+        &serde_json::to_value(d).map_err(|_| "PATROL_STATE_INVALID")?,
+        audit.as_ref(),
+    )
+}
+pub(crate) fn status(core: &RouterCore) -> Result<Value, String> {
+    let (r, d) = load(core)?;
+    Ok(
+        json!({"revision":r,"enabled":d.enabled,"config":d.config,"state":d.state,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":core.store.patrol_history(false)?,"alerts":core.store.patrol_history(true)?}),
+    )
+}
+pub(crate) fn configure(
+    core: &RouterCore,
+    config: Option<Config>,
+    enabled: bool,
+) -> Result<Value, String> {
+    let _lock = gate().try_lock().map_err(|_| "PATROL_BUSY")?;
+    let (rev, mut d) = load(core)?;
+    if let Some(c) = config {
+        c.validate()?;
+        let view = core.store.management_zones()?;
+        topology(&view, &c)?;
+        if d.config.as_ref() != Some(&c) && d.state.wake.is_some() {
+            return Err("PATROL_EXISTING_WAKE_REQUIRES_ORIGINAL_CONFIG".into());
+        }
+        d.config = Some(c);
+    }
+    if enabled && d.config.is_none() {
+        return Err("PATROL_CONFIG_REQUIRED".into());
+    }
+    d.enabled = enabled;
+    if enabled {
+        d.state.last_check_at = 0;
+    }
+    save(core, rev, &d, None)?;
+    status(core)
+}
+// Stable responsibility identities, never presentation titles or candidate lists.
+fn topology(view: &Value, c: &Config) -> Result<Value, String> {
+    let zones = view["zones"].as_array().ok_or("PATROL_ZONES_UNAVAILABLE")?;
+    let mut rows = Vec::new();
+    let mut root = false;
+    for id in &c.zone_ids {
+        let z = zones
+            .iter()
+            .find(|z| z["id"] == *id)
+            .ok_or("PATROL_ZONE_NOT_FOUND")?;
+        let manager = z
+            .get("manager")
+            .filter(|v| v.is_object())
+            .ok_or("PATROL_MANAGER_UNAVAILABLE")?;
+        if manager["threadId"] == c.root_thread_id {
+            root = true;
+        }
+        let members = z["members"]
+            .as_array()
+            .filter(|v| v.len() <= 100)
+            .ok_or("PATROL_MEMBERS_UNAVAILABLE")?;
+        let ids:Vec<_>=std::iter::once(manager).chain(members.iter().map(|m|&m["conversation"])).map(|v|json!({"threadId":v["threadId"],"provider":v["provider"],"generation":v["generation"],"cwd":v["cwd"]})).collect();
+        rows.push(json!({"id":id,"revision":z["revision"],"conversations":ids}));
+    }
+    if !root {
+        return Err("PATROL_ROOT_NOT_ZONE_MANAGER".into());
+    }
+    Ok(json!(rows))
+}
+#[derive(Clone, Default)]
+struct Observation {
+    running: Vec<String>,
+    pending: bool,
+    last_activity: i64,
+    root_turn: Option<String>,
+    root_generation: i64,
+    root_first_line: String,
+    summary: Value,
+    shape: String,
+}
+fn pending(v: &Value) -> bool {
+    v["requests"].as_array().is_some_and(|v| !v.is_empty())
+        || v["asyncQuestions"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|q| q["responseSent"] != true))
+        || v["ownerRequests"].as_array().is_some_and(|v| {
+            v.iter().any(|q| {
+                matches!(
+                    q["status"].as_str(),
+                    Some("PENDING" | "READY" | "OFFERED" | "UNKNOWN")
+                )
+            })
+        })
+        || v["replies"].as_array().is_some_and(|v| {
+            v.iter()
+                .any(|q| matches!(q["status"].as_str(), Some("UNKNOWN" | "SENDING" | "QUEUED")))
+        })
+}
+fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
+    let view = core.store.management_zones()?;
+    let shape = topology(&view, c)?;
+    // A fresh positive busy observation is enough to do nothing. Avoid native
+    // transcript/RPC reads while production lines are actively using the backend.
+    let mut busy = Observation::default();
+    let mut zone_states = Vec::new();
+    let at = now();
+    for zone in view["zones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|z| c.zone_ids.iter().any(|id| z["id"] == *id))
+    {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for row in std::iter::once(&zone["manager"]).chain(
+            zone["members"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| &m["conversation"]),
+        ) {
+            *counts
+                .entry(row["state"].as_str().unwrap_or("UNKNOWN").into())
+                .or_default() += 1;
+            if row["state"] == "RUNNING"
+                && row["available"] == true
+                && row["checkedAt"]
+                    .as_i64()
+                    .is_some_and(|t| (0..=30_000).contains(&(at - t)))
+            {
+                busy.running.push(
+                    row["threadId"]
+                        .as_str()
+                        .ok_or("PATROL_MEMBER_UNAVAILABLE")?
+                        .into(),
+                );
+                if row["threadId"] == c.root_thread_id {
+                    busy.root_turn = core
+                        .store
+                        .registered_codex_watch(&c.root_thread_id)?
+                        .snapshot
+                        .turn_id;
+                }
+            }
+        }
+        zone_states.push(json!({"id":zone["id"],"states":counts}));
+    }
+    if !busy.running.is_empty() {
+        busy.summary = json!({"zones":zone_states,"observation":"FRESH_BUSY"});
+        return Ok(busy);
+    }
+    let mut threads = BTreeMap::new();
+    for z in shape.as_array().unwrap() {
+        for row in z["conversations"].as_array().unwrap() {
+            let id = row["threadId"]
+                .as_str()
+                .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
+            threads.insert(id.to_owned(), row.clone());
+        }
+    }
+    let mut o = Observation::default();
+    let mut summary = Vec::new();
+    for (id, row) in &threads {
+        let cwd = row["cwd"].as_str().ok_or("PATROL_MEMBER_UNAVAILABLE")?;
+        let (state, turn, activity) = if row["provider"] == "CLAUDE_CODE" {
+            // Local observer/own transcript only. No Claude MCP, HTTP API or prompt.
+            let sid = id
+                .strip_prefix("claude_code:")
+                .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
+            let s = crate::claude_code::observed_session(core, sid, Some(cwd))?;
+            o.pending |= s.state == "WAITING_DECISION"
+                || !core
+                    .store
+                    .unconfirmed_claude_owner_requests(sid)?
+                    .is_empty();
+            let state = match s.state.as_str() {
+                "RUNNING" => "RUNNING",
+                "COMPLETE" => "RESULT_READY",
+                "EMPTY" => "IDLE",
+                "FAILED" => "FAILED",
+                "INTERRUPTED" => "INTERRUPTED",
+                _ => return Err("PATROL_CLAUDE_STATE_UNCONFIRMED".into()),
+            }
+            .to_string();
+            let activity = s
+                .latest_reply
+                .as_ref()
+                .map(|r| r.completed_at)
+                .or(core.store.conversation_message_at(id, cwd)?)
+                .unwrap_or(0);
+            (state, s.turn_id, activity)
+        } else if row["provider"] == "CODEX" {
+            if core.session.try_lock().is_err() {
+                return Err("PATROL_BACKEND_BUSY".into());
+            }
+            let v = crate::watch_chat::read_value(core, id)?;
+            if v["watch"]["generation"] != row["generation"] || v["watch"]["cwd"] != row["cwd"] {
+                return Err("PATROL_MEMBER_CHANGED".into());
+            }
+            o.pending |= pending(&v) || v["goal"]["status"] == "active";
+            let mut state = v["watch"]["snapshot"]["state"]
+                .as_str()
+                .ok_or("PATROL_MEMBER_UNAVAILABLE")?
+                .to_string();
+            if v["externalBusy"] == true || v["ownedTurnId"].is_string() {
+                state = "RUNNING".into();
+            }
+            let turn = v["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned);
+            if state == "RESULT_PENDING"
+                && v["latestTurn"]["turnId"] == v["watch"]["snapshot"]["turnId"]
+                && v["latestTurn"]["status"] == "completed"
+                && v["latestTurn"]["willRetry"] == false
+            {
+                state = "RESULT_READY".into();
+            }
+            if id == &c.root_thread_id {
+                o.root_turn = turn.clone();
+                o.root_generation = v["watch"]["generation"]
+                    .as_i64()
+                    .ok_or("PATROL_ROOT_UNAVAILABLE")?;
+                let text = v["watch"]["snapshot"]["text"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        v["publicMessages"]
+                            .as_array()
+                            .and_then(|ms| {
+                                ms.iter().rev().find(|m| {
+                                    m["role"] == "assistant"
+                                        && m["turnId"] == v["watch"]["snapshot"]["turnId"]
+                                })
+                            })
+                            .and_then(|m| m["text"].as_str())
+                    })
+                    .unwrap_or("");
+                o.root_first_line = text.lines().next().unwrap_or("").to_string();
+                if o.root_first_line.len() > 4096 {
+                    return Err("PATROL_STOP_LINE_TOO_LARGE".into());
+                }
+            }
+            (
+                state,
+                turn,
+                router_core::codex::source_index::current_activity_at(id, cwd)
+                    .or(core.store.conversation_message_at(id, cwd)?)
+                    .unwrap_or(0),
+            )
+        } else {
+            return Err("PATROL_PROVIDER_STATE_UNSUPPORTED".into());
+        };
+        if state == "RUNNING" {
+            o.running.push(id.clone())
+        } else if !matches!(
+            state.as_str(),
+            "IDLE" | "RESULT_READY" | "FAILED" | "INTERRUPTED"
+        ) {
+            o.pending = true;
+        }
+        if activity > now() + 30_000 {
+            return Err("PATROL_ACTIVITY_CLOCK_INVALID".into());
+        }
+        o.last_activity = o.last_activity.max(activity);
+        summary.push(json!({"threadId":id,"state":state,"turnId":turn}));
+    }
+    if topology(&core.store.management_zones()?, c)? != shape {
+        return Err("PATROL_MEMBERS_CHANGED".into());
+    }
+    o.pending |= core
+        .store
+        .patrol_has_unsettled(&threads.keys().cloned().collect::<Vec<_>>())?;
+    o.shape = fingerprint(&shape);
+    o.summary = json!({"zones":shape.as_array().unwrap().iter().map(|z|{let mut counts:BTreeMap<String,usize>=BTreeMap::new();for row in z["conversations"].as_array().unwrap(){if let Some(entry)=summary.iter().find(|s|s["threadId"]==row["threadId"]){*counts.entry(entry["state"].as_str().unwrap_or("UNKNOWN").into()).or_default()+=1;}}json!({"id":z["id"],"states":counts})}).collect::<Vec<_>>(),"pending":o.pending});
+    Ok(o)
+}
+fn fingerprint(v: &Value) -> String {
+    format!("{:x}", Sha256::digest(v.to_string().as_bytes()))
+}
+fn stop_line(s: &str) -> bool {
+    s.starts_with("【停：等用户】") || s.starts_with("【停：等决策】")
+}
+fn audit(
+    at: i64,
+    o: Option<&Observation>,
+    decision: &str,
+    receipt: Option<&str>,
+    error: Option<&str>,
+) -> Value {
+    json!({"at":at,"zones":o.map(|o|o.summary.clone()),"decision":decision,"receiptId":receipt,"errorCode":error})
+}
+fn alert(
+    core: &RouterCore,
+    c: &Config,
+    at: i64,
+    key: &str,
+    kind: &str,
+    turn: Option<&str>,
+    line: &str,
+    notify: &impl Fn(&str, &str, &str) -> Result<(), String>,
+) -> Result<bool, String> {
+    let body = format!(
+        "区域：{}\n{}\nturnId：{}",
+        c.zone_ids.join(", "),
+        line,
+        turn.unwrap_or("尚未确认")
+    );
+    let value = json!({"at":at,"kind":kind,"zoneIds":c.zone_ids,"rootThreadId":c.root_thread_id,"turnId":turn,"line":line});
+    if core.store.patrol_alert_once(key, at, &value)? {
+        let result = notify("Agbrio 巡检提醒", &body, key);
+        core.store.patrol_alert_delivery(
+            key,
+            if result.is_ok() {
+                "ACCEPTED_BY_OS"
+            } else {
+                "UNAVAILABLE_SEE_PATROL_STATUS"
+            },
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+fn send(core: &RouterCore, c: &Config, o: &Observation, id: &str) -> Result<Value, String> {
+    let (mode, turn) = crate::watch_chat::automatic_reply_target(
+        core,
+        &c.root_thread_id,
+        o.root_generation,
+        None,
+    )?;
+    if mode != "SEND" || turn != o.root_turn {
+        return Err("PATROL_ROOT_CHANGED_NOT_SENT".into());
+    }
+    crate::watch_chat::command(
+        core,
+        crate::watch_chat::ChatCommand::Send {
+            thread_id: c.root_thread_id.clone(),
+            id: id.into(),
+            generation: o.root_generation,
+            source_sequence: None,
+            expected_turn_id: turn,
+            mode,
+            queue_requested: false,
+            text: MESSAGE.into(),
+            options: Default::default(),
+        },
+    )
+}
+fn evaluate(
+    core: &RouterCore,
+    at: i64,
+    observe: &impl Fn(&Config) -> Result<Observation, String>,
+    send: &impl Fn(&Config, &Observation, &str) -> Result<Value, String>,
+    notify: &impl Fn(&str, &str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let (mut rev, mut d) = load(core)?;
+    if !d.enabled {
+        return Ok(());
+    }
+    let c = d.config.clone().ok_or("PATROL_CONFIG_REQUIRED")?;
+    let followup = d
+        .state
+        .wake
+        .as_ref()
+        .is_some_and(|w| !w.followup_checked && at - w.at >= 30 * MINUTE);
+    if !followup
+        && d.state.last_check_at > 0
+        && at - d.state.last_check_at < i64::from(c.interval_minutes) * MINUTE
+    {
+        return Ok(());
+    }
+    d.state.last_check_at = at;
+    if let Some(w) = d.state.wake.as_mut() {
+        if followup {
+            w.followup_checked = true;
+        }
+        if matches!(
+            w.status.as_str(),
+            "CLAIMED" | "SENDING" | "UNKNOWN" | "QUEUED"
+        ) {
+            let receipt = core.store.watch_reply(&w.id)?;
+            if let Some(r) = receipt {
+                w.status = r.status;
+                w.native_turn = r.turn_id;
+            } else if w.status == "CLAIMED" {
+                w.status = "UNKNOWN".into();
+            }
+        }
+    }
+    let o = match observe(&c) {
+        Ok(o) => o,
+        Err(e) => {
+            let mut row = audit(
+                at,
+                None,
+                "读取失败",
+                d.state.wake.as_ref().map(|w| w.id.as_str()),
+                Some(&e),
+            );
+            row["zones"] = json!({"zones":c.zone_ids.iter().map(|id|json!({"id":id,"states":{"UNAVAILABLE":1}})).collect::<Vec<_>>()});
+            save(core, rev, &d, Some(row))?;
+            return Ok(());
+        }
+    };
+    let own_root_running = d
+        .state
+        .wake
+        .as_ref()
+        .is_some_and(|w| w.native_turn == o.root_turn || w.status != "SENT");
+    if !o.running.is_empty() {
+        if o.running.iter().any(|id| id != &c.root_thread_id) || !own_root_running {
+            d.state.idle_since = None;
+            d.state.wake = None;
+        }
+        save(core, rev, &d, Some(audit(at, Some(&o), "不动", None, None)))?;
+        return Ok(());
+    }
+    if o.pending {
+        save(
+            core,
+            rev,
+            &d,
+            Some(audit(
+                at,
+                Some(&o),
+                "不动",
+                None,
+                Some("PENDING_REQUEST_OR_RECEIPT"),
+            )),
+        )?;
+        return Ok(());
+    }
+    let idle = *d.state.idle_since.get_or_insert(at);
+    if at - idle < i64::from(c.quiet_minutes) * MINUTE
+        || at - o.last_activity < i64::from(c.quiet_minutes) * MINUTE
+    {
+        save(
+            core,
+            rev,
+            &d,
+            Some(audit(at, Some(&o), "不动", None, Some("QUIET_THRESHOLD"))),
+        )?;
+        return Ok(());
+    }
+    if stop_line(&o.root_first_line) {
+        let turn = o
+            .root_turn
+            .as_deref()
+            .ok_or("PATROL_ROOT_TURN_UNAVAILABLE")?;
+        let raised = alert(
+            core,
+            &c,
+            at,
+            &format!("stop:{}:{turn}", c.root_thread_id),
+            "STOP_MARKER",
+            Some(turn),
+            &o.root_first_line,
+            notify,
+        )?;
+        save(
+            core,
+            rev,
+            &d,
+            Some(audit(
+                at,
+                Some(&o),
+                if raised { "提醒用户" } else { "不动" },
+                None,
+                None,
+            )),
+        )?;
+        return Ok(());
+    }
+    if let Some(w) = &d.state.wake {
+        let mut raised = false;
+        if at - w.at >= 30 * MINUTE {
+            raised = alert(
+                core,
+                &c,
+                at,
+                &format!("stalled:{}", w.id),
+                "STILL_IDLE",
+                o.root_turn.as_deref(),
+                if w.status == "SENT" {
+                    "巡检叫醒后仍空着"
+                } else {
+                    "巡检投递尚未确认，请核查原回执；不会自动重发"
+                },
+                notify,
+            )?;
+        }
+        save(
+            core,
+            rev,
+            &d,
+            Some(audit(
+                at,
+                Some(&o),
+                if raised { "提醒用户" } else { "不动" },
+                Some(&w.id),
+                Some("SAME_IDLE_EPISODE"),
+            )),
+        )?;
+        return Ok(());
+    }
+    d.state.hour_wakes.retain(|t| at - *t < 60 * MINUTE);
+    if d.state.hour_wakes.len() >= 2 {
+        save(
+            core,
+            rev,
+            &d,
+            Some(audit(at, Some(&o), "不动", None, Some("HOURLY_LIMIT"))),
+        )?;
+        return Ok(());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    d.state.wake = Some(Wake {
+        id: id.clone(),
+        at,
+        source_turn: o.root_turn.clone(),
+        native_turn: None,
+        status: "CLAIMED".into(),
+        shape: o.shape.clone(),
+        followup_checked: false,
+    });
+    d.state.hour_wakes.push(at);
+    // Commit before the only native write. A crash/missing acknowledgement is
+    // retained for user reconciliation; this worker never retries the intent.
+    rev = save(
+        core,
+        rev,
+        &d,
+        Some(audit(
+            at,
+            Some(&o),
+            "叫醒",
+            Some(&id),
+            Some("INTENT_COMMITTED"),
+        )),
+    )?;
+    let result = send(&c, &o, &id);
+    let receipt = core.store.watch_reply(&id)?;
+    let w = d.state.wake.as_mut().unwrap();
+    w.status = receipt
+        .as_ref()
+        .map(|r| r.status.clone())
+        .or_else(|| {
+            result
+                .as_ref()
+                .ok()
+                .and_then(|v| v["status"].as_str().map(str::to_owned))
+        })
+        .unwrap_or("UNKNOWN".into());
+    w.native_turn = receipt.and_then(|r| r.turn_id).or_else(|| {
+        result
+            .as_ref()
+            .ok()
+            .and_then(|v| v["turnId"].as_str().map(str::to_owned))
+    });
+    let error = result.as_ref().err().map(|_| "PATROL_SEND_NOT_CONFIRMED");
+    save(
+        core,
+        rev,
+        &d,
+        Some(audit(at, Some(&o), "叫醒", Some(&id), error)),
+    )?;
+    Ok(())
+}
+fn rearm_observed_work(core: &RouterCore, at: i64) -> Result<(), String> {
+    let (rev, mut d) = load(core)?;
+    if !d.enabled || (d.state.wake.is_none() && d.state.idle_since.is_none()) {
+        return Ok(());
+    }
+    let c = d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?;
+    let view = core.store.management_zones()?;
+    topology(&view, c)?;
+    let running = view["zones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|z| c.zone_ids.iter().any(|id| z["id"] == *id))
+        .any(|z| {
+            std::iter::once(&z["manager"])
+                .chain(
+                    z["members"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|m| &m["conversation"]),
+                )
+                .any(|r| {
+                    r["threadId"] != c.root_thread_id
+                        && r["state"] == "RUNNING"
+                        && r["available"] == true
+                        && r["checkedAt"].as_i64().is_some_and(|t| at - t <= 30_000)
+                })
+        });
+    if running {
+        d.state.idle_since = None;
+        d.state.wake = None;
+        save(core, rev, &d, None)?;
+    }
+    Ok(())
+}
+pub(crate) fn tick(core: &RouterCore) {
+    let Ok(_lock) = gate().try_lock() else {
+        return;
+    };
+    let _ = rearm_observed_work(core, now());
+    let _ = evaluate(
+        core,
+        now(),
+        &|c| observe(core, c),
+        &|c, o, id| send(core, c, o, id),
+        &crate::watch_notifications::show_patrol,
+    );
+}
+// Inside the existing physical native write path, recheck local owner policy and
+// responsibility membership. This cannot grant steering or bypass UNKNOWN.
+pub(crate) fn guard(
+    core: &RouterCore,
+    r: &router_core::store::watch_reply::WatchReply,
+    s: &crate::host_application::Session,
+) -> Result<(), String> {
+    let (_, d) = load(core)?;
+    let Some(w) = d.state.wake.as_ref().filter(|w| w.id == r.id) else {
+        return Ok(());
+    };
+    let c = d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?;
+    if !d.enabled
+        || r.thread_id != c.root_thread_id
+        || r.text != MESSAGE
+        || r.mode != "SEND"
+        || r.expected_turn_id != w.source_turn
+        || w.status != "CLAIMED"
+    {
+        return Err("PATROL_POLICY_CHANGED_NOT_SENT".into());
+    }
+    let view = core.store.management_zones()?;
+    let shape = topology(&view, c)?;
+    if fingerprint(&shape) != w.shape {
+        return Err("PATROL_MEMBERS_CHANGED_NOT_SENT".into());
+    }
+    let ids: Vec<String> = shape
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|z| {
+            z["conversations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|r| r["threadId"].as_str().map(str::to_owned))
+        })
+        .collect();
+    if core.store.patrol_has_unsettled_except(&ids, &r.id)?
+        || s.pending_codex_requests
+            .values()
+            .any(|p| ids.contains(&p.thread_id))
+    {
+        return Err("PATROL_REQUEST_BECAME_PENDING_NOT_SENT".into());
+    }
+    for z in shape.as_array().unwrap() {
+        for row in z["conversations"].as_array().unwrap() {
+            let id = row["threadId"]
+                .as_str()
+                .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
+            if id != c.root_thread_id {
+                if row["provider"] == "CLAUDE_CODE" {
+                    let sid = id
+                        .strip_prefix("claude_code:")
+                        .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
+                    let cwd = row["cwd"].as_str().ok_or("PATROL_MEMBER_UNAVAILABLE")?;
+                    let current = crate::claude_code::observed_session(core, sid, Some(cwd))?;
+                    if !matches!(
+                        current.state.as_str(),
+                        "COMPLETE" | "EMPTY" | "FAILED" | "INTERRUPTED"
+                    ) || !core
+                        .store
+                        .unconfirmed_claude_owner_requests(sid)?
+                        .is_empty()
+                    {
+                        return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
+                    }
+                }
+                if s.adapter.as_ref().is_some_and(|a| a.is_turn_active(id)) {
+                    return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
+                }
+                let state = view["zones"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["id"] == z["id"])
+                    .and_then(|v| {
+                        if v["manager"]["threadId"] == id {
+                            Some(&v["manager"])
+                        } else {
+                            v["members"]
+                                .as_array()
+                                .and_then(|ms| {
+                                    ms.iter().find(|m| m["conversation"]["threadId"] == id)
+                                })
+                                .map(|m| &m["conversation"])
+                        }
+                    })
+                    .and_then(|v| v["state"].as_str());
+                if state == Some("RUNNING") {
+                    return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests;

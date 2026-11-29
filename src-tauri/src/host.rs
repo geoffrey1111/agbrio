@@ -15,6 +15,7 @@ pub(crate) struct HostRuntime {
     pub(crate) web:Arc<crate::web_availability::Watchdog>,
     shared_stop:Arc<std::sync::atomic::AtomicBool>,
     shared_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+    patrol_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     setup_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     events_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub(crate) hosted_child:Arc<Mutex<Option<std::process::Child>>>,
@@ -109,6 +110,7 @@ impl Default for HostRuntime {
             ),
             instance:Arc::new(uuid::Uuid::new_v4().to_string()),
             web:Default::default(),
+            patrol_worker:Default::default(),
             shared_stop:Default::default(),shared_worker:Default::default(),setup_worker:Default::default(),events_worker:Default::default(),
             exact_host_operation: Default::default(),
             mobile: Default::default(),mobile_config:Default::default(),mobile_probe:Default::default(),
@@ -123,6 +125,11 @@ impl Default for HostRuntime {
 }
 
 impl HostRuntime {
+    pub(crate) fn start_patrol(&self,core:RouterCore){
+        let Ok(mut worker)=self.patrol_worker.lock()else{return;};if worker.is_some(){return;}
+        let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){crate::patrol::tick(&core);for _ in 0..50{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}}}));
+    }
+
     pub(crate) fn start_shared_reconnection(&self,core:RouterCore,sink:Arc<dyn router_core::events::EventSink>){
         let Ok(mut worker)=self.shared_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{
@@ -206,6 +213,7 @@ impl HostRuntime {
 
     pub(crate) fn shutdown(&self, core: &RouterCore) {
         self.shared_stop.store(true,std::sync::atomic::Ordering::Release);
+        if let Ok(mut worker)=self.patrol_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}
         if let Ok(mut worker)=self.shared_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}
         if let Ok(mut worker)=self.setup_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}
         if let Ok(mut worker)=self.events_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}

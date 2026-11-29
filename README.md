@@ -58,6 +58,9 @@ Keep your computer and Agbrio online. Enable notifications on the receiving devi
 
 Read linked documents, images and project boards in place. API / MCP is available when you need a custom integration.
 
+Owners can optionally enable a [Host-local Codex idle patrol](docs/PATROL.md)
+through the CLI, with stop markers and durable repeat protection.
+
 </details>
 
 <sub>Screenshots show the current interface with fictional example data.</sub>
