@@ -13,10 +13,13 @@
 .mz-loading{color:var(--v7-muted)}
 
 /* ---------- zone switcher ---------- */
-.mz-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
-.mz-zones{flex:1;min-width:0;display:flex;gap:8px;overflow-x:auto;padding:4px 2px;scrollbar-width:none}
-.mz-zones::-webkit-scrollbar{display:none}
-.management-page .mz-zones>button{flex:none;position:relative;max-width:280px;padding:6px 14px 6px 6px;background:var(--v7-surface);box-shadow:var(--v7-raise);border-radius:999px;gap:8px}
+.mz-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px;min-width:0}
+.mz-zones-shell{flex:1;min-width:0;display:flex;align-items:center;gap:4px;overflow:hidden}
+.mz-zones{flex:1;min-width:0;display:flex;gap:8px;overflow-x:auto;padding:4px 2px;scrollbar-width:thin;scrollbar-color:var(--v7-line-strong) transparent;overscroll-behavior-x:contain;touch-action:pan-x pan-y pinch-zoom}
+.mz-zones::-webkit-scrollbar{height:4px}
+.mz-zones::-webkit-scrollbar-thumb{background:var(--v7-line-strong);border-radius:999px}
+.management-page .mz-zones-shell>.mz-zone-scroll{flex:none;width:44px;padding:8px;background:var(--v7-bg-sunken);color:var(--v7-ink-2);touch-action:manipulation}
+.management-page .mz-zones>button{flex:none;position:relative;max-width:min(280px,100%);padding:6px 14px 6px 6px;background:var(--v7-surface);box-shadow:var(--v7-raise);border-radius:999px;gap:8px}
 .management-page .mz-zones>button[aria-pressed=true]{background:var(--v7-selected);color:var(--v7-accent-ink);font-weight:600;box-shadow:none}
 html .management-page .mz-zones .v6-avatar{width:30px;height:30px}
 html .management-page .mz-zones .v6-avatar img{border-radius:50%}
@@ -197,7 +200,7 @@ html .management-page .management-legacy .v6-avatar{flex:0 0 32px;width:32px;hei
 @media(max-width:650px){
  .management-page{padding:8px 16px calc(28px + env(safe-area-inset-bottom,0px));font-size:16px}
  .mz-bar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 8px}
- .mz-zones{grid-column:1/-1}
+ .mz-zones-shell{grid-column:1/-1}
  .management-page .mz-bar>button.mz-zone-new{justify-self:start;padding:6px 12px}
  .mz-inspector{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;z-index:41;border-radius:20px 20px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom,0px));max-height:80dvh;overflow:auto}
  .management-page .mz-sheet-backdrop{display:block;position:fixed;inset:0;z-index:40;background:rgb(30 27 24 / 28%)}

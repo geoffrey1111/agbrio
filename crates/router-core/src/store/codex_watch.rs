@@ -131,7 +131,10 @@ pub(super) fn primary_chat_context(c:&Connection,id:&str)->Result<CodexWatch,Str
   let generation=-(i64::from_str_radix(&hash[..13],16).map_err(|_|"REPLY_CONTEXT_INVALID")?+1);
   return Ok(CodexWatch{runtime:observed_runtime(id,&cwd),thread_id:id.into(),label,cwd,enabled:true,generation,snapshot:WatchSnapshot{state:"UNKNOWN".into(),turn_id:None,item_id:None,text:String::new()},checked_at:0,error_code:None,retry_after:0,send_count:0,shown_at:0,changed_at:0});
  }
- c.query_row("SELECT thread_id,label,cwd,enabled,generation,snapshot_json,checked_at,error_code,retry_after,(SELECT shown_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS shown_at,(SELECT changed_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS changed_at FROM codex_watches WHERE thread_id=?1 AND NOT EXISTS(SELECT 1 FROM watch_removed_items WHERE kind='WATCH' AND id=codex_watches.thread_id)",[id],watch_row).optional().map_err(db_error)?.ok_or("WATCH_NOT_FOUND".into())
+ let watch=c.query_row("SELECT thread_id,label,cwd,enabled,generation,snapshot_json,checked_at,error_code,retry_after,(SELECT shown_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS shown_at,(SELECT changed_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS changed_at FROM codex_watches WHERE thread_id=?1 AND NOT EXISTS(SELECT 1 FROM watch_removed_items WHERE kind='WATCH' AND id=codex_watches.thread_id)",[id],watch_row).optional().map_err(db_error)?;
+ if let Some(w)=watch{return Ok(w)}
+ if provider=="CLAUDE_CODE"{return super::management_zones::manager_chat_context(c,id)}
+ Err("WATCH_NOT_FOUND".into())
 }
 pub(super) fn chat_context(c:&Connection,id:&str)->Result<CodexWatch,String>{match primary_chat_context(c,id){Ok(w)=>Ok(w),Err(e) if e=="WATCH_NOT_FOUND"&&id.starts_with(super::claude_manual::PREFIX)=>super::claude_child_contexts::context(c,id),Err(e)=>Err(e)}}
 

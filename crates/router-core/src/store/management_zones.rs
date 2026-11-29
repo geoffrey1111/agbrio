@@ -69,6 +69,20 @@ fn manager(c:&Connection,id:&str)->Result<(),String>{
     if c.query_row("SELECT EXISTS(SELECT 1 FROM management_members WHERE thread_id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err("MANAGEMENT_MANAGER_IS_EXECUTOR".into());}
     Ok(())
 }
+/// Owner-appointed managers are first-class chat destinations even without a
+/// separate visible watch. Pin the seat epoch, native identity and directory;
+/// do not create a watch, revive an explicit removal or expand any grant.
+pub(super) fn manager_chat_context(c:&Connection,id:&str)->Result<codex_watch::CodexWatch,String>{
+    claude_manual::native_id(id)?;
+    if c.query_row("SELECT EXISTS(SELECT 1 FROM watch_removed_items WHERE kind='WATCH' AND id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err("WATCH_NOT_FOUND".into());}
+    let seat:Option<(String,i64)>=c.query_row("SELECT id,manager_epoch FROM management_zones WHERE manager_id=?1 ORDER BY id LIMIT 1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
+    let Some((zone,epoch))=seat else{return Err("WATCH_NOT_FOUND".into())};
+    let row=conversation(c,id)?;
+    if !Path::new(&row.cwd).is_absolute(){return Err("WATCH_PROJECT_UNAVAILABLE".into());}
+    let hash=length_prefixed_hash(&[b"management-claude-chat-v1",zone.as_bytes(),&epoch.to_be_bytes(),id.as_bytes(),row.cwd.as_bytes()]);
+    let generation=-(i64::from_str_radix(&hash[..13],16).map_err(|_|"REPLY_CONTEXT_INVALID")?+1);
+    Ok(codex_watch::CodexWatch{runtime:codex_watch::observed_runtime(id,&row.cwd),thread_id:id.into(),label:row.label,cwd:row.cwd,enabled:true,generation,snapshot:codex_watch::WatchSnapshot{state:"UNKNOWN".into(),turn_id:None,item_id:None,text:String::new()},checked_at:row.checked_at,error_code:None,retry_after:0,send_count:0,shown_at:0,changed_at:0})
+}
 pub(super) fn assigned_manager(c:&Connection,thread:&str)->Result<Option<String>,String>{
     c.query_row("SELECT z.manager_id FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.thread_id=?1",[thread],|r|r.get::<_,Option<String>>(0)).optional().map(Option::flatten).map_err(db_error)
 }
@@ -474,6 +488,33 @@ impl RouterStore {
         (d,s,format!("claude_code:{sid}"),manager,source)
     }
     pub(super) fn create(s:&RouterStore,label:&str,manager:&str)->String{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"CREATE","name":label,"managerId":manager})).unwrap()["zoneId"].as_str().unwrap().into()}
+    #[test]
+    fn manager_chat_context_follows_owner_seat_epoch_without_a_separate_watch(){
+        let(_d,s,claude,codex,source)=fixture();
+        assert!(s.codex_chat_context(&claude).is_err());
+        let zone=create(&s,"Manager context",&claude);
+        let first=s.codex_chat_context(&claude).unwrap();assert!(first.enabled&&first.generation<0);
+        assert!(s.codex_watches().unwrap().iter().all(|w|w.thread_id!=claude));
+        add(&s,&zone,&source,1).unwrap();assert_eq!(s.codex_chat_context(&claude).unwrap().generation,first.generation);
+        let reply=super::super::watch_reply::WatchReply{id:Uuid::new_v4().to_string(),thread_id:claude.clone(),cwd:first.cwd.clone(),generation:first.generation,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),text:"fictional queue entry; never offered".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+        assert_eq!(s.prepare_watch_reply(&reply).unwrap().status,"QUEUED");s.finish_watch_reply(&reply.id,"UNKNOWN",None,Some("FIXTURE_UNCERTAIN")).unwrap();
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":zone,"revision":2,"managerId":codex})).unwrap();
+        assert!(s.codex_chat_context(&claude).is_err());
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":zone,"revision":3,"managerId":claude})).unwrap();
+        let next=s.codex_chat_context(&claude).unwrap();assert_ne!(next.generation,first.generation);
+        assert_eq!(s.watch_reply(&reply.id).unwrap().unwrap().status,"UNKNOWN");
+        let mut fresh=reply;fresh.id=Uuid::new_v4().to_string();fresh.generation=next.generation;
+        assert_eq!(s.prepare_watch_reply(&fresh).unwrap_err(),"REPLY_PREVIOUS_PENDING_CHECK_FIRST");
+    }
+    #[test]
+    fn manager_chat_context_does_not_revive_an_explicit_watch_pause_or_removal(){
+        let(_d,s,claude,_,_)=fixture();create(&s,"Manager context",&claude);
+        let initial=s.codex_chat_context(&claude).unwrap();
+        s.enable_codex_watch(&claude,"Explicit watch",&initial.cwd,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+        assert_eq!(s.codex_chat_context(&claude).unwrap().generation,1);
+        s.pause_codex_watch(&claude).unwrap();assert!(!s.codex_chat_context(&claude).unwrap().enabled);
+        s.set_watch_item_removed("WATCH",&claude,true).unwrap();assert!(s.codex_chat_context(&claude).is_err());
+    }
     pub(super) fn add(s:&RouterStore,zone:&str,source:&str,revision:i64)->Result<Value,String>{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"ADD","zoneId":zone,"revision":revision,"threadId":source,"generation":1}))}
     #[test]
     fn agy_passive_result_requires_original_sent_receipt_and_deduplicates() {

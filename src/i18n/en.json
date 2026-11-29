@@ -1967,5 +1967,7 @@
   "请到运行 Agbrio 的 Windows 电脑上，打开侧边栏的 MCP & CLI 获取本机命令。": "Open MCP & CLI in the sidebar on the Windows computer running Agbrio for the local command.",
   "执行状态待确认，正在重试": "Checking execution status again",
   "最近一条消息：{0}": "Latest message: {0}",
-  "{0} 条对话的执行状态待确认，正在重试。": "Checking the execution status of {0} conversations again."
+  "{0} 条对话的执行状态待确认，正在重试。": "Checking the execution status of {0} conversations again.",
+  "向左滚动管理区": "Scroll management areas left",
+  "向右滚动管理区": "Scroll management areas right"
 }

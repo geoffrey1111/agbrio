@@ -16,6 +16,8 @@ const count=Number(new URLSearchParams(location.search).get('members')??10);
 const spare=[row('spare-1','首领切入插画','CODEX','RESULT_READY'),row('spare-2','制作正式 UI 资源关键样张','CODEX','IDLE')];
 const snapshot:ManagementSnapshot=new URLSearchParams(location.search).get('empty')?{zones:[],candidates:[manager,backup,mac,...big],legacyAssignments:[{managerId:manager.threadId,threadId:'art'},{managerId:manager.threadId,threadId:'card'}]}:{zones:[{id:'game',name:'游戏开发管理',managerId:manager.threadId,manager,revision:1,updatedAt:Date.now(),members:big.slice(0,count).map(conversation=>({threadId:conversation.threadId,generation:1,conversation}))},{id:'mac',name:'Mac 适配方案',managerId:mac.threadId,manager:mac,revision:1,updatedAt:Date.now(),members:big.slice(count).map(conversation=>({threadId:conversation.threadId,generation:1,conversation}))},{id:'release',name:'发布维护',managerId:backup.threadId,manager:backup,revision:1,updatedAt:Date.now(),members:[]}],candidates:[manager,backup,mac,...big,...spare],legacyAssignments:[]};
 if(new URLSearchParams(location.search).has('legacy'))snapshot.legacyAssignments=spare.map(c=>({managerId:manager.threadId,threadId:c.threadId}));
+const zonesCount=Number(new URLSearchParams(location.search).get('zones')??0);
+if(zonesCount>3&&zonesCount<=40){const first=snapshot.zones[0];snapshot.zones=Array.from({length:zonesCount},(_,i)=>i===0?first:{...first,id:`zone-${i}`,name:`管理区 ${i+1} · 工程与资源协作`,managerId:`manager-${i}`,manager:{...backup,threadId:`manager-${i}`,label:`管理 ${i+1}`},members:[]});}
 const receipts=new Map<string,unknown>();
 const api:ManagementApi={read:async()=>structuredClone(snapshot),change:async input=>{
  if(receipts.has(input.requestId))return receipts.get(input.requestId);

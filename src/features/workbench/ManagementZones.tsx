@@ -8,6 +8,7 @@ import type {CodexWatch,NotificationApi} from './CodexNotifications';
 import {managementZoneApi,type ManagementApi,type ManagementChange,type ManagementSnapshot,type ManagementZone,type ManagedConversation} from './managementZoneApi';
 import {t} from '../../i18n';
 import {useBackLayer} from './navigationHistory';
+import {ManagementZoneTabs} from './ManagementZoneTabs';
 import {readModels} from './readModelCache';
 import '../../styles/management-zones.css';
 
@@ -211,8 +212,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
 
  return <section className="management-page" aria-label={t('管理区拓扑')} data-narrow={narrow||undefined}>
   {data&&data.zones.length>0&&<div className="mz-bar">
-   <div ref={zonesBar} className="mz-zones" role="group" aria-label={t('选择管理区')}>{data.zones.map(z=><button type="button" key={z.id} aria-pressed={z.id===selected} disabled={Boolean(pending)&&z.id!==selected} onClick={()=>{if(z.id===selected)return;setSelected(z.id);setFocus(null);setOpenError('');}}>{z.manager&&<Avatar row={z.manager}/>}<span className="mz-zone-name">{z.name}</span>{!readFailed&&<span className="mz-zone-count" aria-label={t('{0} 条正在执行',runningByZone.get(z.id)?.length??0)}>{runningByZone.get(z.id)?.length??0}</span>}</button>)}
-   </div>
+   <ManagementZoneTabs containerRef={zonesBar} selected={selected??''} contentKey={data.zones.map(z=>`${z.id}:${z.name}`).join('|')}>{data.zones.map(z=><button type="button" key={z.id} aria-pressed={z.id===selected} disabled={Boolean(pending)&&z.id!==selected} onClick={()=>{if(z.id===selected)return;setSelected(z.id);setFocus(null);setOpenError('');}}>{z.manager&&<Avatar row={z.manager}/>}<span className="mz-zone-name">{z.name}</span>{!readFailed&&<span className="mz-zone-count" aria-label={t('{0} 条正在执行',runningByZone.get(z.id)?.length??0)}>{runningByZone.get(z.id)?.length??0}</span>}</button>)}</ManagementZoneTabs>
    <button type="button" className="mz-zone-new" aria-label={t('新建管理区')} disabled={locked} onClick={()=>edit({kind:'CREATE'})}><Plus size={17} aria-hidden/><span>{t('新建')}</span></button>
    {zone&&<div className="mz-view" role="group" aria-label={t('显示方式')}><button type="button" aria-pressed={view==='NORMAL'} aria-label={t('普通视图')} title={t('普通视图')} onClick={()=>setView('NORMAL')}><LayoutList size={17} aria-hidden/><span>{t('普通')}</span></button><button type="button" aria-pressed={view==='MAP'} aria-label={t('星图视图')} title={t('星图视图')} onClick={()=>setView('MAP')}><Orbit size={17} aria-hidden/><span>{t('星图')}</span></button></div>}
    {zone&&<Menu label={t('管理区操作')}>{close=><>
