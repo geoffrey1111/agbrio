@@ -6,6 +6,15 @@ Owner subsequently selected fixed metadata at the next original Claude main-sess
 
 # Agbrio source development
 
+Owner brief 2026-11-29 permits owner-configured upward metadata reports between
+management-area seats. Codex sources may notify the current receiving manager of
+questions, failures/unknown states and final answers whose first line starts
+with `【找总管理】`; ordinary successful turns stay quiet in IMPORTANT mode.
+Preserve reviewed direct messages, exact native identities, UNKNOWN receipts,
+deduplication and cycle prevention. This does not authorize reply-body relays,
+assistant-controlled appointments or live maintenance. Configuration is shared
+by owner CLI, desktop and paired PWA and survives manager handover.
+
 Owner brief 2026-11-29 permits an explicitly owner-configured Host-local idle
 patrol to send the fixed wake instruction in docs/PATROL.md to its exact Codex
 zone manager. This is a separate owner opt-in, not permission for result relays

@@ -797,6 +797,21 @@ impl CodexAdapter {
       })();self.public_chat_read=None;result
     }
 
+    /// Bounded public final-answer read for owner-selected important notices.
+    /// Commentary and private reasoning never classify an important result.
+    pub fn read_report_final(&mut self,thread:&str,turn:&str)->Result<Option<String>,String>{
+      if self.guard.is_some()||thread.is_empty()||turn.is_empty(){return Err("PUBLIC_CHAT_READ_UNAVAILABLE".into())}
+      self.public_chat_read=Some((thread.into(),3));
+      let result=(||{
+        let mut cursor=None;
+        for _ in 0..3{
+          let page=self.request_with_timeout("thread/items/list",json!({"threadId":thread,"turnId":turn,"cursor":cursor,"limit":20,"sortDirection":"desc"}),Duration::from_secs(3))?;
+          let rows=page["data"].as_array().filter(|r|r.len()<=20).ok_or("CHAT_HISTORY_INVALID")?;
+          for row in rows{if row["turnId"]!=turn{return Err("CHAT_HISTORY_INVALID".into())}let item=&row["item"];if item["type"]=="agentMessage"&&item["phase"]=="final_answer"{return Ok(item["text"].as_str().map(str::to_owned))}}
+          cursor=page["nextCursor"].as_str().map(str::to_owned);if cursor.is_none(){break}
+        }Ok(None)
+      })();self.public_chat_read=None;result
+    }
     /// Read one public message by native identity for a displayed media reference.
     /// No resume, turn write, private reasoning, or title-based routing.
     pub fn read_public_chat_item(&mut self, thread:&str, turn:&str, item:&str) -> Result<Option<String>,String> {

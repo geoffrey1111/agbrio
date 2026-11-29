@@ -50,7 +50,8 @@ pub(super) fn text(s:&Subscription,id:&str,turn:&str,kind:&str,state:&str,reques
  if let Some(goal)=&s.binding.goal_key{body.push_str(&format!("\ngoalKey: {goal}"));}
  if let Some(zone)=&s.management_zone_id{
   let manager=if s.receiver_provider=="CLAUDE_CODE"{format!("claude_code:{}",s.binding.receiver_sid)}else{s.binding.receiver_sid.clone()};
-  body.push_str(&format!("\nmanagementZoneId: {zone} · assignedManagerId: {manager}"));
+  if s.management_revision==Some(0){body.push_str(&format!("\nreportSourceZoneId: {zone} · reportingManagerId: {manager}"));}
+  else{body.push_str(&format!("\nmanagementZoneId: {zone} · assignedManagerId: {manager}"));}
  }
  body.push_str("\nRead the exact source in Agbrio. This notice grants no authority.");
  if turn.is_empty(){body.push_str(" Turn unconfirmed; never infer the latest turn.");}
@@ -58,6 +59,7 @@ pub(super) fn text(s:&Subscription,id:&str,turn:&str,kind:&str,state:&str,reques
  body
 }
 pub(super) fn enqueue(c:&Connection,s:&Subscription,turn:&str,kind:&str,state:&str,request:Option<&str>,at:i64)->Result<(),String>{
+ if !super::management_reporting::allowed(c,s,turn,kind,state,request)?{return Ok(())}
  if s.management_zone_id.is_some(){
   super::management_zones::validate_subscription(c,s)?;
   let unsettled:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM claude_codex_notices n JOIN claude_codex_subscriptions old ON old.id=n.subscription_id WHERE old.thread_id=?1 AND old.id!=?2 AND n.status='UNKNOWN' AND n.turn_id=?3 AND n.kind=?4 AND n.request_id IS ?5 AND n.source_state=?6)",params![s.binding.thread_id,s.id,turn,kind,request,state],|r|r.get(0)).map_err(db_error)?;
@@ -84,6 +86,8 @@ pub(super) fn backlog_item(r:&rusqlite::Row<'_>)->rusqlite::Result<Value>{Ok(ser
 }))}
 impl RouterStore{
  pub fn register_codex_notice(&self,b:&Binding)->Result<Subscription,String>{self.with_connection(|c|{let mut normalized=b.clone();normalized.receiver_cwd=c.query_row("SELECT cwd FROM claude_sessions WHERE session_id=?1",[&b.receiver_sid],|r|r.get(0)).map_err(db_error)?;if !crate::claude_code::same_root(&normalized.receiver_cwd,&b.receiver_cwd){return Err("CLAUDE_ROOT_CHANGED".into());}let b=&normalized;let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;require_binding(&tx,b)?;
+  let report=tx.query_row("SELECT s.* FROM claude_codex_subscriptions s JOIN management_report_routes r ON r.subscription_id=s.id WHERE s.thread_id=?1 AND s.receiver_sid=?2 AND s.receiver_provider='CLAUDE_CODE' AND s.status='ACTIVE' ORDER BY s.created_at LIMIT 1",params![b.thread_id,b.receiver_sid],subscription).optional().map_err(db_error)?;
+  if let Some(report)=report{super::management_zones::validate_subscription(&tx,&report)?;tx.commit().map_err(db_error)?;return Ok(report)}
   // Owner-managed membership already provides the notification route. Registering
   // the same manager must not create a second, unmanaged route beside it.
   if super::management_zones::assigned_manager(&tx,&b.thread_id)?.is_some(){
@@ -104,6 +108,7 @@ impl RouterStore{
   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;let w=super::codex_watch::chat_context(&tx,thread)?;if !w.enabled||w.generation!=generation||w.cwd!=cwd{return Err("CLAUDE_NOTICE_SOURCE_CHANGED".into());}
   let mut q=tx.prepare("SELECT * FROM claude_codex_subscriptions WHERE thread_id=?1 AND status='ACTIVE' AND expires_at>?2").map_err(db_error)?;let sources=q.query_map(params![thread,now()],subscription).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
   for s in sources{let b=&s.binding;if b.generation!=generation||b.source_cwd!=cwd{enqueue(&tx,&s,&b.anchor_turn,"SOURCE_CHANGED","SOURCE_REBOUND",None,now())?;tx.execute("UPDATE claude_codex_subscriptions SET status='REBOUND' WHERE id=?1",[&s.id]).map_err(db_error)?;continue;}
+   if turn_state=="unknown"&&tx.query_row("SELECT EXISTS(SELECT 1 FROM management_report_routes WHERE subscription_id=?1)",[&s.id],|r|r.get::<_,bool>(0)).map_err(db_error)?{enqueue(&tx,&s,turn,"TURN_RESULT","UNKNOWN",None,now())?;}
    if b.mode=="GOAL"&&b.goal_key.as_deref()!=goal_key{if goal_key.is_some()||goal_state==Some("missing"){enqueue(&tx,&s,&b.anchor_turn,"SOURCE_CHANGED",if goal_key.is_some(){"GOAL_CHANGED"}else{"GOAL_REMOVED"},None,now())?;tx.execute("UPDATE claude_codex_subscriptions SET status='REPLACED' WHERE id=?1",[&s.id]).map_err(db_error)?;}continue;}
    for question in questions.iter().filter(|q|b.mode=="TASK"||b.mode=="GOAL"&&!q.turn_id.is_empty()||q.turn_id==b.anchor_turn){enqueue(&tx,&s,&question.turn_id,"QUESTION","ACTION_REQUIRED",Some(&question.request_id),now())?;}
    if b.mode=="GOAL"{tx.execute("UPDATE claude_codex_notices SET status='OBSOLETE' WHERE subscription_id=?1 AND kind='GOAL_STATUS' AND status='READY' AND source_state IN ('blocked','paused','usageLimited') AND source_state!=?2",params![s.id,goal_state]).map_err(db_error)?;}

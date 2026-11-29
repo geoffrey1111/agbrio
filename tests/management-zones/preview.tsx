@@ -32,6 +32,7 @@ const api:ManagementApi={read:async()=>structuredClone(snapshot),change:async in
  if(target){
   if(input.action==='APPOINT'){target.managerId=input.managerId!;target.manager=snapshot.candidates.find(c=>c.threadId===input.managerId)!;}
   if(input.action==='RENAME')target.name=input.name!;
+  if(input.action==='REPORTING')target.reporting={mode:input.reportMode!,targetZoneId:input.reportTargetZoneId??null,sourceId:target.managerId,receiverId:snapshot.zones.find(z=>z.id===input.reportTargetZoneId)?.managerId??null,state:input.reportMode==='OFF'?'OFF':'ON'};
   if(input.action==='MOVE'){const old=snapshot.zones.find(z=>z.id===input.fromZoneId)!;const member=old.members.find(m=>m.threadId===input.threadId)!;old.members=old.members.filter(m=>m!==member);old.revision++;target.members.push(member);}
   if(input.action==='REMOVE')target.members=target.members.filter(m=>m.threadId!==input.threadId);
   if(input.action==='ADD'){const conversation=snapshot.candidates.find(c=>c.threadId===input.threadId)!;target.members.push({threadId:conversation.threadId,generation:conversation.generation,conversation});}

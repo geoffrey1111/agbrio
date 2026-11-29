@@ -3,6 +3,7 @@ fn legacy_store(path:&Path)->RouterStore {
     let mut connection=Connection::open(path).unwrap();
     connection.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     run_migrations(&mut connection).unwrap();run_normal_feature_migrations(&mut connection).unwrap();
+    managed_conversations::migrate(&mut connection).unwrap();
     role_bridge::migrate(&mut connection,path).unwrap();endpoint_claims::migrate(&mut connection,path).unwrap();
     bridge_notifications::migrate(&mut connection).unwrap();goal_control::migrate(&connection).unwrap();assistant_processed::migrate(&connection).unwrap();
     RouterStore{connection:Mutex::new(connection),_preview_profile:None}

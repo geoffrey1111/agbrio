@@ -229,3 +229,10 @@ html .management-page .management-legacy .v6-avatar{flex:0 0 32px;width:32px;hei
 
 .mz-dialog button.mz-confirm-danger{background:var(--v7-fail);color:#fff}
 .mz-inspector .management-error{margin:0;overflow-wrap:anywhere}
+.management-page .mz-bar>.mz-report-button{min-height:44px;flex-shrink:0;border:1px solid var(--v7-line-strong);border-radius:12px;padding:8px 12px;background:var(--v7-surface);color:inherit;cursor:pointer}
+.mz-report-fields{display:grid;gap:16px;overflow-wrap:anywhere}
+.mz-report-fields p{margin:0;color:var(--v7-ink-2);line-height:1.6}
+.mz-report-fields select{width:100%;min-width:0}
+@media(max-width:760px){.management-page .mz-bar>.mz-report-button{grid-column:1/-1;justify-self:start;max-width:100%}}
+
+.mz-dialog:has(.mz-report-fields) .management-editor footer{position:sticky;bottom:-24px;background:var(--v7-surface);padding:12px 0;margin-bottom:-12px}

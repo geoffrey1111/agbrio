@@ -3,6 +3,22 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {ManagementZones,constellation,tierOf} from './ManagementZones';
 import type {ManagementSnapshot,ManagementApi,ManagedConversation} from './managementZoneApi';
 afterEach(()=>{cleanup();sessionStorage.clear();});
+it('saves important-only upward reporting by management area, without copying conversation IDs',async()=>{
+ const {api}=fixture();fireEvent.click(await screen.findByRole('button',{name:/工程开发/,pressed:false}));
+ fireEvent.click(screen.getByRole('button',{name:/向上报告/}));
+ const dialog=screen.getByRole('dialog');expect(within(dialog).getByLabelText('报告方式')).toHaveValue('IMPORTANT');
+ expect(within(dialog).getByRole('button',{name:'保存报告设置'})).toBeDisabled();
+ fireEvent.change(within(dialog).getByLabelText('接收管理区'),{target:{value:'a'}});
+ fireEvent.click(within(dialog).getByRole('button',{name:'保存报告设置'}));
+ await waitFor(()=>expect(api.change).toHaveBeenCalledWith(expect.objectContaining({action:'REPORTING',zoneId:'b',revision:5,reportMode:'IMPORTANT',reportTargetZoneId:'a'})));
+});
+it('allows disabling reports after the source seat changes to Claude',async()=>{
+ const {api}=fixture(data=>{data.zones[0].reporting={mode:'IMPORTANT',state:'PAUSED',targetZoneId:'b',sourceId:'claude_code:old',receiverId:'new'};});
+ fireEvent.click(await screen.findByRole('button',{name:/向上报告.*已暂停/}));
+ const dialog=screen.getByRole('dialog');expect(within(dialog).getByRole('button',{name:'保存报告设置'})).toBeDisabled();
+ fireEvent.change(within(dialog).getByLabelText('报告方式'),{target:{value:'OFF'}});fireEvent.click(within(dialog).getByRole('button',{name:'保存报告设置'}));
+ await waitFor(()=>expect(api.change).toHaveBeenCalledWith(expect.objectContaining({action:'REPORTING',reportMode:'OFF'})));
+});
 it('does not offer adoption for another zone manager or an already assigned executor',async()=>{
  const {api}=fixture(data=>{data.legacyAssignments=[{managerId:'claude_code:old',threadId:'new'},{managerId:'claude_code:old',threadId:'exec'}];});
  await screen.findByRole('button',{name:/美术制作/,pressed:true});

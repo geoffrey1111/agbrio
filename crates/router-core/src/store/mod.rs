@@ -13,6 +13,7 @@ pub mod goal_control;
 pub mod local_safety;
 pub mod codex_notices;
 pub mod management_zones;
+pub mod management_reporting;
 pub mod management_reminders;
 pub mod patrol;
 pub mod mcp_events;
@@ -109,6 +110,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("claude-connection-policy-v1", include_str!("../../migrations/normal/041_claude_connection_policy.sql")),
     ("management-reminders-v1", include_str!("../../migrations/normal/042_management_reminders.sql")),
     ("claude-assistant-commands-v1", include_str!("../../migrations/normal/043_claude_assistant_commands.sql")),
+    ("management-reporting-v1", include_str!("../../migrations/normal/044_management_reporting.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -3917,7 +3919,7 @@ mod tests {
                 assert_eq!(
                     names,
                     vec![
-                        "app_settings",
+                        "antigravity_owner_settings", "app_settings",
                         "assistant_access",
                         "assistant_actions",
                         "assistant_approvals",
@@ -3927,7 +3929,7 @@ mod tests {
                         "assistant_oauth_refresh",
                         "assistant_sent_handoffs",
                         "child_result_baselines", "child_result_events", "child_result_preferences",
-                        "claude_bridge_commands", "claude_child_contexts",
+                        "claude_assistant_commands", "claude_bridge_commands", "claude_child_contexts",
                         "claude_codex_notice_claims", "claude_codex_notices", "claude_codex_subscriptions",
                         "claude_connection_policy", "claude_connections", "claude_control_leases",
                         "claude_event_journal", "claude_manual_commands", "claude_owner_requests",
@@ -3947,10 +3949,14 @@ mod tests {
                         "local_safety_receiver_leases",
                         "local_safety_resource_events",
                         "local_safety_settings",
+                        "managed_assistant_origins", "managed_conversations", "managed_public_messages",
                         "management_changes",
                         "management_claude_desktop",
                         "management_codex_attempts",
-                        "management_members",
+                        "management_members", "management_reminder_evidence",
+                        "management_report_marks",
+                        "management_report_routes",
+                        "management_reporting",
                         "management_zones",
                         "mcp_event_actions",
                         "mcp_event_deliveries",
@@ -3962,6 +3968,7 @@ mod tests {
                         "mcp_events",
                         "mobile_chatgpt_inbound_reviews",
                         "mobile_codex_outbound_reviews",
+                        "owner_conversation_creations", "patrol_alerts", "patrol_audit", "patrol_state",
                         "pi_command_tombstones", "pi_commands", "pi_directory_scopes",
                         "pi_owner_questions", "pi_public_items", "pi_scope_policies", "pi_task_access", "pi_tasks", "pi_tool_decisions",
                         "projects",

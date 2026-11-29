@@ -99,6 +99,9 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>,epoch:u6
    // TASK/TURN question delivery must not depend on the unrelated optional Goal
    // endpoint. GOAL subscriptions retain their original exact-contract fence.
    let needs_goal=sources.iter().any(|s|s.binding.thread_id==thread&&s.binding.mode=="GOAL");
+   if status=="completed"&&store.report_needs_final_marker(&thread,w.generation,turn)? {
+    if let Some(text)=a.read_report_final(&thread,turn)?{store.record_report_final(&thread,w.generation,turn,&text)?;}
+   }
    store.observe_codex_notices(&thread,w.generation,&w.cwd,turn,status,None,None,&questions)?;
    if let Some(config)=reminder.as_ref().filter(|r|sources.iter().any(|s|s.binding.thread_id==thread&&s.management_zone_id.as_deref()==Some(r.zone.as_str()))) {
     reminder_evidence=Some((config,turn.to_owned(),status.to_owned(),cards));
@@ -134,6 +137,26 @@ pub(crate) fn legacy_probe(core:&RouterCore,token:&str,p:&router_core::store::cl
 
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn important_manager_reports_read_only_final_answers_not_commentary(){
+  let d=tempfile::tempdir().unwrap();let root=d.path().to_str().unwrap().to_owned();let store=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());
+  let pair=store.create_claude_connection().unwrap();let sid=uuid::Uuid::new_v4().to_string();let instance=uuid::Uuid::new_v4().to_string();let thread=uuid::Uuid::new_v4().to_string();
+  store.ingest_claude_event(&pair.token,&router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+  store.enable_codex_watch(&thread,"Root",&root,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+  let change=|v|store.change_management_zone(&serde_json::from_value(v).unwrap()).unwrap();
+  let child=change(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"Child","managerId":thread}))["zoneId"].as_str().unwrap().to_owned();
+  let parent=change(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"Parent","managerId":format!("claude_code:{sid}")}))["zoneId"].as_str().unwrap().to_owned();
+  change(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent}));
+  let script=r#"const fs=require('node:fs'),root=process.argv[1];require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;fs.appendFileSync(root+'/rpc.log',q.method+'\n');const stage=JSON.parse(fs.readFileSync(root+'/stage.json'));let result={};if(q.method==='thread/read')result={thread:{id:q.params.threadId,cwd:root,status:{type:'idle'}}};else if(q.method==='thread/turns/list')result={data:[{id:stage.turn,status:'completed'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[{turnId:stage.turn,item:{id:'comment',type:'agentMessage',phase:'commentary',text:'【找总管理】 private commentary'}},{turnId:stage.turn,item:{id:'final',type:'agentMessage',phase:'final_answer',text:stage.text}}],nextCursor:null};else if(q.method!=='initialize')throw Error('unexpected write '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});"#;
+  std::fs::write(d.path().join("stage.json"),r#"{"turn":"ordinary","text":"normal final"}"#).unwrap();
+  let mut cmd=std::process::Command::new("node");cmd.args(["-e",script,&root]);let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(cmd,Arc::new(|_|{})).unwrap();adapter.initialize().unwrap();
+  let session=Arc::new(Mutex::new(Session{adapter:Some(adapter),..Default::default()}));let p:Command=serde_json::from_value(json!({"sessionId":sid,"instanceId":instance,"cwd":root,"action":"OFFER"})).unwrap();
+  poll(&store,&session,0,&mut None);assert!(store.codex_notice_sync(&pair.token,&p).unwrap()["notice"].is_null());
+  assert!(!store.report_needs_final_marker(&thread,1,"ordinary").unwrap());
+  std::fs::write(d.path().join("stage.json"),serde_json::to_vec(&json!({"turn":"important","text":"【找总管理】 private final"})).unwrap()).unwrap();
+  poll(&store,&session,0,&mut None);poll(&store,&session,0,&mut None);
+  let notice=store.codex_notice_sync(&pair.token,&p).unwrap()["notice"].clone();assert_eq!(notice["kind"],"TURN_RESULT");assert_eq!(notice["turnId"],"important");assert!(!notice["text"].as_str().unwrap().contains("private"));
+  let rpc=std::fs::read_to_string(d.path().join("rpc.log")).unwrap();assert!(rpc.lines().all(|m|matches!(m,"initialize"|"thread/read"|"thread/turns/list"|"thread/items/list")));assert_eq!(rpc.lines().filter(|m|*m=="thread/items/list").count(),2);
+ }
  #[test]fn native_metadata_observation_follows_one_goal_without_writing_or_checkpoint_spam(){
   let d=tempfile::tempdir().unwrap();let root=d.path().to_str().unwrap().to_string();let store=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());let pair=store.create_claude_connection().unwrap();let sid=uuid::Uuid::new_v4().to_string();let instance=uuid::Uuid::new_v4().to_string();
   store.ingest_claude_event(&pair.token,&router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();store.enable_codex_watch("20000000-0000-4000-8000-000000000002","fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"RUNNING".into(),turn_id:Some("current-turn".into()),item_id:None,text:String::new()}).unwrap();

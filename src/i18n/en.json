@@ -1969,5 +1969,20 @@
   "最近一条消息：{0}": "Latest message: {0}",
   "{0} 条对话的执行状态待确认，正在重试。": "Checking the execution status of {0} conversations again.",
   "向左滚动管理区": "Scroll management areas left",
-  "向右滚动管理区": "Scroll management areas right"
+  "向右滚动管理区": "Scroll management areas right",
+  "向上报告设置": "Upward reporting",
+  "向上报告": "Upward reports",
+  "只推要事": "Important only",
+  "全部回合": "Every turn",
+  "跟随管理区的当前负责人，换对话后不用重新订阅。当前仅支持 Codex 负责人发起自动报告；Claude 负责人会暂停此规则。": "Follows the current manager of each area. Switching conversations does not require resubscribing. Automatic reports currently require a Codex source manager; a Claude source pauses this rule.",
+  "报告方式": "Report mode",
+  "只推要事（推荐）": "Important only (recommended)",
+  "每轮完成都报告": "Report every completed turn",
+  "关闭向上报告": "Turn off upward reports",
+  "接收管理区": "Receiving management area",
+  "选择接收管理区": "Choose a receiving area",
+  "提问、失败和不确定状态仍会通知。普通完成回合仅在最终回复首行以【找总管理】开头时通知，不转发回复正文。同一事件不会重复推送。": "Questions, failures and uncertain states are still reported. A normal completed turn is reported only when the first line of its final answer starts with 【找总管理】. Reply bodies are not forwarded, and events are deduplicated.",
+  "关闭只停止自动报告；直接消息仍可排队发送。已尝试或送达不明的通知保留原回执，不会重发。": "Turning this off stops automatic reports. Direct messages can still be queued. Attempted or uncertain deliveries retain their original receipts and are never replayed.",
+  "保存报告设置": "Save report settings",
+  "报告设置已保存。": "Report settings saved."
 }

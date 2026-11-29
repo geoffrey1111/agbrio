@@ -20,9 +20,9 @@ const VIEW_KEY='agbrio.management.view';
 /** A per-device display preference only. */
 function initialView():ZoneView{try{const saved=localStorage.getItem(VIEW_KEY);if(saved==='NORMAL'||saved==='MAP')return saved;}catch{/* Presentation default below. */}return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(max-width: 650px)').matches?'NORMAL':'MAP';}
 const pendingKey=()=>`agbrio.management.pending:${readModels.presentationScope()??location.origin}`;
-function savedPending():ManagementChange|null{try{const value=JSON.parse(sessionStorage.getItem(pendingKey())??'null');return value&&typeof value.requestId==='string'&&/^[0-9a-f-]{36}$/.test(value.requestId)&&['CREATE','ADOPT','APPOINT','ADD','MOVE','REMOVE','RENAME','DELETE'].includes(value.action)?value:null;}catch{return null;}}
+function savedPending():ManagementChange|null{try{const value=JSON.parse(sessionStorage.getItem(pendingKey())??'null');return value&&typeof value.requestId==='string'&&/^[0-9a-f-]{36}$/.test(value.requestId)&&['CREATE','ADOPT','APPOINT','ADD','MOVE','REMOVE','RENAME','DELETE','REPORTING'].includes(value.action)?value:null;}catch{return null;}}
 function savePending(input:ManagementChange|null){try{if(input)sessionStorage.setItem(pendingKey(),JSON.stringify(input));else sessionStorage.removeItem(pendingKey());}catch{/* Memory intent and server idempotency remain available. */}}
-const rejected=new Set(['MANAGEMENT_CHANGED_REFRESH','MANAGEMENT_SOURCE_CHANGED_REFRESH','MANAGEMENT_ALREADY_ASSIGNED_USE_TRANSFER','MANAGEMENT_ALREADY_ASSIGNED','MANAGEMENT_MANAGER_IS_EXECUTOR','MANAGEMENT_EXECUTOR_IS_MANAGER','MANAGEMENT_ENABLE_WATCH_FIRST','MANAGEMENT_ZONE_NOT_EMPTY','MANAGEMENT_CONVERSATION_UNAVAILABLE','MANAGEMENT_ADOPTION_CHANGED_REFRESH','MANAGEMENT_REQUEST_INVALID','MANAGEMENT_REQUEST_CONFLICT','MANAGEMENT_NAME_INVALID','MANAGEMENT_MANAGER_UNSUPPORTED','MANAGEMENT_ZONE_NOT_FOUND','MANAGEMENT_ACTION_INVALID','MANAGEMENT_MEMBERSHIP_NOT_FOUND','MANAGEMENT_ZONE_LIMIT','MANAGEMENT_MANAGER_CAPACITY','MANAGEMENT_ADOPTION_INVALID']);
+const rejected=new Set(['MANAGEMENT_CHANGED_REFRESH','MANAGEMENT_SOURCE_CHANGED_REFRESH','MANAGEMENT_ALREADY_ASSIGNED_USE_TRANSFER','MANAGEMENT_ALREADY_ASSIGNED','MANAGEMENT_MANAGER_IS_EXECUTOR','MANAGEMENT_EXECUTOR_IS_MANAGER','MANAGEMENT_ENABLE_WATCH_FIRST','MANAGEMENT_ZONE_NOT_EMPTY','MANAGEMENT_CONVERSATION_UNAVAILABLE','MANAGEMENT_ADOPTION_CHANGED_REFRESH','MANAGEMENT_REQUEST_INVALID','MANAGEMENT_REQUEST_CONFLICT','MANAGEMENT_NAME_INVALID','MANAGEMENT_MANAGER_UNSUPPORTED','MANAGEMENT_ZONE_NOT_FOUND','MANAGEMENT_ACTION_INVALID','MANAGEMENT_MEMBERSHIP_NOT_FOUND','MANAGEMENT_ZONE_LIMIT','MANAGEMENT_MANAGER_CAPACITY','MANAGEMENT_ADOPTION_INVALID','MANAGEMENT_REPORT_INVALID','MANAGEMENT_REPORT_CYCLE','MANAGEMENT_REPORT_SOURCE_UNSUPPORTED']);
 const provider=(row:ManagedConversation)=>threadProviderLabel(row.threadId);
 const folder=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??'';
 const ATTENTION=['ACTION_REQUIRED','WAITING_DECISION','FAILED','INTERRUPTED','INCOMPLETE','UNKNOWN','CANCELLED'];
@@ -118,6 +118,7 @@ function Menu({label,children}:{label:string;children:(close:()=>void)=>ReactNod
 export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{api?:ManagementApi;watchApi?:NotificationApi;onOpenWatch:(watch:CodexWatch)=>void}){
  const [data,setData]=useState<ManagementSnapshot|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [editor,setEditor]=useState<Editor|null>(null),[name,setName]=useState(''),[nameTouched,setNameTouched]=useState(false),[choice,setChoice]=useState(''),[query,setQuery]=useState('');
+ const [reportMode,setReportMode]=useState<'OFF'|'IMPORTANT'|'ALL'>('IMPORTANT');
  const [pending,setPending]=useState<ManagementChange|null>(savedPending),[notice,setNotice]=useState(''),[focus,setFocus]=useState<Focus|null>(null);
  const [refreshing,setRefreshing]=useState(false),[readFailed,setReadFailed]=useState(false),[opening,setOpening]=useState(''),[openError,setOpenError]=useState('');
  const openLock=useRef(false),changeLock=useRef(false),refreshLock=useRef(false);
@@ -160,14 +161,14 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
  const locked=busy||Boolean(pending);
  useBackLayer(Boolean(focused&&narrow),closeInspector);
  useBackLayer(Boolean(editor),()=>{if(!locked)setEditor(null);});
- function edit(next:Editor){editorOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setEditor(next);setName(next.zone?.name??'');setNameTouched(Boolean(next.zone));setChoice(next.adopt?.managerId??'');setQuery('');setError('');setNotice('');if(!refreshLock.current&&(next.kind==='APPOINT'||next.kind==='CREATE'))void read(undefined,true).catch(()=>{});}
+ function edit(next:Editor){editorOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setEditor(next);setName(next.zone?.name??'');setNameTouched(Boolean(next.zone));setChoice(next.kind==='REPORTING'?(next.zone?.reporting?.targetZoneId??''):(next.adopt?.managerId??''));setReportMode(next.zone?.reporting?.mode==='OFF'||!next.zone?.reporting?'IMPORTANT':next.zone.reporting.mode);setQuery('');setError('');setNotice('');if(!refreshLock.current&&(next.kind==='APPOINT'||next.kind==='CREATE'))void read(undefined,true).catch(()=>{});}
  async function apply(input:ManagementChange){
   if(changeLock.current)return;
   changeLock.current=true;setBusy(true);setError('');setPending(input);savePending(input);
   try{
    const receipt=await api.change(input);
    const target=typeof receipt==='object'&&receipt&&'zoneId' in receipt&&typeof receipt.zoneId==='string'?receipt.zoneId:input.zoneId;
-   setPending(null);savePending(null);setEditor(null);setFocus(null);setNotice(t('分工已更新，通知将按新的归属交接。'));
+   setPending(null);savePending(null);setEditor(null);setFocus(null);setNotice(input.action==='REPORTING'?t('报告设置已保存。'):t('分工已更新，通知将按新的归属交接。'));
    await read(['CREATE','ADOPT','MOVE'].includes(input.action)?target:undefined,true).catch(()=>setError(t('分工已保存，暂时无法刷新列表，请重试。')));
   }
   catch(e){
@@ -183,6 +184,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
   if(editor.zone){input.zoneId=editor.zone.id;input.revision=editor.zone.revision;}
   if(['CREATE','RENAME','ADOPT'].includes(editor.kind))input.name=name.trim();
   if(['CREATE','APPOINT'].includes(editor.kind))input.managerId=choice;
+  if(editor.kind==='REPORTING'){input.reportMode=reportMode;if(reportMode!=='OFF')input.reportTargetZoneId=choice;}
   if(editor.kind==='ADOPT'){input.managerId=editor.adopt!.managerId;input.threadIds=editor.adopt!.threadIds;}
   if(editor.kind==='ADD'){
    const row=data?.candidates.find(c=>c.threadId===choice);if(!row)return;
@@ -204,8 +206,8 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
  }
  const pickingManager=editor?.kind==='CREATE'||editor?.kind==='APPOINT';
  const candidates=data?.candidates.filter(row=>(pickingManager?row.provider!=='PI'&&row.provider!=='ANTIGRAVITY'&&!membership.has(row.threadId)&&row.threadId!==editor?.zone?.managerId:!membership.has(row.threadId)&&!managers.has(row.threadId))&&`${row.label} ${provider(row)} ${row.cwd} ${row.threadId} ${row.localSessionId??""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))??[];
- const title=editor?.kind==='CREATE'?t('新建管理区'):editor?.kind==='APPOINT'?t('更换管理对话'):editor?.kind==='MOVE'?t('转移执行对话'):editor?.kind==='ADD'?t('添加执行对话'):editor?.kind==='ADOPT'?t('接管现有分工'):editor?.kind==='REMOVE'?t('移出管理区'):editor?.kind==='DELETE'?t('删除管理区'):t('重命名管理区');
- const valid=editor&&(['CREATE','APPOINT','ADD','MOVE'].includes(editor.kind)?Boolean(choice):true)&&(!['CREATE','ADOPT','RENAME'].includes(editor.kind)||Boolean(name.trim()));
+ const title=editor?.kind==='REPORTING'?t('向上报告设置'):editor?.kind==='CREATE'?t('新建管理区'):editor?.kind==='APPOINT'?t('更换管理对话'):editor?.kind==='MOVE'?t('转移执行对话'):editor?.kind==='ADD'?t('添加执行对话'):editor?.kind==='ADOPT'?t('接管现有分工'):editor?.kind==='REMOVE'?t('移出管理区'):editor?.kind==='DELETE'?t('删除管理区'):t('重命名管理区');
+ const valid=editor&&(editor.kind!=='REPORTING'||reportMode==='OFF'||Boolean(choice)&&editor.zone?.manager?.provider==='CODEX')&&(['CREATE','APPOINT','ADD','MOVE'].includes(editor.kind)?Boolean(choice):true)&&(!['CREATE','ADOPT','RENAME'].includes(editor.kind)||Boolean(name.trim()));
  const legacy=new Map<string,string[]>();for(const link of data?.legacyAssignments??[]){if(!membership.has(link.threadId)&&!managers.has(link.threadId)&&link.threadId!==link.managerId)legacy.set(link.managerId,[...new Set([...(legacy.get(link.managerId)??[]),link.threadId])]);}
  const refresh=async()=>{if(refreshLock.current)return;refreshLock.current=true;setRefreshing(true);if(!pending)setError('');setNotice('');try{await read(undefined,true);setNotice(t('已重新读取管理区和对话名称。'));}catch{/* The read status offers recovery below. */}finally{refreshLock.current=false;setRefreshing(false);}};
  const pick=(row:ManagedConversation)=>{setChoice(row.threadId);if(editor?.kind==='CREATE'&&!nameTouched)setName(row.label);};
@@ -214,6 +216,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
   {data&&data.zones.length>0&&<div className="mz-bar">
    <ManagementZoneTabs containerRef={zonesBar} selected={selected??''} contentKey={data.zones.map(z=>`${z.id}:${z.name}`).join('|')}>{data.zones.map(z=><button type="button" key={z.id} aria-pressed={z.id===selected} disabled={Boolean(pending)&&z.id!==selected} onClick={()=>{if(z.id===selected)return;setSelected(z.id);setFocus(null);setOpenError('');}}>{z.manager&&<Avatar row={z.manager}/>}<span className="mz-zone-name">{z.name}</span>{!readFailed&&<span className="mz-zone-count" aria-label={t('{0} 条正在执行',runningByZone.get(z.id)?.length??0)}>{runningByZone.get(z.id)?.length??0}</span>}</button>)}</ManagementZoneTabs>
    <button type="button" className="mz-zone-new" aria-label={t('新建管理区')} disabled={locked} onClick={()=>edit({kind:'CREATE'})}><Plus size={17} aria-hidden/><span>{t('新建')}</span></button>
+   {zone&&<button type="button" className="mz-report-button" disabled={locked} onClick={()=>edit({kind:'REPORTING',zone})}>{t('向上报告')} · {zone.reporting?.state==='PAUSED'?t('已暂停'):zone.reporting?.mode==='IMPORTANT'?t('只推要事'):zone.reporting?.mode==='ALL'?t('全部回合'):t('未开启')}</button>}
    {zone&&<div className="mz-view" role="group" aria-label={t('显示方式')}><button type="button" aria-pressed={view==='NORMAL'} aria-label={t('普通视图')} title={t('普通视图')} onClick={()=>setView('NORMAL')}><LayoutList size={17} aria-hidden/><span>{t('普通')}</span></button><button type="button" aria-pressed={view==='MAP'} aria-label={t('星图视图')} title={t('星图视图')} onClick={()=>setView('MAP')}><Orbit size={17} aria-hidden/><span>{t('星图')}</span></button></div>}
    {zone&&<Menu label={t('管理区操作')}>{close=><>
     <button type="button" role="menuitem" disabled={locked} onClick={()=>{close();edit({kind:'APPOINT',zone});}}><UserRoundCog size={16} aria-hidden/>{zone.manager?t('更换管理对话'):t('选择管理对话')}</button>
@@ -254,6 +257,13 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
    <Dialog.Portal><Dialog.Overlay className="mz-overlay"/><Dialog.Content className="mz-dialog" aria-describedby={undefined} onCloseAutoFocus={event=>{const opener=editorOpener.current;const target=opener?.isConnected?opener:zonesBar.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]');if(target){event.preventDefault();target.focus({preventScroll:true});}}} onPointerDownOutside={e=>{if(locked)e.preventDefault();}} onEscapeKeyDown={e=>{if(locked)e.preventDefault();}}>
     {editor&&<form className="management-editor" onSubmit={e=>void submit(e)} aria-label={title} aria-busy={busy}>
      <div className="management-editor-title"><Dialog.Title asChild><h2>{title}</h2></Dialog.Title><button type="button" className="management-icon" disabled={locked} aria-label={t('关闭')} onClick={()=>setEditor(null)}><X size={18}/></button></div>
+     {editor.kind==='REPORTING'&&<div className="mz-report-fields">
+      <p>{t('跟随管理区的当前负责人，换对话后不用重新订阅。当前仅支持 Codex 负责人发起自动报告；Claude 负责人会暂停此规则。')}</p>
+      <label className="management-field">{t('报告方式')}<select value={reportMode} disabled={locked} onChange={e=>setReportMode(e.target.value as typeof reportMode)}><option value="IMPORTANT">{t('只推要事（推荐）')}</option><option value="ALL">{t('每轮完成都报告')}</option><option value="OFF">{t('关闭向上报告')}</option></select></label>
+      <label className="management-field">{t('接收管理区')}<select value={choice} disabled={locked||reportMode==='OFF'} onChange={e=>setChoice(e.target.value)}><option value="">{t('选择接收管理区')}</option>{data?.zones.filter(z=>z.id!==editor.zone?.id).map(z=><option key={z.id} value={z.id}>{z.name} · {z.manager?.label??t('还没有管理对话')}</option>)}</select></label>
+      <p>{t('提问、失败和不确定状态仍会通知。普通完成回合仅在最终回复首行以【找总管理】开头时通知，不转发回复正文。同一事件不会重复推送。')}</p>
+      <p>{t('关闭只停止自动报告；直接消息仍可排队发送。已尝试或送达不明的通知保留原回执，不会重发。')}</p>
+     </div>}
      {editor.source&&<div className="mz-editor-source"><Avatar row={editor.source}/><span><strong>{editor.source.label}</strong><small>{t('当前在')} {editor.zone?.name}</small></span></div>}
      {(pickingManager||editor.kind==='ADD')&&<><label className="management-search"><Search size={17} aria-hidden/><input type="search" value={query} disabled={locked} onChange={e=>setQuery(e.target.value)} placeholder={t('搜索对话或项目')} aria-label={t('搜索对话或项目')}/></label><div className="management-picker" role="radiogroup" aria-label={pickingManager?t('选择管理对话'):t('选择执行对话')}>{candidates.map(row=><button key={row.threadId} type="button" role="radio" aria-checked={choice===row.threadId} disabled={locked} onClick={()=>pick(row)}><Avatar row={row}/><span><strong>{row.label}</strong><small>{provider(row)} · {folder(row.cwd)}{!row.watchEnabled?` · ${t('将自动开启监听')}`:''}</small></span>{choice===row.threadId&&<Check size={18} aria-hidden/>}</button>)}{!candidates.length&&<p className="mz-picker-empty">{query.trim()?t('没有匹配的对话，换个关键词试试。'):t('还没有可选对话。先在 Codex 或 Claude Code 里打开要管理的对话，它会出现在这里。')}</p>}</div></>}
      {(['CREATE','RENAME'].includes(editor.kind)||(editor.kind==='ADOPT'&&!editor.zone))&&<label className="management-field">{t('管理区名称')}<input autoFocus={editor.kind!=='CREATE'} maxLength={80} value={name} disabled={locked} onChange={e=>{setName(e.target.value);setNameTouched(true);}} placeholder={t('例如：游戏开发、美术制作')}/></label>}
@@ -261,7 +271,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
      {editor.kind==='MOVE'&&<div className="mz-targets" role="radiogroup" aria-label={t('转移到')}>{data?.zones.filter(z=>z.id!==editor.zone?.id).map(z=><button type="button" role="radio" key={z.id} aria-checked={choice===z.id} disabled={locked} onClick={()=>setChoice(z.id)}>{z.manager?<Avatar row={z.manager}/>:<span className="v6-avatar v6-avatar-empty" aria-hidden/>}<span><strong>{z.name}</strong><small>{z.manager?`${t('管理')} · ${z.manager.label}`:t('还没有管理对话')} · {t('{0} 条执行对话',z.members.length)}</small></span>{choice===z.id&&<Check size={18} aria-hidden/>}</button>)}</div>}
      <p className="mz-editor-note">{editor.kind==='MOVE'?t('一次完成转移，不会先移出再加入。当前任务继续运行，后续提问和结果交给目标管理区，无需重新订阅。'):editor.kind==='APPOINT'?t('原任务和权限保留。尚未发送的通知交给新管理对话；送达未确认的通知先核对，不会重复发送。'):editor.kind==='ADOPT'?`${(editor.zone?t('将这些执行对话并入所选管理区，保留原身份和进度，不会重发任务。'):t('将现有订阅整理为一个管理区，执行对话保留原身份和进度，不会重发任务。'))} ${editor.adopt?.threadIds.length} ${t('条执行对话')}`:editor.kind==='REMOVE'?t('只移除管理归属，不停止任务、不删除原对话。'):editor.kind==='DELETE'?t('删除管理区并移出全部执行对话，取消本区通知订阅。原对话和正在运行的任务保留。'):editor.kind==='CREATE'?t('管理对话负责接收本区执行对话的提问和结果。任命不会扩大它的权限。'):editor.kind==='ADD'?t('加入后，这条对话的提问和结果交给本区管理对话。'):''}</p>
      {error&&<div className="management-error" role="alert"><p>{error}</p>{pending&&<button type="button" className="management-primary" disabled={busy} onClick={()=>void apply(pending)}>{t('检查并完成这次操作')}</button>}</div>}
-     <footer><button type="button" disabled={locked} onClick={()=>setEditor(null)}>{t('取消')}</button><button type="submit" className={editor.kind==='DELETE'||editor.kind==='REMOVE'?'management-primary mz-confirm-danger':'management-primary'} disabled={!valid||locked}>{busy?t('正在处理…'):editor.kind==='CREATE'?t('创建管理区'):editor.kind==='APPOINT'?t('确认更换'):editor.kind==='MOVE'?t('确认转移'):editor.kind==='ADD'?t('加入管理区'):editor.kind==='DELETE'?t('删除管理区'):t('确认')}</button></footer>
+     <footer><button type="button" disabled={locked} onClick={()=>setEditor(null)}>{t('取消')}</button><button type="submit" className={editor.kind==='DELETE'||editor.kind==='REMOVE'?'management-primary mz-confirm-danger':'management-primary'} disabled={!valid||locked}>{busy?t('正在处理…'):editor.kind==='REPORTING'?t('保存报告设置'):editor.kind==='CREATE'?t('创建管理区'):editor.kind==='APPOINT'?t('确认更换'):editor.kind==='MOVE'?t('确认转移'):editor.kind==='ADD'?t('加入管理区'):editor.kind==='DELETE'?t('删除管理区'):t('确认')}</button></footer>
     </form>}
    </Dialog.Content></Dialog.Portal>
   </Dialog.Root>

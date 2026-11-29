@@ -16,6 +16,8 @@ pub struct Change {
     pub zone_id:Option<String>,pub revision:Option<i64>,pub name:Option<String>,
     pub manager_id:Option<String>,pub thread_id:Option<String>,
     pub generation:Option<i64>,pub from_revision:Option<i64>,pub from_zone_id:Option<String>,pub thread_ids:Option<Vec<String>>,
+    #[serde(skip_serializing_if="Option::is_none")]pub report_mode:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]pub report_target_zone_id:Option<String>,
 }
 #[derive(Clone,PartialEq,Eq,Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -29,7 +31,7 @@ fn detach_member(tx: &rusqlite::Transaction<'_>, zone: &str, thread: &str) -> Re
     Ok(true)
 }
 
-fn conversation(c:&Connection,id:&str)->Result<Conversation,String>{
+pub(super) fn conversation(c:&Connection,id:&str)->Result<Conversation,String>{
     if let Some(sid)=id.strip_prefix("claude_code:"){
         if !crate::claude_code::native_id(sid){return Err("MANAGEMENT_CONVERSATION_INVALID".into());}
         return c.query_row("SELECT s.cwd,s.state,s.checked_at,s.lease_until,COALESCE(w.generation,1),COALESCE(w.label,''),COALESCE(w.enabled,0)
@@ -87,6 +89,7 @@ pub(super) fn assigned_manager(c:&Connection,thread:&str)->Result<Option<String>
     c.query_row("SELECT z.manager_id FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.thread_id=?1",[thread],|r|r.get::<_,Option<String>>(0)).optional().map(Option::flatten).map_err(db_error)
 }
 pub(super) fn validate_subscription(c:&Connection,s:&codex_notices::Subscription)->Result<(),String>{
+    if super::management_reporting::validate(c,s)?.is_some(){return Ok(())}
     if s.status!="ACTIVE"{return Err("MANAGEMENT_ROUTE_CHANGED_REFRESH".into());}
     let zone=s.management_zone_id.as_deref().ok_or("MANAGEMENT_ROUTE_INVALID")?;
     let(row,epoch):(String,i64)=c.query_row("SELECT z.manager_id,z.manager_epoch FROM management_zones z JOIN management_members m ON m.zone_id=z.id WHERE z.id=?1 AND m.thread_id=?2",params![zone,s.binding.thread_id],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|_|"MANAGEMENT_ROUTE_CHANGED_REFRESH")?;
@@ -288,7 +291,7 @@ impl RouterStore {
         let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
         let mut q=tx.prepare("SELECT id FROM management_zones ORDER BY created_at LIMIT 32").map_err(db_error)?;
         let zones=q.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
-        for zone in zones{sync_zone(&tx,&zone)?;}rehome_ready(&tx)?;tx.commit().map_err(db_error)
+        for zone in zones{sync_zone(&tx,&zone)?;}super::management_reporting::sync(&tx)?;rehome_ready(&tx)?;tx.commit().map_err(db_error)
     })}
     /// Scalar metadata only. Native Codex questions are observed by the existing
     /// adapter poll. Claude/Pi do not require an extra model or transcript read.
@@ -355,7 +358,7 @@ impl RouterStore {
                 super::management_reminders::decorate_backlog(c,&mut items)?;
                 json!({"total":total,"items":items,"truncated":total>items.len() as i64})
             }else{json!({"total":0,"items":[],"truncated":false})};
-            result.push(json!({"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog}));
+            result.push(json!({"reporting":super::management_reporting::view(c,&id)?,"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog}));
         }
         let mut ids=c.prepare("SELECT thread_id FROM codex_watches WHERE enabled=1 UNION SELECT 'claude_code:'||session_id FROM claude_sessions WHERE state!='SESSION_END' ORDER BY 1 LIMIT 1024").map_err(db_error)?;
         let ids=ids.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
@@ -430,6 +433,7 @@ impl RouterStore {
             let id=input.zone_id.as_deref().ok_or("MANAGEMENT_ZONE_NOT_FOUND")?;
             revision(&tx,id,input.revision)?;
             match input.action.as_str(){
+                "REPORTING"=>super::management_reporting::configure(&tx,id,input.report_target_zone_id.as_deref(),input.report_mode.as_deref())?,
                 "RENAME"=>{tx.execute("UPDATE management_zones SET name=?2 WHERE id=?1",params![id,name(input.name.as_deref())?]).map_err(db_error)?;},
                 "APPOINT"=>{let target=input.manager_id.as_deref().ok_or("MANAGEMENT_CONVERSATION_INVALID")?;manager(&tx,target)?;tx.execute("UPDATE management_zones SET manager_epoch=manager_epoch+CASE WHEN manager_id IS ?2 THEN 0 ELSE 1 END,manager_id=?2 WHERE id=?1",params![id,target]).map_err(db_error)?;},
                 "ADD"|"MOVE"=>{
@@ -464,6 +468,7 @@ impl RouterStore {
             id.to_string()
         };
         sync_zone(&tx,&id)?;
+        super::management_reporting::sync(&tx)?;
         if let Some(old)=&source_zone{sync_zone(&tx,old)?;}
         let mut receipt=json!({"requestId":input.request_id,"zoneId":id,"sourceZoneId":source_zone,"appliedAt":at});
         if input.action=="APPOINT" {
@@ -488,6 +493,42 @@ impl RouterStore {
         (d,s,format!("claude_code:{sid}"),manager,source)
     }
     pub(super) fn create(s:&RouterStore,label:&str,manager:&str)->String{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"CREATE","name":label,"managerId":manager})).unwrap()["zoneId"].as_str().unwrap().into()}
+    #[test] fn important_manager_reports_filter_normal_turns_and_keep_questions_markers_and_failures(){
+        let(_d,s,claude,root,_)=fixture();let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&root);
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();
+        let w=s.codex_chat_context(&root).unwrap();
+        for turn in ["ordinary-a","ordinary-b"]{s.record_report_final(&root,w.generation,turn,"ordinary PRIVATE_BODY").unwrap();s.observe_codex_notices(&root,w.generation,&w.cwd,turn,"completed",None,None,&[]).unwrap();}
+        s.observe_codex_notices(&root,w.generation,&w.cwd,"working","inProgress",None,None,&[codex_notices::Question{request_id:"question".into(),turn_id:"working".into(),kind:"USER_INPUT".into()}]).unwrap();
+        s.record_report_final(&root,w.generation,"marked","【找总管理】 PRIVATE_BODY").unwrap();
+        for _ in 0..2{s.observe_codex_notices(&root,w.generation,&w.cwd,"marked","completed",None,None,&[]).unwrap();}
+        s.observe_codex_notices(&root,w.generation,&w.cwd,"failed","failed",None,None,&[]).unwrap();
+        s.observe_codex_notices(&root,w.generation,&w.cwd,"uncertain","unknown",None,None,&[]).unwrap();
+        s.with_connection(|c|{let rows:Vec<(String,String)>=c.prepare("SELECT turn_id,text FROM claude_codex_notices").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().collect::<Result<_,_>>().unwrap();assert_eq!(rows.len(),4);assert!(!rows.iter().any(|(t,b)|t.starts_with("ordinary")||b.contains("PRIVATE_BODY")));Ok(())}).unwrap();
+    }
+    #[test] fn manager_reporting_follows_both_seats_without_replaying_unknown_and_rejects_cycles(){
+        let(_d,s,claude,root,next)=fixture();let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&root);
+        let input=json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent});
+        let receipt=change(&s,input.clone()).unwrap();assert_eq!(change(&s,input).unwrap(),receipt);
+        s.record_report_final(&root,1,"once","【找总管理】 sensitive").unwrap();s.publish_management_event(&root,1,"once","TURN_RESULT","completed",None,now()).unwrap();
+        s.with_connection(|c|{c.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE turn_id='once'",[]).unwrap();Ok(())}).unwrap();
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":parent,"revision":1,"managerId":next})).unwrap();
+        s.publish_management_event(&root,1,"once","TURN_RESULT","completed",None,now()).unwrap();
+        s.with_connection(|c|{assert_eq!(c.query_row("SELECT count(*) FROM claude_codex_notices WHERE turn_id='once'",[],|r|r.get::<_,i64>(0)).unwrap(),1);Ok(())}).unwrap();
+        assert!(change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":parent,"revision":2,"reportMode":"IMPORTANT","reportTargetZoneId":child})).is_err());
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":child,"revision":2,"managerId":claude})).unwrap();
+        assert_eq!(s.management_zones().unwrap()["zones"].as_array().unwrap().iter().find(|z|z["id"]==child).unwrap()["reporting"]["state"],"PAUSED");
+        assert!(s.codex_notice_sources(Some(&root)).unwrap().is_empty());
+    }
+    #[test] fn reporting_tracks_a_new_codex_source_and_coalesces_legacy_waits(){
+        let(_d,s,claude,root,next)=fixture();let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&root);
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();
+        let w=s.codex_chat_context(&root).unwrap();
+        let b=codex_notices::Binding{receiver_sid:claude.strip_prefix("claude_code:").unwrap().into(),receiver_cwd:w.cwd.clone(),thread_id:root.clone(),generation:w.generation,source_cwd:w.cwd,anchor_turn:"anchor".into(),mode:"TASK".into(),goal_key:None,expires_at:253402300799000};
+        assert!(s.register_codex_notice(&b).unwrap().management_zone_id.is_some());assert_eq!(s.codex_notice_sources(Some(&root)).unwrap().len(),1);
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":child,"revision":2,"managerId":next})).unwrap();
+        assert!(s.codex_notice_sources(Some(&root)).unwrap().is_empty());let current=s.codex_notice_sources(Some(&next)).unwrap();assert_eq!(current.len(),1);assert_eq!(current[0].binding.receiver_sid,claude.strip_prefix("claude_code:").unwrap());
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":3,"reportMode":"OFF"})).unwrap();assert!(s.codex_notice_sources(Some(&next)).unwrap().is_empty());
+    }
     #[test]
     fn manager_chat_context_follows_owner_seat_epoch_without_a_separate_watch(){
         let(_d,s,claude,codex,source)=fixture();

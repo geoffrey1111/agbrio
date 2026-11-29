@@ -104,7 +104,7 @@ pub(crate) fn replace(core:&RouterCore,request_id:&str,zone_id:&str,expected_rev
         "CODEX" if uuid::Uuid::parse_str(&target.session_id).is_ok()=>target.session_id.clone(),
         _=>return Err("MANAGEMENT_MANAGER_UNSUPPORTED".into()),
     };
-    change_with_identity(core,&Change{request_id:request_id.into(),action:"APPOINT".into(),zone_id:Some(zone_id.into()),revision:Some(expected_revision),name:None,manager_id:Some(manager_id),thread_id:None,generation:None,from_revision:None,from_zone_id:None,thread_ids:None},Some(&identity))
+    change_with_identity(core,&Change{request_id:request_id.into(),action:"APPOINT".into(),zone_id:Some(zone_id.into()),revision:Some(expected_revision),name:None,manager_id:Some(manager_id),thread_id:None,generation:None,from_revision:None,from_zone_id:None,thread_ids:None,report_mode:None,report_target_zone_id:None},Some(&identity))
 }
 
 fn request_id(notice:&str,attempt:i64)->String{
