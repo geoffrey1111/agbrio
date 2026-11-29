@@ -261,6 +261,9 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
                 .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
             let s = crate::claude_code::observed_session(core, sid, Some(cwd))?;
             o.pending |= s.state == "WAITING_DECISION"
+                || s.turn_id
+                    .as_deref()
+                    .is_some_and(|turn| crate::claude_transcript::awaiting_reply(sid, turn))
                 || !core
                     .store
                     .unconfirmed_claude_owner_requests(sid)?
@@ -504,6 +507,35 @@ fn evaluate(
         save(core, rev, &d, Some(audit(at, Some(&o), "不动", None, None)))?;
         return Ok(());
     }
+    if stop_line(&o.root_first_line) {
+        let turn = o
+            .root_turn
+            .as_deref()
+            .ok_or("PATROL_ROOT_TURN_UNAVAILABLE")?;
+        let raised = alert(
+            core,
+            &c,
+            at,
+            &format!("stop:{}:{turn}", c.root_thread_id),
+            "STOP_MARKER",
+            Some(turn),
+            &o.root_first_line,
+            notify,
+        )?;
+        save(
+            core,
+            rev,
+            &d,
+            Some(audit(
+                at,
+                Some(&o),
+                if raised { "提醒用户" } else { "不动" },
+                None,
+                None,
+            )),
+        )?;
+        return Ok(());
+    }
     if o.pending {
         save(
             core,
@@ -535,35 +567,6 @@ fn evaluate(
             rev,
             &d,
             Some(audit(at, Some(&o), "不动", None, Some("QUIET_THRESHOLD"))),
-        )?;
-        return Ok(());
-    }
-    if stop_line(&o.root_first_line) {
-        let turn = o
-            .root_turn
-            .as_deref()
-            .ok_or("PATROL_ROOT_TURN_UNAVAILABLE")?;
-        let raised = alert(
-            core,
-            &c,
-            at,
-            &format!("stop:{}:{turn}", c.root_thread_id),
-            "STOP_MARKER",
-            Some(turn),
-            &o.root_first_line,
-            notify,
-        )?;
-        save(
-            core,
-            rev,
-            &d,
-            Some(audit(
-                at,
-                Some(&o),
-                if raised { "提醒用户" } else { "不动" },
-                None,
-                None,
-            )),
         )?;
         return Ok(());
     }
@@ -752,7 +755,7 @@ pub(crate) fn guard(
     if core.store.patrol_has_unsettled_except(&ids, &r.id)?
         || s.pending_codex_requests
             .values()
-            .any(|p| ids.contains(&p.thread_id))
+            .any(|p| !p.responded && ids.contains(&p.thread_id))
     {
         return Err("PATROL_REQUEST_BECAME_PENDING_NOT_SENT".into());
     }
@@ -775,6 +778,10 @@ pub(crate) fn guard(
                         .store
                         .unconfirmed_claude_owner_requests(sid)?
                         .is_empty()
+                        || current
+                            .turn_id
+                            .as_deref()
+                            .is_some_and(|turn| crate::claude_transcript::awaiting_reply(sid, turn))
                     {
                         return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
                     }

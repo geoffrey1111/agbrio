@@ -5,6 +5,19 @@ use std::{
 };
 const ROOT: &str = "00000000-0000-4000-8000-000000000001";
 #[test]
+fn explicit_stop_still_alerts_when_an_owner_question_or_unknown_blocks_sending() {
+    let (_t, c) = fixture();
+    let sends = Cell::new(0);
+    let notices = RefCell::new(vec![]);
+    let mut o = idle();
+    o.pending = true;
+    o.root_first_line = "【停：等用户】请选窗口".into();
+    step(&c, 100, o.clone(), &sends, &notices);
+    step(&c, 101, o, &sends, &notices);
+    assert_eq!(sends.get(), 0);
+    assert_eq!(notices.borrow().len(), 1);
+}
+#[test]
 fn proven_terminal_activity_already_quiet_does_not_wait_another_interval() {
     let (_t, c) = fixture();
     let sends = Cell::new(0);
