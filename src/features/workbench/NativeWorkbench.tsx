@@ -1,3 +1,4 @@
+import {PatrolSettings} from './PatrolSettings';
 ﻿import {AutomationEntry} from './AutomationEntry';
 import {SettingsIndexGroup,SettingsIndexItem,SettingsJumpNav,useSettingsIndex,type SettingsGroup} from "./SettingsIndex";
 import {ManagementZones} from "./ManagementZones";
@@ -204,6 +205,7 @@ export function NativeWorkbench(props:UnifiedWorkbenchProps) {
             </SettingsIndexGroup>
             {props.runtimeProtectionPanel&&<SettingsIndexGroup id="PROTECTION">{props.runtimeProtectionPanel}</SettingsIndexGroup>}
             <SettingsIndexGroup id="WORKSPACE">
+              <SettingsIndexItem id="settings-patrol" label="自动巡检"><PatrolSettings/></SettingsIndexItem>
               <SettingsIndexItem label="看板管理"><BoardSourceSettings onOpen={()=>navigate("BOARD")}/></SettingsIndexItem>
               {group(go(<Trash2 size={20}/>,uiText("已删除的 Bridge"),()=>settingsTask("RECYCLE")))}
             </SettingsIndexGroup>

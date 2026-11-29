@@ -129,8 +129,10 @@ fn fixture() -> (tempfile::TempDir, RouterCore) {
         session: Arc::new(Mutex::new(Default::default())),
     };
     let d = Document {
+        last_change: None,
         enabled: true,
         config: Some(Config {
+            root_zone_id: None,
             root_thread_id: ROOT.into(),
             zone_ids: vec!["00000000-0000-4000-8000-000000000002".into()],
             interval_minutes: 1,
@@ -417,4 +419,45 @@ fn disabled_and_invalid_configuration_never_touch_a_provider() {
     bad.root_thread_id = "claude_code:fake".into();
     assert!(bad.validate().is_err());
     assert!(!stop_line("稍后处理\n【停：等用户】不在第一行"));
+}
+#[test]
+fn owner_form_replay_stale_revision_and_unknown_wake_are_fenced() {
+ let (_t,c)=fixture();
+ let revision=load(&c).unwrap().0;
+ let request=OwnerChange{request_id:uuid::Uuid::new_v4().to_string(),revision,enabled:false,config:None};
+ change(&c,request.clone()).unwrap();
+ assert_eq!(load(&c).unwrap().0,revision+1);
+ change(&c,request.clone()).unwrap();
+ assert_eq!(load(&c).unwrap().0,revision+1);
+ let mut conflict=request.clone();conflict.enabled=true;
+ assert_eq!(change(&c,conflict).unwrap_err(),"PATROL_REQUEST_CONFLICT");
+ let mut stale=request;stale.request_id=uuid::Uuid::new_v4().to_string();
+ assert_eq!(change(&c,stale).unwrap_err(),"PATROL_STATE_CHANGED");
+ let (rev,mut d)=load(&c).unwrap();d.enabled=true;
+ d.state.wake=Some(Wake{id:"uncertain".into(),status:"UNKNOWN".into(),..Default::default()});d.state.hour_wakes=vec![100*MINUTE];
+ save(&c,rev,&d,None).unwrap();
+ let mut busy=idle();busy.running=vec!["another-worker".into()];
+ let sends=Cell::new(0);let notices=RefCell::new(vec![]);step(&c,101,busy,&sends,&notices);
+ let state=load(&c).unwrap().1.state;
+ assert_eq!(state.wake.unwrap().id,"uncertain");assert_eq!(state.hour_wakes.len(),1);assert_eq!(sends.get(),0);
+}
+#[test]
+fn selected_seat_follows_codex_and_pauses_without_discarding_old_wake() {
+ let (_t,c)=fixture();
+ let watch=router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
+ c.store.enable_codex_watch(ROOT,"First manager","D:/patrol-fictional",&watch).unwrap();
+ let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Seat fixture","managerId":ROOT})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+ let cfg=Config{root_thread_id:ROOT.into(),root_zone_id:Some(zone.clone()),zone_ids:vec![zone.clone()],interval_minutes:30,quiet_minutes:10};
+ let (_,mut doc)=load(&c).unwrap();doc.state.wake=None;doc.config=Some(cfg.clone());
+ let rev=load(&c).unwrap().0;save(&c,rev,&doc,None).unwrap();
+ let new=uuid::Uuid::new_v4().to_string();c.store.enable_codex_watch(&new,"Next manager","D:/patrol-fictional",&watch).unwrap();
+ let z=c.store.management_zones().unwrap()["zones"][0].clone();
+ c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"APPOINT","zoneId":zone,"revision":z["revision"],"managerId":new})).unwrap()).unwrap();
+ assert_eq!(resolve(&c,&cfg,None).unwrap().root_thread_id,new);
+ let wake=Wake{id:"original".into(),status:"UNKNOWN".into(),..Default::default()};
+ assert_eq!(resolve(&c,&cfg,Some(&wake)).err().unwrap(),"PATROL_HANDOVER_EXISTING_WAKE");
+ let (rev,mut d)=load(&c).unwrap();d.state.wake=Some(wake);save(&c,rev,&d,None).unwrap();
+ assert_eq!(status(&c).unwrap()["actualState"],"PAUSED");
+ let off=OwnerChange{request_id:uuid::Uuid::new_v4().to_string(),revision:load(&c).unwrap().0,enabled:false,config:None};
+ change(&c,off).unwrap();assert_eq!(load(&c).unwrap().1.state.wake.unwrap().id,"original");
 }

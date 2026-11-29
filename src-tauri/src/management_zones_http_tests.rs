@@ -30,5 +30,16 @@ fn management_http_requires_owner_and_origin_and_reconciles_same_request(){
     assert_eq!(post(&cookie,"https://router.fixture.invalid",&conflict).json::<serde_json::Value>().unwrap()["error"],"MANAGEMENT_REQUEST_CONFLICT");
     let mut invalid=body;invalid["grantId"]=serde_json::json!("cannot self-grant");
     assert!(!post(&cookie,"https://router.fixture.invalid",&invalid).status().is_success());
+    // The paired PWA uses the same revision-bound owner operation as desktop/CLI.
+    let patrol_url=format!("http://{}/v1/mobile/patrol",handle.address);
+    let patrol_post=|cookie:&str,origin:&str,body:&serde_json::Value|client.post(&patrol_url).header("host","router.fixture.invalid").header("cookie",cookie).header("origin",origin).json(body).send().unwrap();
+    assert_eq!(client.get(&patrol_url).header("host","router.fixture.invalid").send().unwrap().status(),StatusCode::UNAUTHORIZED);
+    let change=serde_json::json!({"requestId":uuid::Uuid::new_v4(),"revision":0,"enabled":true,"config":{"rootThreadId":manager,"rootZoneId":first["zoneId"],"zoneIds":[first["zoneId"]],"intervalMinutes":30,"quietMinutes":10}});
+    assert_eq!(patrol_post("","https://router.fixture.invalid",&change).status(),StatusCode::UNAUTHORIZED);
+    assert_eq!(patrol_post(&cookie,"https://foreign.invalid",&change).status(),StatusCode::FORBIDDEN);
+    let accepted=patrol_post(&cookie,"https://router.fixture.invalid",&change);assert_eq!(accepted.status(),StatusCode::OK);let accepted=accepted.json::<serde_json::Value>().unwrap();
+    assert_eq!(accepted["enabled"],true);assert_eq!(accepted["config"]["rootZoneId"],first["zoneId"]);
+    assert_eq!(patrol_post(&cookie,"https://router.fixture.invalid",&change).json::<serde_json::Value>().unwrap()["revision"],accepted["revision"]);
+    assert_eq!(store.patrol_read().unwrap().unwrap().1["state"]["wake"],serde_json::Value::Null);
     runtime.block_on(handle.shutdown());
 }

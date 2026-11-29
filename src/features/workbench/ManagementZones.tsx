@@ -1,3 +1,4 @@
+import {PatrolSettings} from './PatrolSettings';
 import {claimsExecution,observationExpired,useObservationClock} from './observationFreshness';
 import {useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type FormEvent,type ReactNode} from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -118,6 +119,7 @@ function Menu({label,children}:{label:string;children:(close:()=>void)=>ReactNod
 export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{api?:ManagementApi;watchApi?:NotificationApi;onOpenWatch:(watch:CodexWatch)=>void}){
  const [data,setData]=useState<ManagementSnapshot|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [editor,setEditor]=useState<Editor|null>(null),[name,setName]=useState(''),[nameTouched,setNameTouched]=useState(false),[choice,setChoice]=useState(''),[query,setQuery]=useState('');
+ const [patrolOpen,setPatrolOpen]=useState(false);
  const [reportMode,setReportMode]=useState<'OFF'|'IMPORTANT'|'ALL'>('IMPORTANT');
  const [pending,setPending]=useState<ManagementChange|null>(savedPending),[notice,setNotice]=useState(''),[focus,setFocus]=useState<Focus|null>(null);
  const [refreshing,setRefreshing]=useState(false),[readFailed,setReadFailed]=useState(false),[opening,setOpening]=useState(''),[openError,setOpenError]=useState('');
@@ -213,6 +215,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
  const pick=(row:ManagedConversation)=>{setChoice(row.threadId);if(editor?.kind==='CREATE'&&!nameTouched)setName(row.label);};
 
  return <section className="management-page" aria-label={t('管理区拓扑')} data-narrow={narrow||undefined}>
+  <details className="mz-patrol" open={patrolOpen} onToggle={e=>setPatrolOpen(e.currentTarget.open)}><summary>{t('自动巡检设置与状态')}</summary>{patrolOpen&&<PatrolSettings/>}</details>
   {data&&data.zones.length>0&&<div className="mz-bar">
    <ManagementZoneTabs containerRef={zonesBar} selected={selected??''} contentKey={data.zones.map(z=>`${z.id}:${z.name}`).join('|')}>{data.zones.map(z=><button type="button" key={z.id} aria-pressed={z.id===selected} disabled={Boolean(pending)&&z.id!==selected} onClick={()=>{if(z.id===selected)return;setSelected(z.id);setFocus(null);setOpenError('');}}>{z.manager&&<Avatar row={z.manager}/>}<span className="mz-zone-name">{z.name}</span>{!readFailed&&<span className="mz-zone-count" aria-label={t('{0} 条正在执行',runningByZone.get(z.id)?.length??0)}>{runningByZone.get(z.id)?.length??0}</span>}</button>)}</ManagementZoneTabs>
    <button type="button" className="mz-zone-new" aria-label={t('新建管理区')} disabled={locked} onClick={()=>edit({kind:'CREATE'})}><Plus size={17} aria-hidden/><span>{t('新建')}</span></button>

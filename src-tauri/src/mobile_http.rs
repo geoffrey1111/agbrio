@@ -248,6 +248,7 @@ pub(crate) async fn start_with_web_auth(core:RouterCore,config:MobileHttpConfig,
         .route("/v1/mobile/character-board/review",post(character_board_review))
         .route("/v1/mobile/cache",get(app_cache_status))
         .route("/v1/mobile/cache/cleanup",post(app_cache_cleanup))
+        .route("/v1/mobile/patrol",get(patrol_read).post(patrol_change))
         .route("/v1/mobile/management-zones",get(management_zones_read).post(management_zones_change))
         .route("/v1/mobile/board-source",get(board_source_read))
         .route("/v1/mobile/review-boards/{id}/frame/", get(review_board_root).post(review_board_root).layer::<_,std::convert::Infallible>(tower_http::compression::CompressionLayer::new()).layer::<_,std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(64*1024)))
@@ -596,6 +597,8 @@ async fn codex_watches(State(state):State<MobileHttpState>,headers:HeaderMap)->A
 #[derive(serde::Deserialize)]
 #[serde(rename_all="camelCase")]
 struct ManagementReadQuery { #[serde(default)] refresh_titles: bool }
+async fn patrol_read(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<serde_json::Value>{authenticated(&headers,&state,false).await?;Ok(Json(run_core_blocking("Patrol status",move||crate::patrol::status(&state.core)).await?))}
+async fn patrol_change(State(state):State<MobileHttpState>,headers:HeaderMap,Json(input):Json<crate::patrol::OwnerChange>)->ApiResult<serde_json::Value>{authenticated(&headers,&state,true).await?;Ok(Json(run_core_blocking("Patrol settings",move||crate::patrol::change(&state.core,input)).await?))}
 async fn management_zones_read(State(state):State<MobileHttpState>,headers:HeaderMap,axum::extract::Query(query):axum::extract::Query<ManagementReadQuery>)->ApiResult<serde_json::Value>{
     authenticated(&headers,&state,false).await?;
     Ok(Json(run_core_blocking("Management zones",move||crate::management_zones::read(&state.core,query.refresh_titles)).await?))

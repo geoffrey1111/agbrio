@@ -25,6 +25,8 @@ fn now() -> i64 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Config {
     pub root_thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_zone_id: Option<String>,
     pub zone_ids: Vec<String>,
     #[serde(default = "interval")]
     pub interval_minutes: u32,
@@ -40,6 +42,7 @@ fn quiet() -> u32 {
 impl Config {
     fn validate(&self) -> Result<(), String> {
         if uuid::Uuid::parse_str(&self.root_thread_id).is_err()
+            || self.root_zone_id.as_ref().is_some_and(|id| uuid::Uuid::parse_str(id).is_err() || !self.zone_ids.contains(id))
             || self.zone_ids.is_empty()
             || self.zone_ids.len() > 8
             || self
@@ -82,6 +85,8 @@ struct Document {
     enabled: bool,
     config: Option<Config>,
     state: State,
+    #[serde(default)]
+    last_change: Option<Value>,
 }
 fn load(core: &RouterCore) -> Result<(i64, Document), String> {
     match core.store.patrol_read()? {
@@ -99,11 +104,63 @@ fn save(core: &RouterCore, rev: i64, d: &Document, audit: Option<Value>) -> Resu
         audit.as_ref(),
     )
 }
+// Resolve an owner-selected seat. An existing wake remains pinned to its original
+// recipient; a handover cannot replay it or clear its uncertain receipt.
+fn resolve(core: &RouterCore, c: &Config, wake: Option<&Wake>) -> Result<Config, String> {
+    let mut next = c.clone();
+    if let Some(zone_id) = &c.root_zone_id {
+        let view = core.store.management_zones()?;
+        let z = view["zones"].as_array().and_then(|rows| rows.iter().find(|z| z["id"] == *zone_id)).ok_or("PATROL_ZONE_NOT_FOUND")?;
+        let manager = &z["manager"];
+        if manager["provider"] != "CODEX" { return Err("PATROL_CODEX_MANAGER_REQUIRED".into()); }
+        next.root_thread_id = manager["threadId"].as_str().ok_or("PATROL_MANAGER_UNAVAILABLE")?.into();
+        if next.root_thread_id != c.root_thread_id && wake.is_some() {
+            return Err("PATROL_HANDOVER_EXISTING_WAKE".into());
+        }
+    }
+    if c.root_zone_id.is_some() { topology(&core.store.management_zones()?, &next)?; }
+    Ok(next)
+}
 pub(crate) fn status(core: &RouterCore) -> Result<Value, String> {
     let (r, d) = load(core)?;
-    Ok(
-        json!({"revision":r,"enabled":d.enabled,"config":d.config,"state":d.state,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":core.store.patrol_history(false)?,"alerts":core.store.patrol_history(true)?}),
-    )
+    let checks = core.store.patrol_history(false)?;
+    let resolved = d.config.as_ref().map(|c| {let c=resolve(core,c,d.state.wake.as_ref())?;topology(&core.store.management_zones()?,&c)?;Ok::<_,String>(c)}).transpose();
+    let reason = resolved.as_ref().err().cloned();
+    let root = resolved.ok().flatten().map(|c| c.root_thread_id);
+    let mut next = d.config.as_ref().filter(|_| d.enabled).map(|c| if d.state.last_check_at == 0 { now() } else { d.state.last_check_at + i64::from(c.interval_minutes)*MINUTE });
+    if d.enabled { if let Some(w)=d.state.wake.as_ref().filter(|w|!w.followup_checked) {next=Some(next.unwrap_or(i64::MAX).min(w.at+30*MINUTE));} }
+    Ok(json!({"revision":r,"enabled":d.enabled,"config":d.config,"state":d.state,"lastChange":d.last_change,
+        "actualState":if !d.enabled {"OFF"} else if reason.is_some() {"PAUSED"} else {"ON"},
+        "pauseReason":reason,"resolvedRootThreadId":root,"nextCheckAt":next,
+        "wakeInstruction":MESSAGE,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":checks,"alerts":core.store.patrol_history(true)?}))
+}
+#[derive(Clone,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub(crate) struct OwnerChange { pub request_id:String, pub revision:i64, pub enabled:bool, pub config:Option<Config> }
+pub(crate) fn change(core:&RouterCore, input:OwnerChange)->Result<Value,String>{
+    let _lock=gate().try_lock().map_err(|_|"PATROL_BUSY")?;
+    if uuid::Uuid::parse_str(&input.request_id).is_err(){return Err("PATROL_REQUEST_INVALID".into())}
+    let payload=json!({"requestId":input.request_id,"revision":input.revision,"enabled":input.enabled,"config":input.config});
+    let (rev,mut d)=load(core)?;
+    if let Some(old)=&d.last_change { if old["requestId"]==input.request_id { if old!=&payload{return Err("PATROL_REQUEST_CONFLICT".into())} return status(core); } }
+    if rev!=input.revision{return Err("PATROL_STATE_CHANGED".into())}
+    apply_config(core,&mut d,input.config,input.enabled)?;
+    d.last_change=Some(payload);
+    save(core,rev,&d,None)?;
+    status(core)
+}
+fn apply_config(core:&RouterCore,d:&mut Document,config:Option<Config>,enabled:bool)->Result<(),String>{
+    if let Some(c)=config {
+        c.validate()?;
+        let c=resolve(core,&c,None)?;
+        topology(&core.store.management_zones()?,&c)?;
+        if d.config.as_ref()!=Some(&c) && d.state.wake.is_some(){return Err("PATROL_EXISTING_WAKE_REQUIRES_ORIGINAL_CONFIG".into())}
+        if d.config.as_ref()!=Some(&c) {d.state.idle_since=None;}
+        d.config=Some(c);
+    }
+    if enabled && d.config.is_none(){return Err("PATROL_CONFIG_REQUIRED".into())}
+    d.enabled=enabled;
+    Ok(())
 }
 pub(crate) fn configure(
     core: &RouterCore,
@@ -112,22 +169,7 @@ pub(crate) fn configure(
 ) -> Result<Value, String> {
     let _lock = gate().try_lock().map_err(|_| "PATROL_BUSY")?;
     let (rev, mut d) = load(core)?;
-    if let Some(c) = config {
-        c.validate()?;
-        let view = core.store.management_zones()?;
-        topology(&view, &c)?;
-        if d.config.as_ref() != Some(&c) && d.state.wake.is_some() {
-            return Err("PATROL_EXISTING_WAKE_REQUIRES_ORIGINAL_CONFIG".into());
-        }
-        d.config = Some(c);
-    }
-    if enabled && d.config.is_none() {
-        return Err("PATROL_CONFIG_REQUIRED".into());
-    }
-    d.enabled = enabled;
-    if enabled {
-        d.state.last_check_at = 0;
-    }
+    apply_config(core, &mut d, config, enabled)?;
     save(core, rev, &d, None)?;
     status(core)
 }
@@ -449,7 +491,13 @@ fn evaluate(
     if !d.enabled {
         return Ok(());
     }
-    let c = d.config.clone().ok_or("PATROL_CONFIG_REQUIRED")?;
+    let original = d.config.clone().ok_or("PATROL_CONFIG_REQUIRED")?;
+    let c = match resolve(core, &original, d.state.wake.as_ref()) {
+        Ok(c)=>c,
+        Err(e)=>{ if at-d.state.last_check_at >= i64::from(original.interval_minutes)*MINUTE { d.state.last_check_at=at; save(core,rev,&d,Some(audit(at,None,"暂停",d.state.wake.as_ref().map(|w|w.id.as_str()),Some(&e))))?; } return Ok(()); }
+    };
+    if c != original { d.config=Some(c.clone()); d.state.idle_since=None; }
+
     let followup = d
         .state
         .wake
@@ -500,7 +548,8 @@ fn evaluate(
         .as_ref()
         .is_some_and(|w| w.native_turn == o.root_turn || w.status != "SENT");
     if !o.running.is_empty() {
-        if o.running.iter().any(|id| id != &c.root_thread_id) || !own_root_running {
+        if (o.running.iter().any(|id| id != &c.root_thread_id) || !own_root_running)
+            && d.state.wake.as_ref().is_none_or(|w| w.status == "SENT") {
             d.state.idle_since = None;
             d.state.wake = None;
         }
@@ -670,9 +719,11 @@ fn rearm_observed_work(core: &RouterCore, at: i64) -> Result<(), String> {
     if !d.enabled || (d.state.wake.is_none() && d.state.idle_since.is_none()) {
         return Ok(());
     }
-    let c = d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?;
+    if d.state.wake.as_ref().is_some_and(|w| w.status != "SENT") { return Ok(()); }
+    let c = resolve(core, d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?, None)?;
+
     let view = core.store.management_zones()?;
-    topology(&view, c)?;
+    topology(&view, &c)?;
     let running = view["zones"]
         .as_array()
         .unwrap()
@@ -736,7 +787,8 @@ pub(crate) fn guard(
         return Err("PATROL_POLICY_CHANGED_NOT_SENT".into());
     }
     let view = core.store.management_zones()?;
-    let shape = topology(&view, c)?;
+    let resolved = resolve(core, c, Some(w))?;
+    let shape = topology(&view, &resolved)?;
     if fingerprint(&shape) != w.shape {
         return Err("PATROL_MEMBERS_CHANGED_NOT_SENT".into());
     }
