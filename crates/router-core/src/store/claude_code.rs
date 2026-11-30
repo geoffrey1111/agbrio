@@ -201,10 +201,44 @@ impl RouterStore {
             let state=if event.kind=="HEARTBEAT" { let prior=tx.query_row("SELECT state FROM claude_sessions WHERE session_id=?1",[&event.session_id],|r|r.get::<_,String>(0)).map_err(db_error)?; if prior=="SESSION_END" { "SESSION_START".into() } else { prior } } else {event.kind.clone()};
             tx.execute("INSERT INTO claude_sessions(session_id,connection_id,instance_id,sequence,cwd,version,state,turn_id,checked_at,lease_until,latest_reply) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11) ON CONFLICT(session_id) DO UPDATE SET connection_id=excluded.connection_id,cwd=CASE WHEN ?13 AND NOT (claude_sessions.cwd LIKE '%.claude%spares%spare-%') THEN claude_sessions.cwd ELSE excluded.cwd END,instance_id=excluded.instance_id,sequence=excluded.sequence,version=excluded.version,state=CASE WHEN ?13 AND ?12!='SESSION_END' THEN CASE WHEN claude_sessions.state='SESSION_END' OR claude_sessions.instance_id!=excluded.instance_id THEN 'SESSION_START' ELSE claude_sessions.state END ELSE excluded.state END,turn_id=CASE WHEN ?13 OR ?12='HEARTBEAT' THEN claude_sessions.turn_id ELSE excluded.turn_id END,checked_at=excluded.checked_at,lease_until=excluded.lease_until,latest_reply=CASE WHEN ?13 THEN claude_sessions.latest_reply WHEN ?12 IN ('RUNNING','SESSION_START','SESSION_END') THEN NULL ELSE COALESCE(excluded.latest_reply,claude_sessions.latest_reply) END",params![event.session_id,connection,event.instance_id,event.sequence,event.cwd,event.version,state,event.turn_id,at,if event.kind=="SESSION_END"{at}else{at+45_000},reply,event.kind,transcript_owned]).map_err(db_error)?;
             tx.execute("INSERT INTO claude_event_journal(event_id,connection_id,session_id,instance_id,sequence,digest,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![event.event_id,connection,event.session_id,event.instance_id,event.sequence,digest,at]).map_err(db_error)?;
-            // Bounded dedupe history; older sequence fences survive pruning/restart.
-            tx.execute("DELETE FROM claude_event_journal WHERE session_id=?1 AND sequence<?2 AND instance_id=?3",params![event.session_id,event.sequence-256,event.instance_id]).map_err(db_error)?;
             tx.commit().map_err(db_error)?; Ok(true)
         })
+    }
+
+    /// Timer-only maintenance, never part of native event acceptance. Preserve
+    /// the original sequence window and identity fences; leave retired instances
+    /// alone. A busy application wins over cleanup, and each pass is bounded.
+    pub fn maintain_claude_event_journal(&self) -> Result<usize,String> {
+        self.maintain_claude_event_journal_at(now())
+    }
+    fn maintain_claude_event_journal_at(&self,at:i64) -> Result<usize,String> {
+        const DAY:i64=86_400_000;
+        const KEY:&str="claude_journal_daily_cleanup_at";
+        {
+            let Ok(c)=self.connection.try_lock() else {return Ok(0)};
+            let last=setting(&c,KEY)?.and_then(|v|v.parse::<i64>().ok());
+            // Initialize without a startup sweep. Persist the daily claim so a
+            // restart cannot cause another cleanup in the same 24-hour window.
+            if last.is_some_and(|last|at.saturating_sub(last)<DAY){return Ok(0)}
+            set_setting(&c,KEY,&at.to_string(),at)?;
+            if last.is_none(){return Ok(0)}
+        }
+        let mut total=0;
+        for _ in 0..256 {
+            let removed={
+                let Ok(c)=self.connection.try_lock() else {break};
+                c.execute("DELETE FROM claude_event_journal WHERE event_id IN (
+                    SELECT j.event_id FROM claude_sessions s
+                    CROSS JOIN claude_event_journal j INDEXED BY claude_event_journal_session_instance_sequence
+                    WHERE j.session_id=s.session_id AND j.instance_id=s.instance_id
+                    AND j.sequence<s.sequence-256 LIMIT 4096
+                )",[]).map_err(db_error)?
+            };
+            total+=removed;
+            if removed<4096{break}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(total)
     }
 }
 

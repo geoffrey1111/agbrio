@@ -1,4 +1,42 @@
 use super::*;
+#[test]
+fn native_events_do_not_prune_and_timer_preserves_replay_fences() {
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("router.db");
+    let store=RouterStore::open_at(&path).unwrap();let pairing=store.create_claude_connection().unwrap();
+    let start=event(temp.path(),"SESSION_START",1);store.ingest_claude_event(&pairing.token,&start).unwrap();
+    let latest=event(temp.path(),"HEARTBEAT",300);store.ingest_claude_event(&pairing.token,&latest).unwrap();
+    let count=|s:&RouterStore|s.with_connection(|c|c.query_row("SELECT count(*) FROM claude_event_journal",[],|r|r.get::<_,i64>(0)).map_err(db_error)).unwrap();
+    assert_eq!(count(&store),2,"event acceptance must not run maintenance");
+    {let _busy=store.connection.lock().unwrap();assert_eq!(store.maintain_claude_event_journal().unwrap(),0);}
+    assert_eq!(count(&store),2);
+    assert_eq!(store.maintain_claude_event_journal_at(1000).unwrap(),0,"first start only schedules daily cleanup");
+    assert_eq!(count(&store),2);
+    assert_eq!(store.maintain_claude_event_journal_at(86_401_000).unwrap(),1);
+    assert_eq!(count(&store),1);
+    store.with_connection(|c|c.execute("INSERT INTO claude_event_journal SELECT 'daily-deferred',connection_id,session_id,instance_id,2,digest,created_at FROM claude_event_journal WHERE event_id=?1",[&latest.event_id]).map(|_|()).map_err(db_error)).unwrap();
+    assert_eq!(store.maintain_claude_event_journal_at(86_401_001).unwrap(),0);
+    assert_eq!(count(&store),2,"eligible rows wait for the next daily run");
+    assert!(!store.ingest_claude_event(&pairing.token,&latest).unwrap());
+    assert_eq!(store.ingest_claude_event(&pairing.token,&start).unwrap_err(),"CLAUDE_EVENT_OUT_OF_ORDER");
+    drop(store);let store=RouterStore::open_at(&path).unwrap();
+    assert_eq!(store.maintain_claude_event_journal_at(86_401_002).unwrap(),0,"restart must not bypass the daily claim");
+    assert_eq!(count(&store),2);
+    assert_eq!(store.maintain_claude_event_journal_at(172_801_000).unwrap(),1);
+    assert_eq!(store.ingest_claude_event(&pairing.token,&start).unwrap_err(),"CLAUDE_EVENT_OUT_OF_ORDER");
+}
+#[test]
+fn existing_journal_reopens_with_indexed_instance_pruning() {
+    let temp=tempfile::tempdir().unwrap();let path=temp.path().join("router.db");
+    let store=RouterStore::open_at(&path).unwrap();
+    store.with_connection(|c|{c.execute_batch("DROP INDEX claude_event_journal_session_instance_sequence").map_err(db_error)}).unwrap();
+    drop(store);
+    let store=RouterStore::open_at(&path).unwrap();
+    store.with_connection(|c|{
+        let plan:String=c.query_row("EXPLAIN QUERY PLAN DELETE FROM claude_event_journal WHERE session_id=?1 AND sequence<?2 AND instance_id=?3",params!["session",256,"instance"],|r|r.get(3)).map_err(db_error)?;
+        assert!(plan.contains("INDEX claude_event_journal_session_instance_sequence"),"{plan}");
+        Ok(())
+    }).unwrap();
+}
 fn legacy_store(path:&Path)->RouterStore {
     let mut connection=Connection::open(path).unwrap();
     connection.execute_batch("PRAGMA foreign_keys=ON").unwrap();
@@ -81,7 +119,9 @@ fn event(root:&Path,kind:&str,sequence:i64)->Event {
     let after=store.with_connection(|c|{
         let mut s=c.prepare("SELECT name,sql FROM sqlite_master WHERE type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name").unwrap();
         let rows=s.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap().collect::<Result<Vec<_>,_>>().unwrap();Ok(rows)
-    }).unwrap();assert_eq!(schema,after);
+    }).unwrap();
+    let preserved:Vec<_>=after.into_iter().filter(|(name,_)|name!="claude_event_journal_session_instance_sequence").collect();
+    assert_eq!(schema,preserved);
     store.with_connection(|c| {assert_eq!(c.query_row("PRAGMA integrity_check",[],|r|r.get::<_,String>(0)).unwrap(),"ok");assert!(!c.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());assert_eq!(c.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,i64>(0)).unwrap(),1);Ok(())}).unwrap();
 }
 #[test] fn failed_migration_rolls_back_schema_and_restores_foreign_key_enforcement() {

@@ -1,3 +1,11 @@
+# Owner supplement 2026-12-01: Claude journal maintenance
+
+Owner requires Claude event journal cleanup at most once per 24 hours, outside
+event acceptance. Persist the daily claim across restarts; keep indexed bounded
+batches, yield the database to active work, and preserve native replay fences.
+For rc.186 the owner requests a pinned independent PowerShell update command;
+do not stop the live Host while preparing it.
+
 # Owner supplement 2026-12-01: automatic local update handoff
 
 Correction after the first automatic attempt: the Codex tool worker is a child

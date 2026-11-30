@@ -151,7 +151,16 @@ impl HostRuntime {
     fn start_setup_requests(&self,core:RouterCore){
         let Ok(mut worker)=self.setup_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();let host=self.clone();*worker=Some(std::thread::spawn(move||{
-            while !stop.load(std::sync::atomic::Ordering::Acquire){crate::mobile_connection::process_setup_request(&core,&host);crate::hosted_relay::ensure(&host);crate::attachment_cache::maintain(&core);crate::local_safety::maintain(&core);for _ in 0..20{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}}
+            let journal_interval=std::time::Duration::from_secs(24*60*60);
+            let mut journal_maintenance=std::time::Instant::now()-journal_interval;
+            while !stop.load(std::sync::atomic::Ordering::Acquire){
+                crate::mobile_connection::process_setup_request(&core,&host);crate::hosted_relay::ensure(&host);crate::attachment_cache::maintain(&core);crate::local_safety::maintain(&core);
+                if journal_maintenance.elapsed()>=journal_interval{
+                    journal_maintenance=std::time::Instant::now();
+                    if let Err(error)=core.store.maintain_claude_event_journal(){eprintln!("Claude journal maintenance failed: {error}");}
+                }
+                for _ in 0..20{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}
+            }
         }));
     }
 
