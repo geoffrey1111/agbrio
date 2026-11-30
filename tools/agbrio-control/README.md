@@ -58,3 +58,38 @@ A connector may retain an older tools/list schema after Host updates. If MANAGEM
 A listed tool returning `not available to the model` is not proof that Host received the request. Host Diagnostics reports local Host/adapter observations, not the client tool registry. Rediscover client tools and retry a read once; persistent failures need client-side call/time/error evidence. For writes, inspect the original action and native delivery receipts. Never resend, mint another identity or infer NOT_SENT from a client availability error.
 
 Claude explicit QUEUE accepts up to32 independent unattempted queue entries. Physical offers are FIFO with only one outstanding delivery; SENDING/UNKNOWN blocks every later offer. This does not reopen terminal FAILED actions or authorize replay.
+
+## Antigravity as a management-area manager
+
+This file is installed beside `control.ps1` as `app-control/README.md`. An AGY
+conversation with owner-authorized local shell access uses this current-user CLI
+for CREATE/APPOINT/MOVE. MCP cannot self-appoint or transfer existing members.
+The native full-access setting does not expand an Agbrio MCP grant.
+
+```powershell
+$control = 'D:/apps/AI Work Router/app-control/control.ps1'
+& $control -Command ListManagementZones
+$change = @{ action='CREATE'; name='Effects'; managerId='antigravity:<native UUID>' }
+& $control -Command ChangeManagementZone -RequestId ([guid]::NewGuid()) -ChangeJson ($change | ConvertTo-Json -Compress)
+& $control -Command ReadManagementZone -ZoneId '<destination zone UUID>'
+& $control -Command ReadManagementZone -ZoneId '<source zone UUID>'
+# Replace both revisions and the source generation with the just-read values.
+$move = @{ action='MOVE'; zoneId='<destination zone UUID>'; revision=1;
+  fromZoneId='<source zone UUID>'; fromRevision=7;
+  threadId='<executor UUID>'; generation=1 }
+& $control -Command ChangeManagementZone -RequestId ([guid]::NewGuid()) -ChangeJson ($move | ConvertTo-Json -Compress)
+& $control -Command ReadManagementZone -ZoneId '<destination zone UUID>'
+& $control -Command ReplaceZoneManager -ZoneId '<zone UUID>' -ExpectedRevision 2 -Provider ANTIGRAVITY -SessionId '<native UUID>'
+```
+
+Save each request ID before submitting. If a response is lost, read back the
+original receipt/current members; never mint a replacement request blindly.
+A transfer changes both area revisions; read again before moving another member.
+A manager cannot also be an executor. Each executor belongs to one area.
+Assignments preserve original conversations and do not send business prompts.
+
+AGY managers receive fixed metadata through native SEND when idle and durable
+QUEUE when busy, with exact route/generation and UNKNOWN protection. Opted-in
+PatrolConfigure/PatrolEnable may select their stable manager seat; Claude remains
+excluded from automatic patrol wakes. Native MCP login stays in `agy mcp`;
+Agbrio forwards the enabled Agbrio HTTP config without copying credentials.
