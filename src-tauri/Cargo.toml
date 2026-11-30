@@ -26,7 +26,7 @@ sha2 = "0.10"
 hmac = "0.12"
 hickory-proto = "=0.26.3"
 time = { version = "0.3", features = ["formatting", "local-offset", "parsing"] }
-tauri = { version = "2", features = ["tray-icon", "image-ico"] }
+tauri = { version = "2", features = ["tray-icon", "image-ico", "protocol-asset"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 url = "2"

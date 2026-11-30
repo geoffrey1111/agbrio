@@ -132,6 +132,19 @@ pub(crate) fn info(path:&Path)->Result<FileInfo,String>{
  Ok(FileInfo{filename,mime:mime.into(),size:meta.len(),kind:"FILE".into()})
 }
 pub(crate) fn inspect(core:&RouterCore,input:&MediaInput)->Result<FileInfo,String>{info(&resolve(core,input)?)}
+/// Desktop-only URL admission. The native protocol starts with an empty scope;
+/// allow exactly the file resolved from this owner-clicked original message.
+pub(crate) fn inspect_desktop(core:&RouterCore,input:&MediaInput,allow:impl FnOnce(&Path)->Result<(),String>)->Result<serde_json::Value,String>{
+ if !input.user_requested{return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
+ let path=resolve(core,input)?;let info=info(&path)?;
+ let mut result=serde_json::to_value(&info).map_err(|_|"MEDIA_ENCODING_FAILED")?;
+ if info.kind=="FILE"{
+  allow(&path)?;
+  let raw=path.to_string_lossy();let local=raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+  result["localPath"]=serde_json::json!(local);
+ }
+ Ok(result)
+}
 pub(crate) fn open_directory(core:&RouterCore,input:&MediaInput,containing:bool)->Result<(),String>{
  if !input.user_requested{return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
  let path=resolve(core,input)?;
@@ -278,3 +291,19 @@ mod native_media_http_tests {
   store.enable_codex_watch(key,"fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();store.register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation{thread_id:key.into(),native_id:"fixture".into(),provider:"ANTIGRAVITY".into(),cwd:root,epoch:"fixture".into(),configuration:serde_json::json!({})}).unwrap();store.managed_append_text(key,"fixture","old-public","assistant","[report](report.txt)").unwrap();let page=store.managed_public_history(key,None).unwrap();let m=&page["messages"][0];let w=store.codex_chat_context(key).unwrap();let(turn,item)=(Some(m["turnId"].as_str().unwrap().to_owned()),Some(m["id"].as_str().unwrap().to_owned()));assert_eq!(public_original(&core,&w,&turn,&item).unwrap().1,"[report](report.txt)");assert!(public_original(&core,&w,&Some("wrong".into()),&item).is_err());
  }
 }
+
+#[cfg(test)]mod desktop_stream_tests{
+ use super::*;use std::sync::{Arc,Mutex};
+ #[test]fn desktop_stream_admits_only_the_owner_clicked_exact_message_file(){
+ let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().to_string();let path=d.path().join("large clip.mp4");let file=std::fs::File::create(&path).unwrap();file.set_len(32*1024*1024).unwrap();
+ let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Default::default()))};
+ let id=uuid::Uuid::new_v4().to_string();core.store.enable_codex_watch(&id,"fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:None,item_id:None,text:"[clip](<large clip.mp4>)".into()}).unwrap();
+ let mut input=MediaInput{scope:MediaScope::Watch{thread_id:id,sequence:None,turn_id:None,item_id:None},source:"large%20clip.mp4".into(),user_requested:true,document_sources:vec![]};
+ let result=inspect_desktop(&core,&input,|allowed|{assert_eq!(allowed,std::fs::canonicalize(&path).unwrap());Ok(())}).unwrap();assert_eq!(result["mime"],"video/mp4");assert_eq!(result["size"],32*1024*1024);assert!(result["localPath"].as_str().unwrap().ends_with("large clip.mp4"));
+ input.source="unreferenced.mp4".into();assert!(inspect_desktop(&core,&input,|_|panic!("unreferenced file must not be admitted")).is_err());
+ input.source="large%20clip.mp4".into();input.user_requested=false;assert!(inspect_desktop(&core,&input,|_|panic!("owner click required")).is_err());
+ }
+}
+
+#[cfg(all(test,feature="native-board-acceptance"))]
+#[path="message_media_native_acceptance.rs"]mod native_acceptance;

@@ -264,7 +264,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow, WindowEvent};
 #[tauri::command]
 fn read_message_media(input:message_media::MediaInput,state:State<'_,RouterState>)->Result<message_media::MediaFile,String>{message_media::read(state.inner(),input)}
 #[tauri::command]
-fn inspect_message_file(input:message_media::MediaInput,state:State<'_,RouterState>)->Result<message_media::FileInfo,String>{message_media::inspect(state.inner(),&input)}
+fn inspect_message_file(app:AppHandle,input:message_media::MediaInput,state:State<'_,RouterState>)->Result<serde_json::Value,String>{message_media::inspect_desktop(state.inner(),&input,|path|app.asset_protocol_scope().allow_file(path).map_err(|_|"MEDIA_FILE_SCOPE_UNAVAILABLE".into()))}
 #[tauri::command]
 fn open_message_directory(input:message_media::MediaInput,containing:bool,state:State<'_,RouterState>)->Result<(),String>{message_media::open_directory(state.inner(),&input,containing)}
 #[tauri::command]

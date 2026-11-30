@@ -215,3 +215,10 @@ it('calls an expired active observation unconfirmed until the watcher reports ba
  await act(async()=>{window.dispatchEvent(new Event('online'));});
  expect(await screen.findByRole('button',{name:/执行对话.*执行对话/})).toBeVisible();
 });
+
+it('exposes offline notification delivery without claiming receipt or replaying notices',async()=>{
+ const {api}=fixture(data=>{data.zones[0].manager!.available=false;data.zones[0].notificationDelivery={receiverOnline:false,checkedAt:1,pending:3,unconfirmed:1,oldestPendingAt:1};});
+ const status=await screen.findByRole('status',{name:'管理通知投递状态'});
+ expect(status).toHaveTextContent('Claude 通知接收离线');expect(status).toHaveTextContent('3 条等待送达，1 条送达未确认');expect(status).toHaveTextContent('请在 Claude Desktop 打开原管理对话');
+ expect(screen.getByRole('button',{name:/执行对话.*执行对话/})).toBeVisible();expect(api.change).not.toHaveBeenCalled();
+});

@@ -235,6 +235,13 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
   {!readFailed&&staleCount>0&&<p className="mz-observation-status" role="status">{t('{0} 条对话的执行状态待确认，正在重试。',staleCount)}</p>}
   {notice&&<p className="management-notice" role="status"><Check size={16} aria-hidden/>{notice}</p>}
 
+  {zone?.notificationDelivery&&(!zone.notificationDelivery.receiverOnline||zone.notificationDelivery.pending>0||zone.notificationDelivery.unconfirmed>0)&&<section className="management-error" role="status" aria-label={t('管理通知投递状态')}>
+   <strong>{zone.notificationDelivery.receiverOnline?t('Claude 通知接收在线'):t('Claude 通知接收离线')}</strong>
+   <p>{t('{0} 条等待送达，{1} 条送达未确认。',zone.notificationDelivery.pending,zone.notificationDelivery.unconfirmed)}</p>
+   {!zone.notificationDelivery.receiverOnline&&<p>{t('请在 Claude Desktop 打开原管理对话，恢复通知插件连接。MCP 可用不代表通知接收在线；通知会保留，未确认的通知不会重发。')}</p>}
+   {zone.notificationDelivery.receiverOnline&&<p>{t('已送达不代表模型已开始处理；空闲时按原生队列接收。')}</p>}
+  </section>}
+
   {legacy.size>0&&<section className="management-legacy"><div><h2>{t('已有分工可以直接接管')}</h2><p>{t('这些对话已经登记通知，不用逐条重新添加。')}</p></div>{[...legacy].map(([managerId,threadIds])=>{const row=data?.candidates.find(c=>c.threadId===managerId);return <button type="button" key={managerId} disabled={!row||locked} onClick={()=>{const target=data?.zones.find(z=>z.id===selected&&z.managerId===managerId)??data?.zones.find(z=>z.managerId===managerId);edit({kind:'ADOPT',zone:target,adopt:{managerId,threadIds}});setName(target?.name??row?.label??t('管理区'));}}>{row&&<Avatar row={row}/>}<span>{row?.label??managerId}<small>{threadIds.length} {t('条执行对话')}</small></span><span className="mz-legacy-go">{t('接管')}</span></button>;})}</section>}
 
   {zone&&graphZone&&<div className="mz-stage" data-inspecting={Boolean(focused)||undefined}>

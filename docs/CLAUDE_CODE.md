@@ -375,3 +375,14 @@ MCP连接可读写获授权的Codex对话，但不等于Claude原生通知组件
 
 ## 2026-11-26 owner default: queue all new Claude messages
 Desktop/PWA replies and new reviewed MCP/CLI SEND_CHAT intents use QUEUE automatically, including idle targets. read_chat.sendContext advertises mode QUEUE and queueRequested true. Legacy caller AUTO/SEND is normalized before the review/hash is created. Existing receipts and approved payloads are immutable; no uncertain request is resubmitted. The Host offers one native prompt only when the original conversation allows it; it never aborts/steers an active Claude turn. Native approvals, quota failure and UNKNOWN remain fences. Bridge/native task notices retain their existing guarded between-turn paths; no business replay or live installation is performed.
+
+## 原生管理会话离线与待送达提示
+
+Claude 通知接收依赖原管理会话中运行的插件和有效心跳租约，独立于 MCP 授权。
+未打开原会话时，Desktop 可能没有该会话的活动插件；Host 无法把持久排队等同于
+原生送达，更不能证明模型开始处理。管理区显示接收在线状态、等待送达和 UNKNOWN
+数量。接收离线且完成通知积压至少一分钟时，Host 会发一次本地桌面提醒；无需开启
+巡检，不调用 Claude API，不自行打开/聚焦原生窗口。操作系统可能屏蔽桌面提醒，
+管理区状态仍可查看。恢复方式是在 Claude Desktop 打开原管理对话，核对插件心跳。
+Host 保留原通知身份；UNKNOWN 不因重连、提示或刷新自动重发。此提示和告警不代表
+Claude Desktop 的后台会话保活问题已解决。

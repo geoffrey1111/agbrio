@@ -349,7 +349,12 @@ impl RouterStore {
             // The authorized application read is passive, even before the
             // manager reconnects and the delivery path marks the rows BACKLOG.
             let backlog=codex_notices::backlog_for_zone(c,&id)?;
-            result.push(json!({"reporting":super::management_reporting::view(c,&id)?,"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog}));
+            let delivery=if let Some(m)=manager.as_ref().filter(|m|m.provider=="CLAUDE_CODE"){
+                let sid=m.thread_id.strip_prefix("claude_code:").unwrap_or("");
+                let counts=c.query_row("SELECT COALESCE(sum(n.status IN ('READY','BACKLOG')),0),COALESCE(sum(n.status='UNKNOWN'),0),min(CASE WHEN n.status IN ('READY','BACKLOG') THEN n.created_at END) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.management_zone_id=?1 AND s.receiver_provider='CLAUDE_CODE' AND s.receiver_sid=?2 AND s.status='ACTIVE' AND s.expires_at>?3 AND n.status IN ('READY','BACKLOG','UNKNOWN')",params![id,sid,now()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<i64>>(2)?))).map_err(db_error)?;
+                json!({"receiverOnline":m.available,"checkedAt":m.checked_at,"pending":counts.0,"unconfirmed":counts.1,"oldestPendingAt":counts.2})
+            }else{Value::Null};
+            result.push(json!({"reporting":super::management_reporting::view(c,&id)?,"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog,"notificationDelivery":delivery}));
         }
         let mut ids=c.prepare("SELECT thread_id FROM codex_watches WHERE enabled=1 UNION SELECT 'claude_code:'||session_id FROM claude_sessions WHERE state!='SESSION_END' ORDER BY 1 LIMIT 1024").map_err(db_error)?;
         let ids=ids.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
@@ -484,6 +489,19 @@ impl RouterStore {
         (d,s,format!("claude_code:{sid}"),manager,source)
     }
     pub(super) fn create(s:&RouterStore,label:&str,manager:&str)->String{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"CREATE","name":label,"managerId":manager})).unwrap()["zoneId"].as_str().unwrap().into()}
+    #[test] fn offline_claude_notices_are_visible_without_mutation_or_resend(){
+        let(_d,s,claude,_,source)=fixture();let zone=create(&s,"Offline manager",&claude);add(&s,&zone,&source,1).unwrap();
+        s.publish_management_event(&source,1,"finished","TURN_RESULT","completed",None,now()).unwrap();
+        s.publish_management_event(&source,1,"ambiguous","TURN_RESULT","completed",None,now()).unwrap();
+        s.with_connection(|c|{c.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE turn_id='ambiguous'",[]).map_err(db_error)?;Ok(())}).unwrap();
+        assert!(s.undelivered_manager_events().unwrap().is_empty());
+        s.with_connection(|c|{c.execute("UPDATE claude_sessions SET lease_until=0",[]).map_err(db_error)?;Ok(())}).unwrap();
+        let view=s.management_zones().unwrap();let delivery=&view["zones"][0]["notificationDelivery"];
+        assert_eq!(delivery["receiverOnline"],false);assert_eq!(delivery["pending"],1);assert_eq!(delivery["unconfirmed"],1);
+        let alerts=s.undelivered_manager_events().unwrap();assert_eq!(alerts.len(),2);assert_eq!(alerts[0]["receiverId"],claude);
+        assert_eq!(s.pending_codex_native_receipts().unwrap().len(),1);
+        assert_eq!(s.management_zones().unwrap()["zones"][0]["notificationDelivery"],*delivery);
+    }
     #[test] fn recovered_receiver_offers_original_backlog_question_first_and_never_replays_unknown(){
         let(d,s,_,_,source)=fixture();let pair=s.create_claude_connection().unwrap();let sid=Uuid::new_v4().to_string();let instance=Uuid::new_v4().to_string();let root=d.path().to_string_lossy().to_string();
         s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();

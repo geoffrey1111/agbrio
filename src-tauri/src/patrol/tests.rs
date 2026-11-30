@@ -502,8 +502,8 @@ fn blocker_deadline_does_not_wait_for_a_long_patrol_interval(){
 
 #[test]
 fn undelivered_question_alerts_once_even_when_patrol_is_disabled(){
- let(t,c)=fixture();let cwd=t.path().to_string_lossy().to_string();let pair=c.store.create_claude_connection().unwrap();let sid=uuid::Uuid::new_v4().to_string();
- c.store.ingest_claude_event(&pair.token,&router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:uuid::Uuid::new_v4().to_string(),sequence:1,cwd:cwd.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+ let(t,c)=fixture();let cwd=t.path().to_string_lossy().to_string();let pair=c.store.create_claude_connection().unwrap();let sid=uuid::Uuid::new_v4().to_string();let instance=uuid::Uuid::new_v4().to_string();
+ c.store.ingest_claude_event(&pair.token,&router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:cwd.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
  c.store.enable_codex_watch(ROOT,"Root fixture",&cwd,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
  let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Notice fixture","managerId":format!("claude_code:{sid}")})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
  c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"ADD","zoneId":zone,"revision":1,"threadId":ROOT,"generation":1})).unwrap()).unwrap();
@@ -512,4 +512,10 @@ fn undelivered_question_alerts_once_even_when_patrol_is_disabled(){
  let count=Cell::new(0);let notify=|_:&str,body:&str,_:&str|{assert!(body.contains(ROOT)&&body.contains(&sid)&&body.contains("exact-question")&&body.contains("请选择方案"));count.set(count.get()+1);Ok(())};
  blockers::notice_alerts(&c,now()+61000,&notify).unwrap();blockers::notice_alerts(&c,now()+120000,&notify).unwrap();assert_eq!(count.get(),1);
  assert_eq!(status(&c).unwrap()["undeliveredQuestions"][0]["requestId"],"exact-question");assert_eq!(status(&c).unwrap()["blockers"][0]["kind"],"UNDELIVERED_QUESTION");
+ c.store.publish_management_event(ROOT,1,"done-offline","TURN_RESULT","completed",None,now()-61000).unwrap();
+ c.store.ingest_claude_event(&pair.token,&router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance,sequence:2,cwd:cwd.clone(),version:"2.1.317".into(),kind:"SESSION_END".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+ let done=Cell::new(0);let notify_done=|_:&str,body:&str,_:&str|{assert!(body.contains("TURN_RESULT")&&body.contains(&sid));done.set(done.get()+1);Ok(())};
+ blockers::notice_alerts(&c,now(),&notify_done).unwrap();blockers::notice_alerts(&c,now()+1000,&notify_done).unwrap();assert_eq!(done.get(),1);
+ assert!(c.store.patrol_history(true).unwrap().iter().any(|v|v.to_string().contains("UNDELIVERED_NOTICE")));
+
 }

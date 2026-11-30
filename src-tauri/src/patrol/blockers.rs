@@ -36,14 +36,14 @@ pub(super) fn record(core:&RouterCore,c:&Config,d:&mut Document,at:i64,rows:&[Bl
  d.state.blockers=rows.to_vec();Ok(())
 }
 pub(super) fn notice_alerts(core:&RouterCore,at:i64,notify:&impl Fn(&str,&str,&str)->Result<(),String>)->Result<(),String>{
- let mut rows=core.store.undelivered_manager_questions()?;rows.extend(core.store.undelivered_agy_manager_events()?);
+ let mut rows=core.store.undelivered_manager_questions()?;rows.extend(core.store.undelivered_manager_events()?);
  for q in rows {
   let id=q["noticeId"].as_str().unwrap_or_default();let key=format!("undelivered-question:{id}");
   // A fresh READY intent gets a short chance to reach the native plugin. BACKLOG/UNKNOWN is already unconfirmed.
   if q["status"]=="READY" && at-q["createdAt"].as_i64().unwrap_or(at)<60_000{continue;}
-  let value=json!({"at":at,"kind":"UNDELIVERED_QUESTION","noticeId":id,"threadId":q["threadId"],"receiverId":q["receiverId"],"requestId":q["requestId"],"line":q["summary"],"zoneId":q["zoneId"]});
+  let value=json!({"at":at,"kind":if q["noticeKind"].is_string(){"UNDELIVERED_NOTICE"}else{"UNDELIVERED_QUESTION"},"noticeId":id,"threadId":q["threadId"],"receiverId":q["receiverId"],"requestId":q["requestId"],"line":q["summary"],"zoneId":q["zoneId"]});
   if core.store.patrol_alert_once(&key,at,&value)? {
-   let body=format!("{} ({}) → {}\nrequestId: {}\n{}",q["threadLabel"].as_str().unwrap_or("?"),q["threadId"].as_str().unwrap_or("?"),q["receiverId"].as_str().unwrap_or("?"),q["requestId"].as_str().unwrap_or("?"),q["summary"].as_str().unwrap_or("有提问卡尚未确认送达，请在原对话核对"));
+   let body=format!("{} ({}) → {}\nrequestId: {}\n{}",q["threadLabel"].as_str().unwrap_or("?"),q["threadId"].as_str().unwrap_or("?"),q["receiverId"].as_str().unwrap_or("?"),q["requestId"].as_str().unwrap_or("?"),q["summary"].as_str().unwrap_or("管理通知尚未确认送达，请在原对话核对"));
    let delivery=notify("Agbrio 管理通知尚未送达",&body,&key);
    core.store.patrol_alert_delivery(&key,if delivery.is_ok(){"ACCEPTED_BY_OS"}else{"UNAVAILABLE_SEE_PATROL_STATUS"})?;
   }

@@ -16,6 +16,11 @@ function nodeText(node:ReactNode):string{return Children.toArray(node).map(value
 function headingId(node:ReactNode){return nodeText(node).trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu,'').replace(/\s/g,'-');}
 function imageSource(source:string){if(/^https:\/\//i.test(source))return source;if(/^data:image\/(png|jpeg|gif|webp);base64,/i.test(source)&&source.length<=12*1024*1024)return source;return null;}
 function isLocal(source:string){return !/^(https?:|mailto:|#)/i.test(source);}
+function localFileHref(source:string){
+ if(/^file:\/\/\/[a-z]:[\\/]/i.test(source))return source;
+ if(/^[a-z]:[\\/]/i.test(source))return `file:///${source.replace(/\\/g,'/')}`;
+ return /^[a-z][a-z0-9+.-]*:/i.test(source)?'#':source;
+}
 function MediaImage({source,alt,media,openFile}:{source:string;alt:string;media?:MediaResolver;openFile?:(source:string)=>void}){
  useLanguage();
  const openPreview=useContext(MediaPreviewContext);
@@ -46,10 +51,10 @@ export const MarkdownMessage = memo(function MarkdownMessage({ text,media }: Pro
   const content=useRef<HTMLDivElement>(null);
   const components=useMemo<Components>(()=>({
           ...Object.fromEntries([1,2,3,4,5,6].map(level=>[`h${level}`,({children}:{children?:ReactNode})=>createElement(`h${level}`,{id:headingId(children)},children)])),
-          code:({children,className})=>{const path=nodeText(children);return !className&&!path.includes('\n')&&/^(?:[a-z]:[\\/]|\.{0,2}\/)?[^<>]+\.(?:md|txt|csv|json|png|jpg|jpeg|gif|webp|rs|ts|tsx|js|jsx|py|cs|css|html|yaml|yml|toml|log|xml|sql|pdf|xlsx|mp4|mov|webm|mp3|wav|m4a|ogg)(?:#L\d+|:\d+(?::\d+)?)?$/i.test(path)&&media?<code><a href="#" onClick={e=>{e.preventDefault();setPreviewSource(path);}}>{children}</a></code>:<code className={className}>{children}</code>;},
+          code:({children,className})=>{const path=nodeText(children);return !className&&!path.includes('\n')&&/^(?:[a-z]:[\\/]|\.{0,2}\/)?[^<>]+\.(?:md|txt|csv|json|png|jpg|jpeg|gif|webp|rs|ts|tsx|js|jsx|py|cs|css|html|yaml|yml|toml|log|xml|sql|pdf|xlsx|mp4|mov|webm|mp3|wav|m4a|ogg)(?:#L\d+|:\d+(?::\d+)?)?$/i.test(path)&&media?<code><a href={localFileHref(path)} onClick={e=>{e.preventDefault();setPreviewSource(path);}}>{children}</a></code>:<code className={className}>{children}</code>;},
           table:({children})=><div className="r2-table-scroll" role="region" tabIndex={0} aria-label={uiText("表格，可左右滚动")}><table>{children}</table></div>,
           pre:({children})=><CodeBlock>{children}</CodeBlock>,
-          a: ({ href, children }) => href?.startsWith("#")?<a href={href} onClick={e=>{e.preventDefault();let id=href.slice(1);try{id=decodeURIComponent(id);}catch{}Array.from(content.current?.querySelectorAll("[id]")??[]).find(node=>node.id===id)?.scrollIntoView?.({block:"start"});}}>{children}</a>:href&&isLocal(href)?<a href="#" onClick={e=>{e.preventDefault();if(media)setPreviewSource(href);else setFileError(uiText("附件预览暂不可用。"));}}>{children}</a>:<a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
+          a: ({ href, children }) => href?.startsWith("#")?<a href={href} onClick={e=>{e.preventDefault();let id=href.slice(1);try{id=decodeURIComponent(id);}catch{}Array.from(content.current?.querySelectorAll("[id]")??[]).find(node=>node.id===id)?.scrollIntoView?.({block:"start"});}}>{children}</a>:href&&isLocal(href)?<a href={localFileHref(href)} onClick={e=>{e.preventDefault();if(media)setPreviewSource(href);else setFileError(uiText("附件预览暂不可用。"));}}>{children}</a>:<a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
           img: ({ alt, src }) => <MediaImage source={typeof src==="string"?src:""} alt={alt??""} media={media} openFile={setPreviewSource}/>,
   }),[media?.scopeKey??media]);
   return (
