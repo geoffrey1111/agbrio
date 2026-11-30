@@ -62,12 +62,14 @@ try{
  try{
   if($BundleOnly){& npm run tauri -- bundle --bundles nsis --config $overlay}else{& npm run build:windows -- --config $overlay}
   if($LASTEXITCODE -ne 0){throw 'Signed build failed; nothing was published'}
-  if($BundleOnly){
-   $nativeProof=& (Join-Path $PSScriptRoot 'verify-bundle-native.ps1') -Executable $existingExecutable -ExpectedSha256 $ExpectedExecutableSha256
-   $nativeProof|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $releaseRoot 'native-bundle-proof.json') -Encoding utf8
-  }
   $installer=Join-Path $buildTarget ('release/bundle/nsis/Agbrio_'+$Version+'_x64-setup.exe')
   if(!(Test-Path -LiteralPath ($installer+'.sig'))){throw 'No updater signature was generated; do not publish as an in-app update'}
+  if($BundleOnly){
+   # Tauri can patch only its temporary NSIS payload, leaving the build EXE UNK.
+   # Hash the actual installer payload rather than assuming the build EXE changed.
+   & (Join-Path $PSScriptRoot 'verify-nsis-native.ps1') -Installer $installer -ExpectedSha256 $ExpectedExecutableSha256 -ProofDirectory (Join-Path $releaseRoot 'native-proof') |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $releaseRoot 'native-bundle-proof.json') -Encoding utf8
+  }
   Copy-Item -LiteralPath $installer,($installer+'.sig') -Destination $releaseRoot
   $arguments=@('scripts/create-update-manifest.mjs','--version',$Version,'--installer',(Join-Path $releaseRoot (Split-Path $installer -Leaf)),'--output',(Join-Path $releaseRoot 'latest.json'))
   if($NotesFile){$arguments+=@('--notes',$NotesFile)}
