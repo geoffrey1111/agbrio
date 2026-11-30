@@ -111,6 +111,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("management-reminders-v1", include_str!("../../migrations/normal/042_management_reminders.sql")),
     ("claude-assistant-commands-v1", include_str!("../../migrations/normal/043_claude_assistant_commands.sql")),
     ("management-reporting-v1", include_str!("../../migrations/normal/044_management_reporting.sql")),
+    ("notice-question-recovery-v1", include_str!("../../migrations/normal/045_notice_question_recovery.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[

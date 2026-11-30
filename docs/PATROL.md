@@ -17,7 +17,8 @@ locally; do not commit actual conversation or management-area IDs:
   "rootThreadId": "<native Codex manager UUID>",
   "zoneIds": ["<management area UUID>", "<another area UUID>"],
   "intervalMinutes": 30,
-  "quietMinutes": 10
+  "quietMinutes": 10,
+  "blockedAlertMinutes": 30
 }
 ```
 
@@ -48,7 +49,7 @@ rejected; do not erase the journal to work around that fence.
   executor work between intervals; it sends nothing.
 - Any running manager/member means no action. Fresh busy projections avoid
   native RPC reads entirely. Otherwise require exact native idle state, no
-  unanswered requests/active Goal, no pending or UNKNOWN deliveries, and a
+  unanswered requests or pending/UNKNOWN deliveries on Root itself, and a
   last activity older than the quiet threshold. Terminal native activity already
   older than the threshold can qualify on the first check. If no activity time
   is available, start an observed quiet clock rather than invent an old date.
@@ -67,8 +68,19 @@ rejected; do not erase the journal to work around that fence.
   resumed for 30 minutes, notify the owner once: `巡检叫醒后仍空着`. This
   follow-up is checked at 30 minutes even with a longer regular interval.
   Unconfirmed delivery gets a separate honest receipt warning, not a success
-  claim or another send. Pending requests/receipts continue to block automatic
-  action; inspect the original receipt, never resend it blindly.
+  claim or another send. Root's pending requests/receipts still block its wake;
+  inspect the original receipt, never resend it blindly.
+- An idle active Goal alone is not a pending question. Member-only questions,
+  permission requests or uncertain receipts permit waking the idle Root, with
+  a fixed suffix naming each exact member ID and blocker kind. No question or
+  result body enters the wake instruction. Normal busy/writer/UNKNOWN guards
+  still apply to Root itself.
+- If all areas stay idle but blocked, alert the owner after
+  `blockedAlertMinutes` (default 30). Each exact thread/kind/request or receipt
+  identity alerts once, including across restarts. A new identity is a new
+  blocker. The deadline is checked even when the regular interval is longer.
+  Three consecutive observation failures produce one alert per failure episode;
+  a successful observation starts a new episode.
 
 Fixed wake instruction:
 
@@ -82,6 +94,29 @@ audit row with time, per-area state counts, decision (`不动`, `叫醒`, `提�
 `读取失败`) and receipt ID. Sending updates the same check's row. Private chat
 history is not copied into audit logs; a stop alert retains only the required
 first line and turnId. Full audit and alert records remain in the profile DB.
+
+Every audit row has `blockers`; status also exposes current blockers and
+`undeliveredQuestions`. Desktop/PWA settings show both lists, exact request or
+receipt IDs, bounded first-line summaries and the configurable blocked timer.
+These summaries stay in local/paired owner views and desktop notifications.
+
+Managed QUESTION notices get one owner desktop alert when BACKLOG/UNKNOWN or
+still unconfirmed after 60 seconds. This protection also runs with patrol off.
+An authenticated receiver OFFER restores never-attempted managed TURN_RESULT
+backlog using its original ID and creation time, oldest first. Questions have
+priority and are restored only after the exact source request is freshly
+confirmed pending. Positive native answer proof retires an unattempted question;
+absence from a failed/incomplete read does not. Claims, native receipts and
+UNKNOWN notices are never reset or replayed. Management backlog includes both
+direct executor routes and outgoing/incoming upward-report routes.
+
+The plugin heartbeat can offer notifications without a fresh owner message;
+it still requires the existing authenticated publisher lease. Native stopped
+sessions and plugin deferrals are not bypassed. If the native session cannot
+accept the notification, the owner alert and status entry remain the fallback.
+Historical backlog is retained for audit, rather than silently deleted. Old
+managed completion notices become eligible on the next authenticated OFFER;
+cancelled, rebound, expired or attempted routes remain fenced.
 
 Windows uses the existing Agbrio desktop notification identity/channel. Alerts
 also remain in `PatrolStatus`; `desktopDelivery` reports OS acceptance or

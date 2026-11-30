@@ -23,6 +23,13 @@ or call Claude APIs. Keep stop markers, durable once-per-idle intent, hourly
 limits, native idle/writer checks and UNKNOWN non-replay protection. Prepare
 local update/configuration for the owner to run; do not maintain the live Host.
 
+Owner supplement 2026-11-30 permits a fixed member-ID/blocker-kind suffix on
+the existing idle wake when only members have pending requests or receipts.
+Root's own pending request or UNKNOWN still prevents its wake. Summaries stay
+in owner status/toasts, never in the wake prompt. Never-attempted managed
+backlog may resume under its original notice identity after source/route
+verification; UNKNOWN and native stopped-session behavior remain fenced.
+
 Owner correction 2026-11-27: preserve the conversation list's execution-first
 groups and separator. Fix provider message timestamps within those groups;
 a sorting bug does not authorize removing the established grouping behavior.

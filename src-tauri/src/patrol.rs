@@ -9,6 +9,8 @@ use std::{
     collections::{BTreeMap, HashSet},
     sync::{Mutex, OnceLock},
 };
+mod blockers;
+use blockers::Blocker;
 const MINUTE: i64 = 60_000;
 const MESSAGE:&str="巡检：工程区和特效区现在都没有线在跑。按守则“窗口不断档”检查 Main 和工程2：队列里有能做的就当轮派出去；要交给特效或数值的窗口，当轮通知对方。如果确实卡在用户或决策上，这一轮回复第一行写 `【停：等用户】<要用户定什么>` 或 `【停：等决策】<等谁定什么>`，其余照常推进。";
 static GATE: OnceLock<Mutex<()>> = OnceLock::new();
@@ -32,7 +34,10 @@ pub(crate) struct Config {
     pub interval_minutes: u32,
     #[serde(default = "quiet")]
     pub quiet_minutes: u32,
+    #[serde(default="blocked_alert")]
+    pub blocked_alert_minutes:u32,
 }
+fn blocked_alert()->u32{30}
 fn interval() -> u32 {
     30
 }
@@ -52,6 +57,7 @@ impl Config {
             || self.zone_ids.iter().collect::<HashSet<_>>().len() != self.zone_ids.len()
             || !(1..=1440).contains(&self.interval_minutes)
             || !(1..=1440).contains(&self.quiet_minutes)
+            || !(1..=1440).contains(&self.blocked_alert_minutes)
         {
             return Err("PATROL_CONFIG_INVALID".into());
         }
@@ -70,6 +76,8 @@ struct Wake {
     shape: String,
     #[serde(default)]
     followup_checked: bool,
+    #[serde(default)]
+    blockers:Vec<Blocker>,
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -78,6 +86,14 @@ struct State {
     idle_since: Option<i64>,
     wake: Option<Wake>,
     hour_wakes: Vec<i64>,
+    #[serde(default)]
+    blockers:Vec<Blocker>,
+    #[serde(default)]
+    blocked_since:BTreeMap<String,i64>,
+    #[serde(default)]
+    read_error_streak:u32,
+    #[serde(default)]
+    error_episode:Option<i64>,
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -124,15 +140,20 @@ fn resolve(core: &RouterCore, c: &Config, wake: Option<&Wake>) -> Result<Config,
 pub(crate) fn status(core: &RouterCore) -> Result<Value, String> {
     let (r, d) = load(core)?;
     let checks = core.store.patrol_history(false)?;
+    let undelivered=core.store.undelivered_manager_questions()?;
+    let mut all_blockers=serde_json::to_value(&d.state.blockers).map_err(|_|"PATROL_STATE_INVALID")?.as_array().cloned().unwrap_or_default();
+    for q in &undelivered { all_blockers.push(json!({"threadId":q["threadId"],"label":q["threadLabel"],"kind":"UNDELIVERED_QUESTION","identity":q["requestId"],"summary":q["summary"],"noticeId":q["noticeId"],"receiverId":q["receiverId"]})); }
+
     let resolved = d.config.as_ref().map(|c| {let c=resolve(core,c,d.state.wake.as_ref())?;topology(&core.store.management_zones()?,&c)?;Ok::<_,String>(c)}).transpose();
     let reason = resolved.as_ref().err().cloned();
     let root = resolved.ok().flatten().map(|c| c.root_thread_id);
     let mut next = d.config.as_ref().filter(|_| d.enabled).map(|c| if d.state.last_check_at == 0 { now() } else { d.state.last_check_at + i64::from(c.interval_minutes)*MINUTE });
+    if d.enabled { for since in d.state.blocked_since.values() {let due=*since+d.config.as_ref().map(|c|i64::from(c.blocked_alert_minutes)*MINUTE).unwrap_or(30*MINUTE);if due>d.state.last_check_at{next=Some(next.unwrap_or(i64::MAX).min(due));}} }
     if d.enabled { if let Some(w)=d.state.wake.as_ref().filter(|w|!w.followup_checked) {next=Some(next.unwrap_or(i64::MAX).min(w.at+30*MINUTE));} }
     Ok(json!({"revision":r,"enabled":d.enabled,"config":d.config,"state":d.state,"lastChange":d.last_change,
         "actualState":if !d.enabled {"OFF"} else if reason.is_some() {"PAUSED"} else {"ON"},
         "pauseReason":reason,"resolvedRootThreadId":root,"nextCheckAt":next,
-        "wakeInstruction":MESSAGE,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":checks,"alerts":core.store.patrol_history(true)?}))
+        "undeliveredQuestions":undelivered,"blockers":all_blockers,"wakeInstruction":MESSAGE,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":checks,"alerts":core.store.patrol_history(true)?}))
 }
 #[derive(Clone,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -212,24 +233,7 @@ struct Observation {
     root_first_line: String,
     summary: Value,
     shape: String,
-}
-fn pending(v: &Value) -> bool {
-    v["requests"].as_array().is_some_and(|v| !v.is_empty())
-        || v["asyncQuestions"]
-            .as_array()
-            .is_some_and(|v| v.iter().any(|q| q["responseSent"] != true))
-        || v["ownerRequests"].as_array().is_some_and(|v| {
-            v.iter().any(|q| {
-                matches!(
-                    q["status"].as_str(),
-                    Some("PENDING" | "READY" | "OFFERED" | "UNKNOWN")
-                )
-            })
-        })
-        || v["replies"].as_array().is_some_and(|v| {
-            v.iter()
-                .any(|q| matches!(q["status"].as_str(), Some("UNKNOWN" | "SENDING" | "QUEUED")))
-        })
+    blockers:Vec<Blocker>,
 }
 fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
     let view = core.store.management_zones()?;
@@ -302,7 +306,7 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
                 .strip_prefix("claude_code:")
                 .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
             let s = crate::claude_code::observed_session(core, sid, Some(cwd))?;
-            o.pending |= s.state == "WAITING_DECISION"
+            let claude_pending = s.state == "WAITING_DECISION"
                 || s.turn_id
                     .as_deref()
                     .is_some_and(|turn| crate::claude_transcript::awaiting_reply(sid, turn))
@@ -310,8 +314,10 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
                     .store
                     .unconfirmed_claude_owner_requests(sid)?
                     .is_empty();
+            if claude_pending {o.blockers.push(Blocker::new(id,id,"OWNER_REQUEST",s.turn_id.as_deref().unwrap_or("claude-pending"),"Claude 原生请求等待处理"));}
             let state = match s.state.as_str() {
                 "RUNNING" => "RUNNING",
+                "WAITING_DECISION"=>"ACTION_REQUIRED",
                 "COMPLETE" => "RESULT_READY",
                 "EMPTY" => "IDLE",
                 "FAILED" => "FAILED",
@@ -334,7 +340,8 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
             if v["watch"]["generation"] != row["generation"] || v["watch"]["cwd"] != row["cwd"] {
                 return Err("PATROL_MEMBER_CHANGED".into());
             }
-            o.pending |= pending(&v) || v["goal"]["status"] == "active";
+            let label=v["watch"]["label"].as_str().unwrap_or(id);
+            o.blockers.extend(blockers::chat(id,label,&v));
             let mut state = v["watch"]["snapshot"]["state"]
                 .as_str()
                 .ok_or("PATROL_MEMBER_UNAVAILABLE")?
@@ -391,7 +398,7 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
             state.as_str(),
             "IDLE" | "RESULT_READY" | "FAILED" | "INTERRUPTED"
         ) {
-            o.pending = true;
+            if !o.blockers.iter().any(|b|b.thread_id==*id){o.blockers.push(Blocker::new(id,id,"STATE",turn.as_deref().unwrap_or(&state),&state));}
         }
         if activity > now() + 30_000 {
             return Err("PATROL_ACTIVITY_CLOCK_INVALID".into());
@@ -402,9 +409,12 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
     if topology(&core.store.management_zones()?, c)? != shape {
         return Err("PATROL_MEMBERS_CHANGED".into());
     }
-    o.pending |= core
-        .store
-        .patrol_has_unsettled(&threads.keys().cloned().collect::<Vec<_>>())?;
+    for row in core.store.patrol_unsettled_items(&threads.keys().cloned().collect::<Vec<_>>(),"")? {
+        let id=row["threadId"].as_str().unwrap_or_default();
+        o.blockers.push(Blocker::new(id,id,"UNKNOWN_RECEIPT",row["id"].as_str().unwrap_or("unknown"),row["status"].as_str().unwrap_or("UNKNOWN")));
+    }
+    let mut blocker_keys=HashSet::new();o.blockers.retain(|b|blocker_keys.insert(b.key()));
+    o.pending=!o.blockers.is_empty();
     o.shape = fingerprint(&shape);
     o.summary = json!({"zones":shape.as_array().unwrap().iter().map(|z|{let mut counts:BTreeMap<String,usize>=BTreeMap::new();for row in z["conversations"].as_array().unwrap(){if let Some(entry)=summary.iter().find(|s|s["threadId"]==row["threadId"]){*counts.entry(entry["state"].as_str().unwrap_or("UNKNOWN").into()).or_default()+=1;}}json!({"id":z["id"],"states":counts})}).collect::<Vec<_>>(),"pending":o.pending});
     Ok(o)
@@ -422,7 +432,7 @@ fn audit(
     receipt: Option<&str>,
     error: Option<&str>,
 ) -> Value {
-    json!({"at":at,"zones":o.map(|o|o.summary.clone()),"decision":decision,"receiptId":receipt,"errorCode":error})
+    json!({"at":at,"zones":o.map(|o|o.summary.clone()),"decision":decision,"receiptId":receipt,"errorCode":error,"blockers":o.map(|o|&o.blockers).cloned().unwrap_or_default()})
 }
 fn alert(
     core: &RouterCore,
@@ -436,7 +446,7 @@ fn alert(
 ) -> Result<bool, String> {
     let body = format!(
         "区域：{}\n{}\nturnId：{}",
-        c.zone_ids.join(", "),
+        c.zone_ids.iter().map(|id|{let view=core.store.management_zones().unwrap_or_default();let label=view["zones"].as_array().and_then(|zs|zs.iter().find(|z|z["id"]==*id)).and_then(|z|z["name"].as_str()).unwrap_or(id);format!("{label} ({id})")}).collect::<Vec<_>>().join(", "),
         line,
         turn.unwrap_or("尚未确认")
     );
@@ -475,7 +485,7 @@ fn send(core: &RouterCore, c: &Config, o: &Observation, id: &str) -> Result<Valu
             expected_turn_id: turn,
             mode,
             queue_requested: false,
-            text: MESSAGE.into(),
+            text: blockers::wake_message(&c.root_thread_id,&o.blockers),
             options: Default::default(),
         },
     )
@@ -503,7 +513,8 @@ fn evaluate(
         .wake
         .as_ref()
         .is_some_and(|w| !w.followup_checked && at - w.at >= 30 * MINUTE);
-    if !followup
+    let blocked_due=d.state.blocked_since.values().any(|since|{let due=*since+i64::from(c.blocked_alert_minutes)*MINUTE;at>=due&&d.state.last_check_at<due});
+    if !followup && !blocked_due
         && d.state.last_check_at > 0
         && at - d.state.last_check_at < i64::from(c.interval_minutes) * MINUTE
     {
@@ -530,6 +541,9 @@ fn evaluate(
     let o = match observe(&c) {
         Ok(o) => o,
         Err(e) => {
+            d.state.read_error_streak+=1;
+            let episode=*d.state.error_episode.get_or_insert(at);
+            if d.state.read_error_streak>=3 {alert(core,&c,at,&format!("read-failure:{episode}"),"READ_FAILURE",None,&format!("连续 {} 次读取失败：{}",d.state.read_error_streak,e),notify)?;}
             let mut row = audit(
                 at,
                 None,
@@ -542,6 +556,8 @@ fn evaluate(
             return Ok(());
         }
     };
+    d.state.read_error_streak=0;d.state.error_episode=None;
+    d.state.blockers=o.blockers.clone();
     let own_root_running = d
         .state
         .wake
@@ -553,9 +569,11 @@ fn evaluate(
             d.state.idle_since = None;
             d.state.wake = None;
         }
+        d.state.blocked_since.clear();
         save(core, rev, &d, Some(audit(at, Some(&o), "不动", None, None)))?;
         return Ok(());
     }
+    blockers::record(core,&c,&mut d,at,&o.blockers,notify)?;
     if stop_line(&o.root_first_line) {
         let turn = o
             .root_turn
@@ -585,7 +603,7 @@ fn evaluate(
         )?;
         return Ok(());
     }
-    if o.pending {
+    if (o.pending&&o.blockers.is_empty()) || o.blockers.iter().any(|b|b.thread_id==c.root_thread_id) {
         save(
             core,
             rev,
@@ -670,6 +688,7 @@ fn evaluate(
         status: "CLAIMED".into(),
         shape: o.shape.clone(),
         followup_checked: false,
+        blockers:o.blockers.clone(),
     });
     d.state.hour_wakes.push(at);
     // Commit before the only native write. A crash/missing acknowledgement is
@@ -756,6 +775,7 @@ pub(crate) fn tick(core: &RouterCore) {
     let Ok(_lock) = gate().try_lock() else {
         return;
     };
+    let _ = blockers::notice_alerts(core,now(),&crate::watch_notifications::show_patrol);
     let _ = rearm_observed_work(core, now());
     let _ = evaluate(
         core,
@@ -779,7 +799,7 @@ pub(crate) fn guard(
     let c = d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?;
     if !d.enabled
         || r.thread_id != c.root_thread_id
-        || r.text != MESSAGE
+        || r.text != blockers::wake_message(&c.root_thread_id,&w.blockers)
         || r.mode != "SEND"
         || r.expected_turn_id != w.source_turn
         || w.status != "CLAIMED"
@@ -792,22 +812,10 @@ pub(crate) fn guard(
     if fingerprint(&shape) != w.shape {
         return Err("PATROL_MEMBERS_CHANGED_NOT_SENT".into());
     }
-    let ids: Vec<String> = shape
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|z| {
-            z["conversations"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|r| r["threadId"].as_str().map(str::to_owned))
-        })
-        .collect();
-    if core.store.patrol_has_unsettled_except(&ids, &r.id)?
+    if core.store.patrol_has_unsettled_except(&[c.root_thread_id.clone()], &r.id)?
         || s.pending_codex_requests
             .values()
-            .any(|p| !p.responded && ids.contains(&p.thread_id))
+            .any(|p| !p.responded && p.thread_id==c.root_thread_id)
     {
         return Err("PATROL_REQUEST_BECAME_PENDING_NOT_SENT".into());
     }
@@ -823,17 +831,7 @@ pub(crate) fn guard(
                         .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
                     let cwd = row["cwd"].as_str().ok_or("PATROL_MEMBER_UNAVAILABLE")?;
                     let current = crate::claude_code::observed_session(core, sid, Some(cwd))?;
-                    if !matches!(
-                        current.state.as_str(),
-                        "COMPLETE" | "EMPTY" | "FAILED" | "INTERRUPTED"
-                    ) || !core
-                        .store
-                        .unconfirmed_claude_owner_requests(sid)?
-                        .is_empty()
-                        || current
-                            .turn_id
-                            .as_deref()
-                            .is_some_and(|turn| crate::claude_transcript::awaiting_reply(sid, turn))
+                    if !matches!(current.state.as_str(),"COMPLETE"|"EMPTY"|"FAILED"|"INTERRUPTED"|"WAITING_DECISION")
                     {
                         return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
                     }

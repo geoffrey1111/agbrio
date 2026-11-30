@@ -103,6 +103,8 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>,epoch:u6
     if let Some(text)=a.read_report_final(&thread,turn)?{store.record_report_final(&thread,w.generation,turn,&text)?;}
    }
    store.observe_codex_notices(&thread,w.generation,&w.cwd,turn,status,None,None,&questions)?;
+   for card in cards.iter().filter(|q|q["responseSent"]==true){if let Some(request)=card["requestId"].as_str(){store.reconcile_answered_notice_question(&thread,w.generation,request)?;}}
+   for card in cards.iter().filter(|q|q["responseSent"]==false){if let (Some(request),Some(summary))=(card["requestId"].as_str(),card.pointer("/questions/0/title").and_then(Value::as_str).or_else(||card.pointer("/questions/0/question").and_then(Value::as_str))){store.notice_question_summary(&thread,w.generation,request,summary)?;}}
    if let Some(config)=reminder.as_ref().filter(|r|sources.iter().any(|s|s.binding.thread_id==thread&&s.management_zone_id.as_deref()==Some(r.zone.as_str()))) {
     reminder_evidence=Some((config,turn.to_owned(),status.to_owned(),cards));
    }

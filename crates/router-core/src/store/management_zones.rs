@@ -348,16 +348,7 @@ impl RouterStore {
             let manager=manager_id.as_deref().and_then(|id|conversation(c,id).ok());
             // The authorized application read is passive, even before the
             // manager reconnects and the delivery path marks the rows BACKLOG.
-            let backlog=if let Some(sid)=manager_id.as_deref().and_then(|v|v.strip_prefix("claude_code:")){
-                let scope="FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id JOIN management_members m ON m.zone_id=s.management_zone_id AND m.thread_id=s.thread_id AND m.generation=s.generation WHERE s.management_zone_id=?1 AND s.receiver_provider='CLAUDE_CODE' AND s.receiver_sid=?2 AND s.status='ACTIVE' AND (n.status='BACKLOG' OR (n.status='READY' AND n.created_at<=?3)) AND (n.kind!='AWAITING_MANAGER' OR n.id IN(SELECT notice_id FROM management_reminder_evidence WHERE verified_at>=?4))";
-                let cutoff=now()-codex_notices::NOTICE_MAX_AGE_MS;
-                let proof_cutoff=now()-super::management_reminders::PROOF_LIFETIME;
-                let total:i64=c.query_row(&format!("SELECT count(*) {scope}"),params![&id,sid,cutoff,proof_cutoff],|r|r.get(0)).map_err(db_error)?;
-                let mut q=c.prepare(&format!("SELECT n.id,s.thread_id,s.generation,n.turn_id,n.kind,n.source_state,n.request_id,n.created_at {scope} ORDER BY n.created_at DESC,n.id DESC LIMIT 64")).map_err(db_error)?;
-                let mut items=q.query_map(params![&id,sid,cutoff,proof_cutoff],codex_notices::backlog_item).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
-                super::management_reminders::decorate_backlog(c,&mut items)?;
-                json!({"total":total,"items":items,"truncated":total>items.len() as i64})
-            }else{json!({"total":0,"items":[],"truncated":false})};
+            let backlog=codex_notices::backlog_for_zone(c,&id)?;
             result.push(json!({"reporting":super::management_reporting::view(c,&id)?,"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog}));
         }
         let mut ids=c.prepare("SELECT thread_id FROM codex_watches WHERE enabled=1 UNION SELECT 'claude_code:'||session_id FROM claude_sessions WHERE state!='SESSION_END' ORDER BY 1 LIMIT 1024").map_err(db_error)?;
@@ -493,6 +484,29 @@ impl RouterStore {
         (d,s,format!("claude_code:{sid}"),manager,source)
     }
     pub(super) fn create(s:&RouterStore,label:&str,manager:&str)->String{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"CREATE","name":label,"managerId":manager})).unwrap()["zoneId"].as_str().unwrap().into()}
+    #[test] fn recovered_receiver_offers_original_backlog_question_first_and_never_replays_unknown(){
+        let(d,s,_,_,source)=fixture();let pair=s.create_claude_connection().unwrap();let sid=Uuid::new_v4().to_string();let instance=Uuid::new_v4().to_string();let root=d.path().to_string_lossy().to_string();
+        s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+        let zone=create(&s,"Recovered receiver",&format!("claude_code:{sid}"));add(&s,&zone,&source,1).unwrap();
+        for (turn,at) in [("oldest",now()-4*3600000),("later",now()-3*3600000),("ambiguous",now()-2*3600000)] {s.publish_management_event(&source,1,turn,"TURN_RESULT","completed",None,at).unwrap();}
+        s.publish_management_event(&source,1,"question-turn","QUESTION","ACTION_REQUIRED",Some("pending-question"),now()).unwrap();
+        s.with_connection(|c|{c.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE turn_id='ambiguous'",[]).map_err(db_error)?;Ok(())}).unwrap();
+        let mut command:codex_notices::Command=serde_json::from_value(json!({"sessionId":sid,"instanceId":instance,"cwd":root,"action":"STATUS"})).unwrap();
+        assert_eq!(s.codex_notice_sync(&pair.token,&command).unwrap()["backlogTotal"],2);
+        command.action="OFFER".into();let q=s.codex_notice_sync(&pair.token,&command).unwrap()["notice"].clone();assert_eq!(q["requestId"],"pending-question");
+        command.notice_id=q["id"].as_str().map(str::to_owned);command.claim_id=Some(Uuid::new_v4().to_string());command.action="CLAIM".into();s.codex_notice_sync(&pair.token,&command).unwrap();command.action="ACK".into();command.message_id=Some(Uuid::new_v4().to_string());s.codex_notice_sync(&pair.token,&command).unwrap();
+        command.action="OFFER".into();let first=s.codex_notice_sync(&pair.token,&command).unwrap()["notice"].clone();assert_eq!(first["turnId"],"oldest");assert_eq!(first["createdAt"].as_i64().unwrap()<now()-3*3600000,true);
+        assert_eq!(s.codex_notice_sync(&pair.token,&command).unwrap()["notice"]["id"],first["id"]);
+        let pending=s.pending_codex_native_receipts().unwrap();assert_eq!(pending.len(),1);assert_eq!(pending[0].0.turn_id,"ambiguous");
+        assert_eq!(s.undelivered_manager_questions().unwrap().len(),0);
+    }
+    #[test] fn upward_backlog_appears_in_source_and_receiving_zone_without_executor_membership(){
+        let(_d,s,claude,root,_)=fixture();let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&root);
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();
+        let w=s.codex_chat_context(&root).unwrap();s.observe_codex_notices(&root,w.generation,&w.cwd,"turn","inProgress",None,None,&[codex_notices::Question{turn_id:"turn".into(),request_id:"question".into(),kind:"USER_INPUT".into()}]).unwrap();
+        s.with_connection(|c|{c.execute("UPDATE claude_codex_notices SET status='BACKLOG'",[]).map_err(db_error)?;Ok(())}).unwrap();
+        let view=s.management_zones().unwrap();for id in [&parent,&child]{let z=view["zones"].as_array().unwrap().iter().find(|z|z["id"]==*id).unwrap();assert_eq!(z["notificationBacklog"]["total"],1);assert_eq!(z["notificationBacklog"]["items"][0]["requestId"],"question");}
+    }
     #[test] fn important_manager_reports_filter_normal_turns_and_keep_questions_markers_and_failures(){
         let(_d,s,claude,root,_)=fixture();let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&root);
         change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();

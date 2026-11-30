@@ -137,6 +137,7 @@ fn fixture() -> (tempfile::TempDir, RouterCore) {
             zone_ids: vec!["00000000-0000-4000-8000-000000000002".into()],
             interval_minutes: 1,
             quiet_minutes: 1,
+            blocked_alert_minutes:30,
         }),
         ..Default::default()
     };
@@ -279,8 +280,14 @@ fn physical_patrol_guard_fences_policy_and_responsibility_changes() {
     });
     save(&c, rev, &d, None).unwrap();
     let mut r:router_core::store::watch_reply::WatchReply=serde_json::from_value(json!({"id":id,"threadId":ROOT,"cwd":"D:/fictional-patrol","generation":1,"sourceSequence":null,"expectedTurnId":"source","mode":"SEND","text":MESSAGE,"options":{},"payloadHash":"fictional","status":"QUEUED","turnId":null,"errorCode":null,"createdAt":1,"updatedAt":1})).unwrap();
-    let session = c.session.lock().unwrap();
+    let mut session = c.session.lock().unwrap();
     assert!(guard(&c, &r, &session).is_ok());
+    let pending=crate::host_application::PendingCodexRequest{action_id:"question-original".into(),raw_request_id:json!(1),method:"item/tool/requestUserInput".into(),thread_id:"member-exact".into(),turn_id:"member-turn".into(),item_id:None,params:json!({}),revision:1,responded:false};
+    session.pending_codex_requests.insert("fixture".into(),pending);
+    assert!(guard(&c,&r,&session).is_ok(),"member question does not block an idle Root");
+    session.pending_codex_requests.get_mut("fixture").unwrap().thread_id=ROOT.into();
+    assert_eq!(guard(&c,&r,&session).unwrap_err(),"PATROL_REQUEST_BECAME_PENDING_NOT_SENT");
+    session.pending_codex_requests.clear();
     r.mode = "STEER".into();
     assert_eq!(
         guard(&c, &r, &session).unwrap_err(),
@@ -326,8 +333,8 @@ fn requests_unknown_receipts_and_read_errors_fail_closed() {
         c.store.patrol_history(false).unwrap()[0]["decision"],
         "读取失败"
     );
-    assert!(pending(&json!({"replies":[{"status":"UNKNOWN"}]})));
-    assert!(pending(&json!({"asyncQuestions":[{"responseSent":false}]})));
+    assert!(!blockers::chat(ROOT,"Root",&json!({"replies":[{"status":"UNKNOWN"}]})).is_empty());
+    assert!(!blockers::chat(ROOT,"Root",&json!({"asyncQuestions":[{"responseSent":false}]})).is_empty());
 }
 #[test]
 fn executor_rearms_but_hourly_limit_still_caps_two_wakes() {
@@ -447,7 +454,7 @@ fn selected_seat_follows_codex_and_pauses_without_discarding_old_wake() {
  let watch=router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
  c.store.enable_codex_watch(ROOT,"First manager","D:/patrol-fictional",&watch).unwrap();
  let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Seat fixture","managerId":ROOT})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
- let cfg=Config{root_thread_id:ROOT.into(),root_zone_id:Some(zone.clone()),zone_ids:vec![zone.clone()],interval_minutes:30,quiet_minutes:10};
+ let cfg=Config{root_thread_id:ROOT.into(),root_zone_id:Some(zone.clone()),zone_ids:vec![zone.clone()],interval_minutes:30,quiet_minutes:10,blocked_alert_minutes:30};
  let (_,mut doc)=load(&c).unwrap();doc.state.wake=None;doc.config=Some(cfg.clone());
  let rev=load(&c).unwrap().0;save(&c,rev,&doc,None).unwrap();
  let new=uuid::Uuid::new_v4().to_string();c.store.enable_codex_watch(&new,"Next manager","D:/patrol-fictional",&watch).unwrap();
@@ -460,4 +467,49 @@ fn selected_seat_follows_codex_and_pauses_without_discarding_old_wake() {
  assert_eq!(status(&c).unwrap()["actualState"],"PAUSED");
  let off=OwnerChange{request_id:uuid::Uuid::new_v4().to_string(),revision:load(&c).unwrap().0,enabled:false,config:None};
  change(&c,off).unwrap();assert_eq!(load(&c).unwrap().1.state.wake.unwrap().id,"original");
+}
+
+#[test]
+fn idle_member_question_wakes_root_and_alerts_once_after_threshold(){
+ let (_t,c)=fixture();let sends=Cell::new(0);let notices=RefCell::new(vec![]);
+ let mut o=idle();o.last_activity=60*MINUTE;o.pending=true;o.blockers=vec![Blocker::new("member-exact","执行线 A","QUESTION","question-original","请选择 A 或 B")];
+ step(&c,100,o.clone(),&sends,&notices);assert_eq!(sends.get(),1);assert!(notices.borrow().is_empty());
+ step(&c,130,o.clone(),&sends,&notices);step(&c,131,o.clone(),&sends,&notices);assert_eq!(sends.get(),1);
+ let rows=c.store.patrol_history(true).unwrap();assert_eq!(rows.iter().filter(|r|r["kind"]=="BLOCKED").count(),1);
+ assert!(blockers::wake_message(ROOT,&o.blockers).contains("member-exact 挂着 提问卡"));assert!(!blockers::wake_message(ROOT,&o.blockers).contains("请选择"));
+ assert_eq!(status(&c).unwrap()["blockers"][0]["identity"],"question-original");
+}
+#[test]
+fn root_question_never_wakes_and_new_blocker_has_distinct_one_shot_alert(){
+ let (_t,c)=fixture();let sends=Cell::new(0);let notices=RefCell::new(vec![]);let mut o=idle();o.pending=true;o.blockers=vec![Blocker::new(ROOT,"Root","QUESTION","first","原提问")];
+ step(&c,100,o.clone(),&sends,&notices);step(&c,130,o.clone(),&sends,&notices);step(&c,131,o.clone(),&sends,&notices);assert_eq!(sends.get(),0);assert_eq!(notices.borrow().len(),1);
+ o.blockers[0].identity="second".into();step(&c,132,o.clone(),&sends,&notices);step(&c,162,o,&sends,&notices);assert_eq!(notices.borrow().len(),2);assert_eq!(sends.get(),0);
+}
+#[test]
+fn active_goal_is_not_a_question_and_three_failed_reads_alert_once(){
+ let chat=json!({"goal":{"status":"active"},"requests":[],"asyncQuestions":[],"watch":{"snapshot":{"state":"IDLE"}}});assert!(blockers::chat(ROOT,"Root",&chat).is_empty());
+ let (_t,c)=fixture();let notices=RefCell::new(vec![]);
+ for n in [100,101,102,103]{evaluate(&c,n*MINUTE,&|_|Err("PATROL_BACKEND_BUSY".into()),&|_,_,_|panic!("must not send on read failure"),&|_,body,_|{notices.borrow_mut().push(body.to_owned());Ok(())}).unwrap();}
+ assert_eq!(notices.borrow().len(),1);assert_eq!(load(&c).unwrap().1.state.read_error_streak,4);
+}
+
+#[test]
+fn blocker_deadline_does_not_wait_for_a_long_patrol_interval(){
+ let (_t,c)=fixture();let sends=Cell::new(0);let notices=RefCell::new(vec![]);let mut o=idle();o.pending=true;o.blockers=vec![Blocker::new(ROOT,"Root","QUESTION","exact","请选择")];
+ step(&c,100,o.clone(),&sends,&notices);let(rev,mut d)=load(&c).unwrap();d.config.as_mut().unwrap().interval_minutes=180;save(&c,rev,&d,None).unwrap();
+ step(&c,130,o,&sends,&notices);assert_eq!(notices.borrow().len(),1);assert_eq!(sends.get(),0);
+}
+
+#[test]
+fn undelivered_question_alerts_once_even_when_patrol_is_disabled(){
+ let(t,c)=fixture();let cwd=t.path().to_string_lossy().to_string();let pair=c.store.create_claude_connection().unwrap();let sid=uuid::Uuid::new_v4().to_string();
+ c.store.ingest_claude_event(&pair.token,&router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:uuid::Uuid::new_v4().to_string(),sequence:1,cwd:cwd.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+ c.store.enable_codex_watch(ROOT,"Root fixture",&cwd,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+ let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Notice fixture","managerId":format!("claude_code:{sid}")})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+ c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"ADD","zoneId":zone,"revision":1,"threadId":ROOT,"generation":1})).unwrap()).unwrap();
+ c.store.observe_codex_notices(ROOT,1,&cwd,"turn","completed",None,None,&[router_core::store::codex_notices::Question{request_id:"exact-question".into(),turn_id:"turn".into(),kind:"USER_INPUT".into()}]).unwrap();
+ c.store.notice_question_summary(ROOT,1,"exact-question","请选择方案").unwrap();let(rev,mut d)=load(&c).unwrap();d.enabled=false;save(&c,rev,&d,None).unwrap();
+ let count=Cell::new(0);let notify=|_:&str,body:&str,_:&str|{assert!(body.contains(ROOT)&&body.contains(&sid)&&body.contains("exact-question")&&body.contains("请选择方案"));count.set(count.get()+1);Ok(())};
+ blockers::notice_alerts(&c,now()+61000,&notify).unwrap();blockers::notice_alerts(&c,now()+120000,&notify).unwrap();assert_eq!(count.get(),1);
+ assert_eq!(status(&c).unwrap()["undeliveredQuestions"][0]["requestId"],"exact-question");assert_eq!(status(&c).unwrap()["blockers"][0]["kind"],"UNDELIVERED_QUESTION");
 }

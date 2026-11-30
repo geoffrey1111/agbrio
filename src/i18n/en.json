@@ -2029,5 +2029,12 @@
   "巡检暂不可用，请刷新状态核对。": "Patrol is unavailable. Refresh to check its status.",
   "唤醒指令（固定）": "Wake instruction (fixed)",
   "已删除的管理区": "Deleted area",
-  "有对话正在执行，本次不唤醒": "Conversations are running; no wake this time"
+  "有对话正在执行，本次不唤醒": "Conversations are running; no wake this time",
+  "当前挡住项": "Current blockers",
+  "未送达给管理的提问": "Undelivered questions for managers",
+  "被挡多久后提醒（分钟）": "Alert after being blocked (minutes)",
+  "Root 自己待答时只提醒你；成员线待答时可唤醒 Root 处理。空闲的 active Goal 不算待答。": "Only alert you when Root is waiting for an answer. Member questions can wake Root. An idle active Goal is not a pending question.",
+  "未确认回执": "Unconfirmed receipt",
+  "待答请求": "Pending request",
+  "其它待核对状态": "Other state requiring review"
 }

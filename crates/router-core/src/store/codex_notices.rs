@@ -7,7 +7,7 @@ pub struct Binding{pub receiver_sid:String,pub receiver_cwd:String,pub thread_id
 #[derive(Clone,Serialize)]#[serde(rename_all="camelCase")]
 pub struct Subscription{pub id:String,#[serde(flatten)]pub binding:Binding,pub status:String,pub management_zone_id:Option<String>,pub management_revision:Option<i64>,pub receiver_provider:String}
 #[derive(Clone,Serialize)]#[serde(rename_all="camelCase")]
-pub struct Notice{pub id:String,pub subscription_id:String,pub turn_id:String,pub kind:String,pub source_state:String,pub request_id:Option<String>,pub text:String,pub status:String,pub created_at:i64,pub native_message_id:Option<String>,pub offered_at:Option<i64>,pub claimed_at:Option<i64>,pub confirmed_at:Option<i64>,pub delivered_via:Option<String>}
+pub struct Notice{pub id:String,pub subscription_id:String,pub turn_id:String,pub kind:String,pub source_state:String,pub request_id:Option<String>,pub text:String,pub status:String,pub created_at:i64,pub native_message_id:Option<String>,pub offered_at:Option<i64>,pub claimed_at:Option<i64>,pub confirmed_at:Option<i64>,pub verified_at:Option<i64>,pub delivered_via:Option<String>}
 #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct LegacyWait{pub thread_id:String,pub generation:i64,pub turn_id:String,pub source_state:String}
 #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -16,11 +16,11 @@ pub struct Command{pub session_id:String,pub instance_id:String,pub cwd:String,p
 pub struct Question{pub request_id:String,pub turn_id:String,pub kind:String}
 #[derive(Clone,Serialize)]#[serde(rename_all="camelCase")]
 pub struct ClaimEvidence{pub delivery_channel:String,pub proof_nonce:Option<String>,pub released_at:Option<i64>}
-// Old notifications stay visible on demand, but do not wake up the receiver.
+// Age bounds unverified intents. Managed never-attempted backlog needs fresh source/route proof before offer.
 pub(super) const NOTICE_MAX_AGE_MS:i64=10*60*1000;
-fn is_stale_notice(n:&Notice,at:i64)->bool{n.created_at<=at-NOTICE_MAX_AGE_MS}
+fn is_stale_notice(n:&Notice,at:i64)->bool{n.verified_at.unwrap_or(n.created_at)<=at-NOTICE_MAX_AGE_MS}
 pub(super) fn subscription(r:&rusqlite::Row<'_>)->rusqlite::Result<Subscription>{Ok(Subscription{id:r.get(0)?,binding:Binding{receiver_sid:r.get(1)?,receiver_cwd:r.get(2)?,thread_id:r.get(3)?,generation:r.get(4)?,source_cwd:r.get(5)?,anchor_turn:r.get(6)?,mode:r.get(7)?,goal_key:r.get(8)?,expires_at:r.get(9)?},status:r.get(10)?,management_zone_id:r.get("management_zone_id")?,management_revision:r.get("management_revision")?,receiver_provider:r.get("receiver_provider")?})}
-pub(super) fn notice(r:&rusqlite::Row<'_>)->rusqlite::Result<Notice>{Ok(Notice{id:r.get(0)?,subscription_id:r.get(1)?,turn_id:r.get(2)?,kind:r.get(3)?,source_state:r.get(4)?,request_id:r.get(5)?,text:r.get(6)?,status:r.get(7)?,created_at:r.get(8)?,native_message_id:r.get(9)?,offered_at:r.get("offered_at")?,claimed_at:r.get("claimed_at")?,confirmed_at:r.get("confirmed_at")?,delivered_via:r.get("delivered_via")?})}
+pub(super) fn notice(r:&rusqlite::Row<'_>)->rusqlite::Result<Notice>{Ok(Notice{id:r.get(0)?,subscription_id:r.get(1)?,turn_id:r.get(2)?,kind:r.get(3)?,source_state:r.get(4)?,request_id:r.get(5)?,text:r.get(6)?,status:r.get(7)?,created_at:r.get(8)?,native_message_id:r.get(9)?,offered_at:r.get("offered_at")?,claimed_at:r.get("claimed_at")?,confirmed_at:r.get("confirmed_at")?,verified_at:r.get("verified_at")?,delivered_via:r.get("delivered_via")?})}
 fn identifier(parts:&[&str])->String{let bytes:Vec<_>=parts.iter().map(|s|s.as_bytes()).collect();length_prefixed_hash(&bytes)}
 fn require_binding(c:&Connection,b:&Binding)->Result<(),String>{
  if !crate::claude_code::native_id(&b.receiver_sid)||b.thread_id.len()>256||b.anchor_turn.is_empty()||b.anchor_turn.len()>256||!matches!(b.mode.as_str(),"GOAL"|"TURN"|"TASK"|"PI")||b.expires_at<=now()||(!matches!(b.mode.as_str(),"TASK"|"PI")&&b.expires_at>now()+86_401_000)||b.mode=="GOAL"&&!b.goal_key.as_ref().is_some_and(|s|s.len()==64&&s.bytes().all(|c|c.is_ascii_hexdigit())){return Err("CLAUDE_NOTICE_BINDING_INVALID".into());}
@@ -71,7 +71,7 @@ pub(super) fn enqueue(c:&Connection,s:&Subscription,turn:&str,kind:&str,state:&s
  if kind=="QUESTION"&&request.is_some(){let exists:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM claude_codex_notices WHERE subscription_id=?1 AND kind='QUESTION' AND request_id=?2)",params![s.id,request],|r|r.get(0)).map_err(db_error)?;if exists{return Ok(())}}
  c.execute("INSERT OR IGNORE INTO claude_codex_notices(id,subscription_id,turn_id,kind,source_state,request_id,text,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![id,s.id,turn,kind,state,request,body,at]).map_err(db_error)?;Ok(())
 }
-fn backlog_for_receiver(c:&Connection,sid:&str,cwd:&str)->Result<(Vec<Value>,i64),String>{
+pub(super) fn backlog_for_receiver(c:&Connection,sid:&str,cwd:&str)->Result<(Vec<Value>,i64),String>{
  let from="FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_provider='CLAUDE_CODE' AND s.receiver_sid=?1 AND s.receiver_cwd=?2 AND n.status='BACKLOG' AND (n.kind!='AWAITING_MANAGER' OR (s.status='ACTIVE' AND n.id IN(SELECT notice_id FROM management_reminder_evidence WHERE verified_at>=?3)))";
  let cutoff=now()-super::management_reminders::PROOF_LIFETIME;
  let total=c.query_row(&format!("SELECT count(*) {from}"),params![sid,cwd,cutoff],|r|r.get(0)).map_err(db_error)?;
@@ -79,6 +79,14 @@ fn backlog_for_receiver(c:&Connection,sid:&str,cwd:&str)->Result<(Vec<Value>,i64
  let mut rows=q.query_map(params![sid,cwd,cutoff],backlog_item).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
  super::management_reminders::decorate_backlog(c,&mut rows)?;
  Ok((rows,total))
+}
+pub(super) fn backlog_for_zone(c:&Connection,zone:&str)->Result<Value,String>{
+ let scope="FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.status='ACTIVE' AND s.receiver_provider='CLAUDE_CODE' AND (s.management_zone_id=?1 OR EXISTS(SELECT 1 FROM management_report_routes r WHERE r.subscription_id=s.id AND r.target_zone_id=?1)) AND (n.status='BACKLOG' OR (n.status='READY' AND COALESCE(n.verified_at,n.created_at)<=?2)) AND (n.kind!='AWAITING_MANAGER' OR n.id IN (SELECT notice_id FROM management_reminder_evidence WHERE verified_at>=?3))";
+ let total:i64=c.query_row(&format!("SELECT count(*) {scope}"),params![zone,now()-NOTICE_MAX_AGE_MS,now()-super::management_reminders::PROOF_LIFETIME],|r|r.get(0)).map_err(db_error)?;
+ let mut q=c.prepare(&format!("SELECT n.id,s.thread_id,s.generation,n.turn_id,n.kind,n.source_state,n.request_id,n.created_at {scope} ORDER BY CASE n.kind WHEN 'QUESTION' THEN 0 ELSE 1 END,n.created_at LIMIT 64")).map_err(db_error)?;
+ let mut items=q.query_map(params![zone,now()-NOTICE_MAX_AGE_MS,now()-super::management_reminders::PROOF_LIFETIME],backlog_item).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+ super::management_reminders::decorate_backlog(c,&mut items)?;
+ Ok(serde_json::json!({"total":total,"truncated":total>items.len() as i64,"items":items}))
 }
 pub(super) fn backlog_item(r:&rusqlite::Row<'_>)->rusqlite::Result<Value>{Ok(serde_json::json!({
  "status":"BACKLOG","noticeId":r.get::<_,String>(0)?,"threadId":r.get::<_,String>(1)?,"generation":r.get::<_,i64>(2)?,"turnId":r.get::<_,String>(3)?,
@@ -112,6 +120,9 @@ impl RouterStore{
    if b.mode=="GOAL"&&b.goal_key.as_deref()!=goal_key{if goal_key.is_some()||goal_state==Some("missing"){enqueue(&tx,&s,&b.anchor_turn,"SOURCE_CHANGED",if goal_key.is_some(){"GOAL_CHANGED"}else{"GOAL_REMOVED"},None,now())?;tx.execute("UPDATE claude_codex_subscriptions SET status='REPLACED' WHERE id=?1",[&s.id]).map_err(db_error)?;}continue;}
    for question in questions.iter().filter(|q|b.mode=="TASK"||b.mode=="GOAL"&&!q.turn_id.is_empty()||q.turn_id==b.anchor_turn){enqueue(&tx,&s,&question.turn_id,"QUESTION","ACTION_REQUIRED",Some(&question.request_id),now())?;}
    if b.mode=="GOAL"{tx.execute("UPDATE claude_codex_notices SET status='OBSOLETE' WHERE subscription_id=?1 AND kind='GOAL_STATUS' AND status='READY' AND source_state IN ('blocked','paused','usageLimited') AND source_state!=?2",params![s.id,goal_state]).map_err(db_error)?;}
+   for question in questions {
+    tx.execute("UPDATE claude_codex_notices SET verified_at=?3,status=CASE WHEN status='BACKLOG' AND claimed_at IS NULL AND native_message_id IS NULL AND NOT EXISTS(SELECT 1 FROM claude_codex_notice_claims claim WHERE claim.notice_id=claude_codex_notices.id) THEN 'READY' ELSE status END WHERE subscription_id=?1 AND kind='QUESTION' AND request_id=?2",params![s.id,question.request_id,now()]).map_err(db_error)?;
+   }
    let pending:Vec<String>=questions.iter().map(|q|q.request_id.clone()).collect();let mut old=tx.prepare("SELECT id,request_id FROM claude_codex_notices WHERE subscription_id=?1 AND kind='QUESTION' AND status='READY'").map_err(db_error)?;let rows=old.query_map([&s.id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(old);for(id,request)in rows{if !pending.contains(&request){tx.execute("UPDATE claude_codex_notices SET status='OBSOLETE' WHERE id=?1",[id]).map_err(db_error)?;}}
    if b.mode=="GOAL"&&matches!(turn_state,"failed"|"interrupted"){enqueue(&tx,&s,turn,"TURN_FAILURE",turn_state,None,now())?;}
    if b.mode=="GOAL"&&questions.is_empty(){if let Some(state @ ("blocked"|"paused"|"usageLimited"|"complete"|"completed"))=goal_state{enqueue(&tx,&s,turn,"GOAL_STATUS",state,None,now())?;if matches!(state,"complete"|"completed"){tx.execute("UPDATE claude_codex_subscriptions SET status='DONE' WHERE id=?1",[&s.id]).map_err(db_error)?;}}}
@@ -147,6 +158,18 @@ impl RouterStore{
    self.with_connection(|c|{require_binding(c,&b)?;enqueue(c,&sub,&anchor,if t.state=="WAITING_DECISION"{"QUESTION"}else{"PI_RESULT"},&t.state,None,t.updated_at)})?;
   }Ok(())
  }
+ pub fn undelivered_manager_questions(&self)->Result<Vec<Value>,String>{self.with_connection(|c|{
+ let mut q=c.prepare("SELECT n.id,s.thread_id,s.receiver_sid,n.request_id,n.question_summary,n.created_at,n.status,s.management_zone_id,n.verified_at,COALESCE((SELECT w.label FROM codex_watches w WHERE w.thread_id=s.thread_id),s.thread_id) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.status='ACTIVE' AND s.receiver_provider='CLAUDE_CODE' AND s.management_zone_id IS NOT NULL AND n.kind IN ('QUESTION','PI_QUESTION') AND n.status IN ('READY','BACKLOG','UNKNOWN') AND (n.verified_at>?1 OR n.status IN ('BACKLOG','UNKNOWN')) ORDER BY n.created_at LIMIT 128").map_err(db_error)?;
+ let rows=q.query_map([now()-3*60*1000],|r|Ok(serde_json::json!({"noticeId":r.get::<_,String>(0)?,"threadId":r.get::<_,String>(1)?,"receiverId":format!("claude_code:{}",r.get::<_,String>(2)?),"requestId":r.get::<_,Option<String>>(3)?,"summary":r.get::<_,Option<String>>(4)?,"createdAt":r.get::<_,i64>(5)?,"status":r.get::<_,String>(6)?,"zoneId":r.get::<_,String>(7)?,"verifiedAt":r.get::<_,Option<i64>>(8)?,"threadLabel":r.get::<_,String>(9)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
+ })}
+ pub fn reconcile_answered_notice_question(&self,thread:&str,generation:i64,request:&str)->Result<(),String>{self.with_connection(|c|{
+ let w=codex_watch::chat_context(c,thread)?;if !w.enabled||w.generation!=generation{return Err("CLAUDE_NOTICE_SOURCE_CHANGED".into())}
+ c.execute("UPDATE claude_codex_notices SET status='OBSOLETE' WHERE kind='QUESTION' AND request_id=?3 AND status IN ('READY','BACKLOG') AND claimed_at IS NULL AND native_message_id IS NULL AND subscription_id IN(SELECT id FROM claude_codex_subscriptions WHERE thread_id=?1 AND generation=?2) AND NOT EXISTS(SELECT 1 FROM claude_codex_notice_claims cl WHERE cl.notice_id=claude_codex_notices.id)",params![thread,generation,request]).map_err(db_error)?;Ok(())
+ })}
+ pub fn notice_question_summary(&self,thread:&str,generation:i64,request:&str,summary:&str)->Result<(),String>{self.with_connection(|c|{
+ let summary:String=summary.chars().filter(|c|!c.is_control()).take(240).collect();
+ c.execute("UPDATE claude_codex_notices SET question_summary=?4 WHERE kind='QUESTION' AND request_id=?3 AND subscription_id IN(SELECT id FROM claude_codex_subscriptions WHERE thread_id=?1 AND generation=?2 AND status='ACTIVE')",params![thread,generation,request,summary]).map_err(db_error)?;Ok(())
+ })}
  pub fn codex_notice_auth(&self,token:&str,p:&Command)->Result<(),String>{self.with_connection(|c|{
   // The authenticated native publisher's cwd is a working directory, not its
   // registered session root. Desktop can reload a plugin while cwd is elsewhere.
@@ -159,6 +182,11 @@ impl RouterStore{
  pub fn codex_notice_sync(&self,token:&str,p:&Command)->Result<Value,String>{self.codex_notice_auth(token,p)?;
  if p.exclude_notice_ids.as_ref().is_some_and(|ids|ids.len()>16||ids.iter().any(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_hexdigit()))){return Err("CLAUDE_NOTICE_RECEIPT_INVALID".into());}
  let excluded=serde_json::to_string(&p.exclude_notice_ids.clone().unwrap_or_default()).map_err(|_|"CLAUDE_NOTICE_RECEIPT_INVALID")?;let receiver_root=self.claude_session(&p.session_id)?.cwd;self.with_connection(|c|{let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+  if p.action=="OFFER" {
+   let mut q=tx.prepare("SELECT n.* FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND s.status='ACTIVE' AND s.management_zone_id IS NOT NULL AND n.kind='TURN_RESULT' AND n.status='BACKLOG' AND n.claimed_at IS NULL AND n.native_message_id IS NULL AND NOT EXISTS(SELECT 1 FROM claude_codex_notice_claims cl WHERE cl.notice_id=n.id) ORDER BY n.created_at,n.id LIMIT 64").map_err(db_error)?;
+   let rows=q.query_map(params![p.session_id,receiver_root],notice).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
+   for n in rows { let s=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],subscription).map_err(db_error)?;if notice_binding(&tx,&s,&n).is_ok(){tx.execute("UPDATE claude_codex_notices SET status='READY',verified_at=?2 WHERE id=?1 AND status='BACKLOG'",params![n.id,now()]).map_err(db_error)?;} }
+  }
   if matches!(p.action.as_str(),"STATUS"|"OFFER"|"SYNC"){
    let mut q=tx.prepare("SELECT * FROM claude_codex_subscriptions WHERE receiver_sid=?1 AND receiver_cwd=?2 AND status='ACTIVE' AND expires_at<=?3").map_err(db_error)?;
    let expired=q.query_map(params![p.session_id,receiver_root,now()],subscription).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
@@ -176,7 +204,7 @@ impl RouterStore{
    tx.commit().map_err(db_error)?;return Ok(serde_json::json!({"accepted":true,"disposition":"NO_NATIVE_ATTEMPT_OLD_ROUTE"}));
   }
   if matches!(p.action.as_str(),"STATUS"|"OFFER"|"SYNC"){
-   tx.execute("UPDATE claude_codex_notices SET status='BACKLOG' WHERE status='READY' AND created_at<=?3 AND subscription_id IN (SELECT id FROM claude_codex_subscriptions WHERE receiver_provider='CLAUDE_CODE' AND receiver_sid=?1 AND receiver_cwd=?2)",params![p.session_id,receiver_root,now()-NOTICE_MAX_AGE_MS]).map_err(db_error)?;
+   tx.execute("UPDATE claude_codex_notices SET status='BACKLOG' WHERE status='READY' AND COALESCE(verified_at,created_at)<=?3 AND subscription_id IN (SELECT id FROM claude_codex_subscriptions WHERE receiver_provider='CLAUDE_CODE' AND receiver_sid=?1 AND receiver_cwd=?2)",params![p.session_id,receiver_root,now()-NOTICE_MAX_AGE_MS]).map_err(db_error)?;
   }
   if p.action=="CLAIM"{
    let id=p.notice_id.as_deref().ok_or("CLAUDE_NOTICE_RECEIPT_INVALID")?;let claim=p.claim_id.as_deref().filter(|s|crate::claude_code::native_id(s)).ok_or("CLAUDE_NOTICE_CLAIM_INVALID")?;
@@ -205,7 +233,7 @@ impl RouterStore{
   let mut selected=None;
   let mut q=tx.prepare("SELECT n.* FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND (s.expires_at>?3 OR n.kind='SOURCE_CHANGED') AND n.status='READY' AND NOT EXISTS(SELECT 1 FROM json_each(?5) WHERE value=n.id) AND (?4='OFFER' OR s.mode IN ('GOAL','TURN')) ORDER BY CASE n.kind WHEN 'QUESTION' THEN 0 WHEN 'PI_QUESTION' THEN 0 ELSE 1 END,n.created_at LIMIT 32").map_err(db_error)?;let rows=q.query_map(params![p.session_id,receiver_root,now(),p.action,excluded],notice).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
   for mut n in rows{let source=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],subscription).optional().map_err(db_error)?;let Some(s)=source.as_ref()else{continue};if notice_binding(&tx,s,&n).is_err(){continue;}if p.action=="OFFER"{tx.execute("UPDATE claude_codex_notices SET offered_at=COALESCE(offered_at,?2) WHERE id=?1",params![n.id,now()]).map_err(db_error)?;selected=Some(n);break;}if tx.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE id=?1 AND status='READY'",[&n.id]).map_err(db_error)?==1{n.status="UNKNOWN".into();selected=Some(n);break;}}
-  let invalidated={let mut query=tx.prepare("SELECT n.id FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND n.status='UNKNOWN' AND (s.status IN ('CANCELLED','REBOUND','REPLACED','EXPIRED') OR n.created_at<=?3) ORDER BY n.created_at LIMIT 128").map_err(db_error)?;
+  let invalidated={let mut query=tx.prepare("SELECT n.id FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND n.status='UNKNOWN' AND (s.status IN ('CANCELLED','REBOUND','REPLACED','EXPIRED') OR COALESCE(n.verified_at,n.created_at)<=?3) ORDER BY n.created_at LIMIT 128").map_err(db_error)?;
   let rows=query.query_map(params![p.session_id,receiver_root,now()-NOTICE_MAX_AGE_MS],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;rows};
   tx.commit().map_err(db_error)?;Ok(serde_json::json!({"subscriptions":sources,"notice":selected,"settled":settled,"inlineNoticeProtocol":1,"invalidatedNoticeIds":invalidated}))
  })}
@@ -218,6 +246,28 @@ impl RouterStore{
 
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn verified_pending_question_recovers_original_backlog_but_unknown_is_not_reoffered(){
+  let(_d,s,token,mut p,mut b)=fixture();b.mode="TASK".into();b.goal_key=None;b.expires_at=253402300799000;
+  let sub=s.register_codex_notice(&b).unwrap();
+  s.with_connection(|c|enqueue(c,&sub,"old-turn","QUESTION","ACTION_REQUIRED",Some("same-request"),now()-3*60*60*1000)).unwrap();
+  p.action="STATUS".into();assert_eq!(s.codex_notice_sync(&token,&p).unwrap()["backlogTotal"],1);
+  let questions=[Question{request_id:"same-request".into(),turn_id:"old-turn".into(),kind:"USER_INPUT".into()}];
+  s.observe_codex_notices(&b.thread_id,b.generation,&b.source_cwd,"new-turn","completed",None,None,&questions).unwrap();
+  p.action="OFFER".into();let offered=s.codex_notice_sync(&token,&p).unwrap();assert_eq!(offered["notice"]["requestId"],"same-request");
+  let original=offered["notice"]["id"].as_str().unwrap().to_owned();p.notice_id=Some(original.clone());p.claim_id=Some(id());p.action="CLAIM".into();s.codex_notice_sync(&token,&p).unwrap();
+  s.observe_codex_notices(&b.thread_id,b.generation,&b.source_cwd,"new-turn","completed",None,None,&questions).unwrap();
+  p.action="OFFER".into();let next=s.codex_notice_sync(&token,&p).unwrap();assert_ne!(next["notice"]["id"],original);
+  assert!(!next["invalidatedNoticeIds"].as_array().unwrap().contains(&serde_json::json!(original)),"fresh source proof must not invalidate a recovered claim");let pending=s.pending_codex_native_receipts().unwrap();assert_eq!(pending.len(),1);assert_eq!(pending[0].0.id,original);assert_eq!(pending[0].0.status,"UNKNOWN");
+ }
+ #[test]fn answered_unclaimed_backlog_question_is_obsolete_without_delivery(){
+  let(_d,s,token,mut p,mut b)=fixture();b.mode="TASK".into();b.goal_key=None;b.expires_at=253402300799000;let sub=s.register_codex_notice(&b).unwrap();
+  s.with_connection(|c|enqueue(c,&sub,"old-turn","QUESTION","ACTION_REQUIRED",Some("answered"),now()-3*60*60*1000)).unwrap();
+  p.action="STATUS".into();assert_eq!(s.codex_notice_sync(&token,&p).unwrap()["backlogTotal"],1);
+  s.observe_codex_notices(&b.thread_id,b.generation,&b.source_cwd,"old-turn","completed",None,None,&[]).unwrap();
+  assert_eq!(s.codex_notice_sync(&token,&p).unwrap()["backlogTotal"],1,"absence alone does not prove an answer");
+  s.reconcile_answered_notice_question(&b.thread_id,b.generation,"answered").unwrap();
+  assert_eq!(s.codex_notice_sync(&token,&p).unwrap()["backlogTotal"],0);assert!(s.pending_codex_native_receipts().unwrap().is_empty());
+ }
  #[test]fn hybrid_claim_nonce_receipts_and_pre_submit_release_are_fenced(){
   let(_d,s,token,mut p,mut b)=fixture();b.mode="TASK".into();b.goal_key=None;b.expires_at=253402300799000;s.register_codex_notice(&b).unwrap();
   s.observe_codex_notices(&b.thread_id,b.generation,&b.source_cwd,"running","inProgress",None,None,&[Question{request_id:"exact-question".into(),turn_id:String::new(),kind:"USER_INPUT".into()}]).unwrap();

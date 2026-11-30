@@ -68,6 +68,13 @@ impl RouterStore {
                 .collect()
         })
     }
+    pub fn patrol_unsettled_items(&self,threads:&[String],excluded:&str)->Result<Vec<Value>,String>{self.with_connection(|c|{
+        let mut result=Vec::new();
+        for id in threads {
+            let mut q=c.prepare("SELECT id,status FROM watch_replies WHERE thread_id=?1 AND id!=?2 AND status IN ('UNKNOWN','SENDING','QUEUED') UNION SELECT id,status FROM assistant_actions WHERE json_extract(input_json,'$.threadId')=?1 AND id!=?2 AND status='UNKNOWN' LIMIT 128").map_err(db_error)?;
+            let rows=q.query_map(params![id,excluded],|r|Ok(serde_json::json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"threadId":id}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;result.extend(rows);
+        }Ok(result)
+    })}
     pub fn patrol_has_unsettled(&self, threads: &[String]) -> Result<bool, String> {
         self.patrol_has_unsettled_except(threads, "")
     }
