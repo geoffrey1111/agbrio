@@ -2,16 +2,20 @@ use crate::host_application::RouterCore;
 use base64ct::{Base64,Encoding};
 use serde::{Deserialize,Serialize};
 use std::path::Path;
-#[derive(Deserialize)]#[serde(tag="kind",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase")]
+#[derive(Clone,Deserialize)]#[serde(tag="kind",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase")]
 pub(crate) enum MediaScope{Watch{thread_id:String,sequence:Option<i64>,turn_id:Option<String>,item_id:Option<String>},Role{workstream_id:String,role:String,observation_id:String}}
-#[derive(Deserialize)]#[serde(rename_all="camelCase")]
+#[derive(Clone,Deserialize)]#[serde(rename_all="camelCase")]
 pub(crate) struct MediaInput{pub scope:MediaScope,pub source:String,#[serde(default)]pub user_requested:bool,#[serde(default)]pub document_sources:Vec<String>}
 #[derive(Serialize)]#[serde(rename_all="camelCase")]
 pub(crate) struct MediaFile{pub filename:String,pub mime:String,pub data:String}
 fn referenced(text:&str,source:&str)->bool{[format!("]({source})"),format!("](<{source}>)"),format!("`{source}`")].iter().any(|v|text.contains(v))||text.lines().any(|l|l.trim()==source)}
 pub(crate) fn read(core:&RouterCore,input:MediaInput)->Result<MediaFile,String>{
  if let MediaScope::Watch{thread_id,turn_id,item_id,..}=&input.scope{if thread_id.starts_with("pi:"){if !input.document_sources.is_empty(){return Err("PI_MEDIA_REQUIRES_EXACT_NATIVE_IMAGE".into());}return crate::pi::media::read(core,thread_id,turn_id.as_deref(),item_id.as_deref(),&input.source);}}
- let (root,text)=match input.scope{
+ let (root,text)=source_context(core,&input)?;
+ read_documents(root,text,&input.document_sources,&input.source,input.user_requested)
+}
+fn source_context(core:&RouterCore,input:&MediaInput)->Result<(String,String),String>{
+ Ok(match input.scope.clone(){
   MediaScope::Watch{thread_id,sequence,turn_id,item_id}=>{
    let w=core.store.codex_watches()?.into_iter().find(|w|w.thread_id==thread_id).ok_or("MEDIA_SOURCE_MISMATCH")?;
    if let Some(sequence)=sequence{match core.store.codex_watch_event(sequence){Ok(e)=>{if e.thread_id!=thread_id{return Err("MEDIA_SOURCE_MISMATCH".into());}(e.cwd,e.snapshot.text)},Err(e) if e=="WATCH_EVENT_NOT_FOUND"=>public_original(core,&w,&turn_id,&item_id)?,Err(e)=>return Err(e)}}
@@ -19,10 +23,12 @@ pub(crate) fn read(core:&RouterCore,input:MediaInput)->Result<MediaFile,String>{
    else{(w.cwd,w.snapshot.text)}
   },
   MediaScope::Role{workstream_id,role,observation_id}=>{let state=crate::role_bridge::state(core,&workstream_id)?;let side=match role.as_str(){"DECISION"=>state.bindings.decision,"EXECUTION"=>state.bindings.execution,_=>None}.ok_or("MEDIA_SOURCE_MISMATCH")?;let reply=state.replies.iter().find(|r|r.id==observation_id&&r.endpoint_id==side.endpoint.id).ok_or("MEDIA_SOURCE_MISMATCH")?;(side.cwd.ok_or("MEDIA_ROOT_UNAVAILABLE")?,reply.text.clone())}
- };
- read_documents(root,text,&input.document_sources,&input.source,input.user_requested)
+ })
 }
-fn read_documents(mut root:String,mut text:String,documents:&[String],source:&str,user_requested:bool)->Result<MediaFile,String>{
+fn read_documents(root:String,text:String,documents:&[String],source:&str,user_requested:bool)->Result<MediaFile,String>{
+ let path=resolve_documents(root,text,documents,source,user_requested)?;read_bytes(&path)
+}
+fn resolve_documents(mut root:String,mut text:String,documents:&[String],source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  if documents.len()>8{return Err("MEDIA_SOURCE_MISMATCH".into());}
  for document in documents{
  let file=read_file(&root,&text,document,true)?;
@@ -36,10 +42,18 @@ fn read_documents(mut root:String,mut text:String,documents:&[String],source:&st
  if let Some(local)=root.strip_prefix(r"\\?\"){if !local.starts_with("UNC"){root=local.to_owned();}}
  text=content;
  }
- read_file(&root,&text,&source,user_requested)
+ resolve_reference(&root,&text,source,user_requested)
 }
 fn public_original(core:&RouterCore,w:&router_core::store::codex_watch::CodexWatch,turn:&Option<String>,item:&Option<String>)->Result<(String,String),String>{
  let turn=turn.as_deref().ok_or("MEDIA_SOURCE_MISMATCH")?;let item=item.as_deref().ok_or("MEDIA_SOURCE_MISMATCH")?;
+ if w.thread_id.starts_with("antigravity:") {
+  let mut before=None;
+  for _ in 0..32 {let page=core.store.managed_public_history(&w.thread_id,before)?;
+   if let Some(m)=page["messages"].as_array().and_then(|a|a.iter().find(|m|m["turnId"]==turn&&m["id"]==item)){return Ok((w.cwd.clone(),m["text"].as_str().ok_or("MEDIA_SOURCE_MISMATCH")?.to_owned()));}
+   let next=page["nextCursor"].as_str().and_then(|s|s.strip_prefix("managed:")).and_then(|v|v.parse::<i64>().ok());if next.is_none()||next==before{break;}before=next;
+  }return Err("MEDIA_SOURCE_EXPIRED".into());
+ }
+
  if let Ok(sid)=router_core::store::claude_manual::native_id(&w.thread_id){
  let path=crate::claude_transcript::projects_root().and_then(|r|crate::claude_transcript::find(&r,sid)).ok_or("MEDIA_SOURCE_EXPIRED")?;
  return native_transcript(core,w,&path,turn,item);
@@ -76,6 +90,9 @@ fn local_reference(decoded:&str)->&str{
  let first=strip(raw).unwrap_or(raw);strip(first).unwrap_or(first)
 }
 fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaFile,String>{
+ read_bytes(&resolve_reference(root,text,source,user_requested)?)
+}
+fn resolve_reference(root:&str,text:&str,source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  let decoded=decode_reference(source);
  if source.len()>4096||(!referenced(text,source)&&!referenced(text,&decoded)){return Err("MEDIA_SOURCE_MISMATCH".into());}
  // A literal URL fragment is not part of the file, but percent-encoded # is.
@@ -87,11 +104,41 @@ fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaF
  let path=std::fs::canonicalize(if raw.is_absolute(){raw.to_owned()}else{root.join(raw)}).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  // A source-declared raster is previewable even when its original cwd differs.
- if !path.is_file()||(!path.starts_with(&root)&&!user_requested&&!matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"gif"|"webp")){return Err("MEDIA_OUTSIDE_PROJECT".into());}
+ if (!path.is_file()&&!(path.is_dir()&&user_requested))||(!path.starts_with(&root)&&!user_requested&&!matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"gif"|"webp")){return Err("MEDIA_OUTSIDE_PROJECT".into());}
+ Ok(path)
+}
+fn read_bytes(path:&Path)->Result<MediaFile,String>{
+ let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  let meta=std::fs::metadata(&path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;if meta.len()>8*1024*1024{return Err("MEDIA_TOO_LARGE".into());}
  let bytes=std::fs::read(&path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;if bytes.len()>8*1024*1024{return Err("MEDIA_TOO_LARGE".into());}
  let mime=match ext.as_str(){"png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n")=>"image/png","jpg"|"jpeg" if bytes.starts_with(&[255,216,255])=>"image/jpeg","gif" if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a")=>"image/gif","webp" if bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP")=>"image/webp","pdf"=>"application/pdf","md"|"txt"|"csv"|"json"|"rs"|"ts"|"tsx"|"js"|"jsx"|"py"|"cs"|"css"|"html"|"yaml"|"yml"|"toml"|"log"|"xml"|"sql"|"zip"|"docx"|"xlsx"|"svg"=>"application/octet-stream",_=>return Err("MEDIA_TYPE_UNAVAILABLE".into())};
  Ok(MediaFile{filename:path.file_name().unwrap().to_string_lossy().into(),mime:mime.into(),data:Base64::encode_string(&bytes)})
+}
+
+#[derive(Serialize)]#[serde(rename_all="camelCase")]
+pub(crate) struct FileInfo{pub filename:String,pub mime:String,pub size:u64,pub kind:String}
+pub(crate) fn resolve(core:&RouterCore,input:&MediaInput)->Result<std::path::PathBuf,String>{
+ if matches!(&input.scope,MediaScope::Watch{thread_id,..} if thread_id.starts_with("pi:")){return Err("PI_MEDIA_REQUIRES_EXACT_NATIVE_IMAGE".into());}
+ let(root,text)=source_context(core,input)?;resolve_documents(root,text,&input.document_sources,&input.source,input.user_requested)
+}
+pub(crate) fn info(path:&Path)->Result<FileInfo,String>{
+ use std::io::Read;
+ let meta=std::fs::metadata(path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
+ let filename=path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+ if meta.is_dir(){return Ok(FileInfo{filename,mime:String::new(),size:0,kind:"DIRECTORY".into()});}
+ let mut head=[0;16];let n=std::fs::File::open(path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?.read(&mut head).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;let bytes=&head[..n];
+ let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+ let mime=match ext.as_str(){"png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n")=>"image/png","jpg"|"jpeg" if bytes.starts_with(&[255,216,255])=>"image/jpeg","gif" if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a")=>"image/gif","webp" if bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP")=>"image/webp","mp4"|"m4v"=>"video/mp4","mov"=>"video/quicktime","webm"=>"video/webm","mp3"=>"audio/mpeg","wav"=>"audio/wav","m4a"=>"audio/mp4","ogg"=>"audio/ogg","pdf"=>"application/pdf","md"|"txt"|"csv"|"json"|"rs"|"ts"|"tsx"|"js"|"jsx"|"py"|"cs"|"css"|"html"|"yaml"|"yml"|"toml"|"log"|"xml"|"sql"|"zip"|"docx"|"xlsx"|"svg"=>"application/octet-stream",_=>return Err("MEDIA_TYPE_UNAVAILABLE".into())};
+ Ok(FileInfo{filename,mime:mime.into(),size:meta.len(),kind:"FILE".into()})
+}
+pub(crate) fn inspect(core:&RouterCore,input:&MediaInput)->Result<FileInfo,String>{info(&resolve(core,input)?)}
+pub(crate) fn open_directory(core:&RouterCore,input:&MediaInput,containing:bool)->Result<(),String>{
+ if !input.user_requested{return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
+ let path=resolve(core,input)?;
+ let path=if containing&&path.is_file(){path.parent().ok_or("MEDIA_FILE_UNAVAILABLE")?.to_owned()}else{path};
+ if !path.is_dir(){return Err("MEDIA_NOT_DIRECTORY".into());}
+ #[cfg(windows)]{let local=path.to_string_lossy();let local=local.strip_prefix(r"\\?\").unwrap_or(&local);std::process::Command::new("explorer.exe").arg(local).spawn().map_err(|_|"MEDIA_EXPLORER_UNAVAILABLE")?;Ok(())}
+ #[cfg(not(windows))]{Err("MEDIA_EXPLORER_UNAVAILABLE".into())}
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn only_exact_referenced_project_media_is_returned(){let d=tempfile::tempdir().unwrap();let root=d.path().to_str().unwrap();std::fs::write(d.path().join("image.png"),b"\x89PNG\r\n\x1a\npublic fixture").unwrap();assert!(read_file(root,"![图](image.png)","image.png",false).is_ok());assert!(read_file(root,"![图](other.png)","image.png",false).is_err());let outside=tempfile::tempdir().unwrap();let path=outside.path().join("secret.png");std::fs::write(&path,b"\x89PNG\r\n\x1a\n").unwrap();let raw=path.to_string_lossy();assert!(read_file(root,&format!("![图]({raw})"),&raw,false).is_ok());assert!(read_file(root,&format!("![图]({raw})"),&raw,true).is_ok());assert!(read_file(root,"unrelated text",&raw,true).is_err());let doc=outside.path().join("report.txt");std::fs::write(&doc,b"public document").unwrap();let r=doc.to_string_lossy();assert!(read_file(root,&format!("[文件]({r})"),&r,false).is_err());assert!(read_file(root,&format!("[文件]({r})"),&r,true).is_ok());std::fs::write(d.path().join("bad.png"),b"not an image").unwrap();assert!(read_file(root,"![图](bad.png)","bad.png",false).is_err());}}
 
@@ -222,3 +269,12 @@ mod native_media_http_tests {
  assert_eq!(read_file(d.path().to_str().unwrap(),&format!("![图](<{source}>)"),source,false).unwrap().filename,"图 #1.gif");
  std::fs::write(d.path().join("code.ts"),"const value=1;").unwrap();assert!(read_file(d.path().to_str().unwrap(),"[code](code.ts#L12)","code.ts#L12",true).is_ok());
 }}
+
+#[cfg(test)]mod file_delivery_tests{
+ use super::*;
+ #[test]fn declared_directories_require_owner_click_and_do_not_read_contents(){let d=tempfile::tempdir().unwrap();std::fs::create_dir(d.path().join("docs")).unwrap();let root=d.path().to_str().unwrap();assert!(resolve_reference(root,"[docs](docs)","docs",false).is_err());let path=resolve_reference(root,"[docs](docs)","docs",true).unwrap();assert_eq!(info(&path).unwrap().kind,"DIRECTORY");assert!(resolve_reference(root,"no link","docs",true).is_err());}
+ #[test]fn older_agy_public_files_resolve_by_exact_native_item_without_codex_adapter(){
+  let d=tempfile::tempdir().unwrap();let store=std::sync::Arc::new(router_core::store::RouterStore::open_at(d.path().join("router.db")).unwrap());let core=RouterCore{store:store.clone(),session:std::sync::Arc::default()};let key="antigravity:fixture";let root=d.path().to_string_lossy().into_owned();std::fs::write(d.path().join("report.txt"),"public report").unwrap();
+  store.enable_codex_watch(key,"fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();store.register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation{thread_id:key.into(),native_id:"fixture".into(),provider:"ANTIGRAVITY".into(),cwd:root,epoch:"fixture".into(),configuration:serde_json::json!({})}).unwrap();store.managed_append_text(key,"fixture","old-public","assistant","[report](report.txt)").unwrap();let page=store.managed_public_history(key,None).unwrap();let m=&page["messages"][0];let w=store.codex_chat_context(key).unwrap();let(turn,item)=(Some(m["turnId"].as_str().unwrap().to_owned()),Some(m["id"].as_str().unwrap().to_owned()));assert_eq!(public_original(&core,&w,&turn,&item).unwrap().1,"[report](report.txt)");assert!(public_original(&core,&w,&Some("wrong".into()),&item).is_err());
+ }
+}

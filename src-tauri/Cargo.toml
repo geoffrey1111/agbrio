@@ -32,7 +32,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 axum = { version = "0.8.9", features = ["json"] }
-tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util", "fs"] }
 tower-http = { version = "0.6", features = ["fs", "compression-gzip"] }
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 web-push-native = "0.5"

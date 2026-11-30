@@ -240,6 +240,7 @@ export async function request<T>(path:string,init?:RequestInit):Promise<T>{
  return result;
 }
 function passiveRead(path:string,init?:RequestInit){
+ if(path==="/media"||path==="/media/prepare")return true;
  const action=typeof init?.body==="string"?(()=>{try{return JSON.parse(init.body).action;}catch{return null;}})():null;
  return path==="/bridge-activity"||(["/claude-code/chat","/codex-watches/chat"].includes(path)&&["HISTORY","CHILD_HISTORY","OPTIONS","RECEIPT","GOAL_RECEIPT"].includes(action))||(/\/role-bridge$/.test(path)&&["SYNC","READ","THREADS","BLOCKS","ATTACHMENTS"].includes(action));
 }

@@ -41,6 +41,10 @@ struct Live {
 }
 #[derive(Default)]
 struct Progress {
+    reply_id: Option<String>,
+    processing_at: Option<i64>,
+    phase: Option<&'static str>,
+    public_plan: Vec<Value>,
     last_native_event_at: Option<i64>,
     last_public_text_at: Option<i64>,
     active_tools: std::collections::HashSet<String>,
@@ -49,7 +53,18 @@ struct Progress {
 impl Progress {
     fn observe(&mut self, update: &Value) {
         self.last_native_event_at = Some(now());
+        let phase=match update["sessionUpdate"].as_str(){
+            Some("agent_thought_chunk")=>Some("THINKING"),
+            Some("agent_message_chunk")=>Some("PUBLIC_MESSAGE"),
+            Some("plan")=>Some("PLAN"),
+            Some("user_message_chunk")=>Some("ACCEPTED"),
+            Some("tool_call"|"tool_call_update")=>Some("TOOL"),
+            _=>None
+        };
+        if let Some(phase)=phase{self.processing_at.get_or_insert(now());self.phase=Some(phase);}
+
         match update["sessionUpdate"].as_str() {
+            Some("plan") => {self.public_plan=update["entries"].as_array().into_iter().flatten().take(50).filter_map(|e|{let content=e["content"].as_str()?;let status=e["status"].as_str().filter(|s|matches!(*s,"pending"|"in_progress"|"completed"))?;Some(json!({"content":content.chars().filter(|c|!c.is_control()||*c=='\n').take(500).collect::<String>(),"status":status}))}).collect();},
             Some("agent_message_chunk" | "user_message_chunk") => self.last_public_text_at = Some(now()),
             Some("tool_call" | "tool_call_update") => {
                 if let (Some(id), Some(status)) = (update["toolCallId"].as_str().filter(|s| s.len()<=256), update["status"].as_str().filter(|s| matches!(*s,"pending"|"in_progress"|"completed"|"failed"))) {
@@ -63,7 +78,7 @@ impl Progress {
     }
     fn view(&self, pending: bool, connected: bool) -> Value {
         // Never expose reasoning, tool arguments, file contents or credentials.
-        json!({"lastNativeEventAt":self.last_native_event_at,"lastPublicTextAt":self.last_public_text_at,"activeTools":self.active_tools.len(),"latestToolStatus":self.latest_tool_status,"promptPending":pending,"transportConnected":connected,"observationBasis":"ACP_CONNECTION_AND_EVENTS_NOT_TASK_SUCCESS","automaticRetry":false})
+        json!({"publicPlan":self.public_plan,"replyId":self.reply_id,"processingObservedAt":self.processing_at,"phase":self.phase,"lastNativeEventAt":self.last_native_event_at,"lastPublicTextAt":self.last_public_text_at,"activeTools":self.active_tools.len(),"latestToolStatus":self.latest_tool_status,"promptPending":pending,"transportConnected":connected,"observationBasis":"ACP_CONNECTION_AND_EVENTS_NOT_TASK_SUCCESS","automaticRetry":false})
     }
 }
 struct Permission {
@@ -260,6 +275,7 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     if init["protocolVersion"] != 1 {
         return Err("ANTIGRAVITY_PROTOCOL_UNSUPPORTED".into());
     }
+    authenticate_cached(&rpc, &init)?;
     let c = Arc::new(Client {
         permission_mode,
         rpc,
@@ -282,6 +298,17 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
         client.refresh_pending_observations(&store);
     });
     Ok(c)
+}
+// Initialize alone does not resolve native cached auth. AGY's first auth pass
+// may skip MCP reload before the account is ready; finish it before session
+// initialization so that the native session consumer can load configured MCPs.
+// Native agy retains all credentials and handles its configured MCP OAuth.
+fn authenticate_cached(rpc:&rpc::Rpc, init:&Value)->Result<(),String>{
+    let Some(methods)=init["authMethods"].as_array().filter(|m|!m.is_empty()) else{return Ok(());};
+    let selected=std::env::var("AGBRIO_AGY_AUTH_METHOD").unwrap_or_else(|_|"oauth-personal".into());
+    if !methods.iter().any(|m|m["id"]==selected){return Err("ANTIGRAVITY_NATIVE_AUTH_METHOD_UNAVAILABLE".into());}
+    rpc.request("authenticate",json!({"methodId":selected})).map_err(|_|"ANTIGRAVITY_NATIVE_LOGIN_REQUIRED")?;
+    Ok(())
 }
 // Native configuration is the only model identity source; never infer from text.
 fn runtime_configuration(config: &Value) -> Option<Value> {
@@ -855,7 +882,7 @@ pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
     let requests=permissions.iter().filter(|(_,p)|p.session==meta.native_id&&p.generation==w.generation).map(|(id,p)|json!({"requestId":id,"revision":1,"kind":"APPROVAL","method":"session/request_permission","reason":if p.attempted{"权限答复送达未确认，请核对原生会话；不会重复发送"}else{"Antigravity 请求执行权限"},"deliveryStatus":if p.attempted{"UNKNOWN"}else{"READY"},"choices":p.options.iter().filter(|_|!p.attempted).filter(|o|matches!(o["kind"].as_str(),Some("allow_once"|"reject_once"))).map(|o|json!({"id":o["optionId"],"label":o["name"]})).collect::<Vec<_>>(),"questions":[],"isBlocking":true,"responseSent":false})).collect::<Vec<_>>();
     let history = core.store.managed_public_history(key, None)?;
     Ok(
-        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":null,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"activity":active.as_ref().map(|_|"EXECUTING"),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":false,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false}}),
+        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":null,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":false,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false}}),
     )
 }
 fn now() -> i64 {
@@ -1020,7 +1047,7 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
     let user_message = format!("acp-user:{id}");
     if let Ok(mut s) = c.sessions.lock() {
         if let Some(s) = s.get_mut(&sid) {
-            s.progress = Progress::default();
+            s.progress = Progress{reply_id:Some(id.clone()),..Progress::default()};
             s.active = Some(Active {
                 reply: id.clone(),
                 control: control.clone(),

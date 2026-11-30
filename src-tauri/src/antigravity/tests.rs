@@ -357,6 +357,7 @@ fn progress_exposes_only_timestamps_and_tool_counts_never_reasoning_or_arguments
     p.observe(&json!({"sessionUpdate":"agent_thought_chunk","content":{"text":"PRIVATE_REASONING"}}));
     p.observe(&json!({"sessionUpdate":"tool_call","toolCallId":"private-id","status":"in_progress","rawInput":{"secret":"DO_NOT_EXPOSE"}}));
     let v=p.view(true,true);
+    p.observe(&json!({"sessionUpdate":"plan","entries":[{"content":"Public next step","status":"in_progress","rawInput":"SECRET"}]}));assert_eq!(p.view(true,true)["publicPlan"][0]["content"],"Public next step");assert!(!p.view(true,true).to_string().contains("SECRET"));
     assert_eq!(v["activeTools"],1);assert_eq!(v["promptPending"],true);
     assert!(v["lastPublicTextAt"].is_null());assert!(v["lastNativeEventAt"].is_i64());
     for forbidden in ["PRIVATE_REASONING","DO_NOT_EXPOSE","private-id"] {assert!(!v.to_string().contains(forbidden));}
@@ -378,4 +379,20 @@ fn long_silent_task_retains_pending_receipt_and_progress_checks_never_resend() {
     assert_eq!(core.store.watch_replies(&key).unwrap().len(),1);
     wait(&core,&id,"SENT");
     assert_eq!(progress(&core,&key).unwrap()["promptPending"],false);
+}
+
+#[test]
+fn observed_native_processing_is_exact_reply_scoped_and_does_not_complete_receipt(){
+ let(_dir,core,c,key)=fixture();let generation=core.store.codex_chat_context(&key).unwrap().generation;let id=uuid::Uuid::new_v4().to_string();
+ send(&core,&key,&id,generation,"SEND","slow".into(),ReplyOptions::default(),false).unwrap();
+ let until=Instant::now()+Duration::from_secs(1);loop{let p=progress(&core,&key).unwrap();if p["processingObservedAt"].is_number(){assert_eq!(p["replyId"],id);assert_eq!(p["phase"],"ACCEPTED");break;}assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
+ assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().status,"SENDING");
+ c.event(&core.store,json!({"method":"session/update","params":{"sessionId":"fixture-native","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"PRIVATE_REASONING_DO_NOT_SHOW"}}}}));
+ assert_eq!(progress(&core,&key).unwrap()["phase"],"THINKING");assert!(!state(&core,&key).unwrap().to_string().contains("PRIVATE_REASONING_DO_NOT_SHOW"));
+ wait(&core,&id,"SENT");
+}
+
+#[test]fn cached_native_auth_finishes_before_session_consumer_and_missing_method_fails_closed(){
+ let dir=tempfile::tempdir().unwrap();let script=dir.path().join("auth.cjs");std::fs::write(&script,r#"let ready=false;require('readline').createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);let result={};if(r.method==='authenticate')ready=true;if(r.method==='session/load'&&!ready)return process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,error:{code:-32000}})+'\n');process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result})+'\n');});"#).unwrap();
+ let mut cmd=Command::new("node");cmd.arg(script);let rpc=rpc::Rpc::start(cmd,Arc::new(|_|{})).unwrap();let init=json!({"authMethods":[{"id":"oauth-personal"}]});assert!(rpc.request("session/load",json!({})).is_err());authenticate_cached(&rpc,&init).unwrap();assert!(rpc.request("session/load",json!({})).is_ok());assert!(authenticate_cached(&rpc,&json!({"authMethods":[{"id":"unavailable"}]})).is_err());
 }

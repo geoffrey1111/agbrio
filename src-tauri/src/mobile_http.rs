@@ -35,6 +35,8 @@ const ACCESS_JWT_HEADER: &str = "cf-access-jwt-assertion";
 mod assistant_http;
 #[path="assistant_discovery_diagnostics.rs"]
 mod assistant_discovery_diagnostics;
+#[path="message_media_delivery.rs"]
+mod media_delivery;
 
 
 /// These values define the authenticated mobile routing boundary, not an
@@ -192,6 +194,7 @@ struct MobileHttpState {
     jwks_refresh: Arc<tokio::sync::Mutex<Option<std::time::Instant>>>,
     assistant_oauth: Arc<Mutex<assistant_http::AssistantOAuth>>,
     assistant_discovery: Arc<assistant_discovery_diagnostics::DiscoveryDiagnostics>,
+    media_files:Arc<Mutex<media_delivery::Tickets>>,
 }
 
 pub(crate) struct MobileHttpHandle {
@@ -238,6 +241,7 @@ pub(crate) async fn start_with_web_auth(core:RouterCore,config:MobileHttpConfig,
         jwks_refresh:Arc::new(tokio::sync::Mutex::new(None)),
         assistant_oauth,
         assistant_discovery: Arc::default(),
+        media_files:Arc::default(),
     };
     let watch_api = Router::new()
         .route("/v1/mobile/codex-quota",get(codex_quota_read))
@@ -260,6 +264,8 @@ pub(crate) async fn start_with_web_auth(core:RouterCore,config:MobileHttpConfig,
         .route("/v1/mobile/bridges",post(create_bridge))
         .route("/v1/mobile/bridges/{workstream_id}/rename",post(rename_bridge))
         .route("/v1/mobile/media",post(read_message_media))
+        .route("/v1/mobile/media/prepare",post(media_delivery::prepare))
+        .route("/v1/mobile/media/files/{ticket}",get(media_delivery::file))
         .route("/v1/mobile/connection/probe",get(connection_probe))
         .route("/v1/mobile/codex-watches", get(codex_watches).post(codex_watch_command))
         .route("/v1/mobile/conversation-creation",post(owner_conversation_creation))
