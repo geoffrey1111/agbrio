@@ -9,6 +9,7 @@ afterEach(cleanup);
 it('keeps a natively running AGY conversation in the execution group when only its watch is paused',()=>{
  const row={...watch('antigravity:exact',Date.now(),'RUNNING'),enabled:false,progress:{activeTools:1,promptPending:true,transportConnected:true}};
  expect(watchTone(row)).toEqual(['run','执行中 · 监听已暂停']);
+ expect(watchTone({...row,snapshot:{...row.snapshot,state:'ACTION_REQUIRED'}})).toEqual(['wait','等你确认 · 监听已暂停']);
  expect(watchTone({...row,progress:{...row.progress,transportConnected:false}})).toEqual(['done','监听已暂停']);
  expect(watchTone({...row,progress:{...row.progress,promptPending:false}})).toEqual(['done','监听已暂停']);
 });
