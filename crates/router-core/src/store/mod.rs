@@ -818,7 +818,8 @@ impl RouterStore {
         claude_code::migrate(&mut connection, &path)?;
         // Every native event prunes its own bounded dedupe window. Old publisher
         // instances remain evidence; never scan their entire journal per heartbeat.
-        connection.execute_batch("CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON claude_event_journal(session_id,instance_id,sequence)").map_err(db_error)?;
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON claude_event_journal(session_id,instance_id,sequence);
+            CREATE TABLE IF NOT EXISTS claude_journal_maintenance(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_run_at INTEGER NOT NULL)").map_err(db_error)?;
         claude_manual::migrate(&mut connection)?;
         assistant_actions::migrate(&mut connection)?;
         conversation_creation::migrate(&mut connection)?;
@@ -3937,7 +3938,7 @@ mod tests {
                         "claude_assistant_commands", "claude_bridge_commands", "claude_child_contexts",
                         "claude_codex_notice_claims", "claude_codex_notices", "claude_codex_subscriptions",
                         "claude_connection_policy", "claude_connections", "claude_control_leases",
-                        "claude_event_journal", "claude_manual_commands", "claude_owner_requests",
+                        "claude_event_journal", "claude_journal_maintenance", "claude_manual_commands", "claude_owner_requests",
                         "claude_sessions",
                         "codex_feedback_drafts",
                         "codex_watch_events",

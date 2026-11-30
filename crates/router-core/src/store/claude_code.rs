@@ -213,14 +213,13 @@ impl RouterStore {
     }
     fn maintain_claude_event_journal_at(&self,at:i64) -> Result<usize,String> {
         const DAY:i64=86_400_000;
-        const KEY:&str="claude_journal_daily_cleanup_at";
         {
             let Ok(c)=self.connection.try_lock() else {return Ok(0)};
-            let last=setting(&c,KEY)?.and_then(|v|v.parse::<i64>().ok());
+            let last=c.query_row("SELECT last_run_at FROM claude_journal_maintenance WHERE singleton=1",[],|r|r.get::<_,i64>(0)).optional().map_err(db_error)?;
             // Initialize without a startup sweep. Persist the daily claim so a
             // restart cannot cause another cleanup in the same 24-hour window.
             if last.is_some_and(|last|at.saturating_sub(last)<DAY){return Ok(0)}
-            set_setting(&c,KEY,&at.to_string(),at)?;
+            c.execute("INSERT INTO claude_journal_maintenance(singleton,last_run_at) VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET last_run_at=excluded.last_run_at",[at]).map_err(db_error)?;
             if last.is_none(){return Ok(0)}
         }
         let mut total=0;
