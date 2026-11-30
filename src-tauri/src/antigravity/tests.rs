@@ -343,6 +343,23 @@ fn pending_observation_and_snapshot_identity_survive_silent_tools_without_replay
 }
 
 #[test]
+fn a_new_pending_prompt_never_borrows_the_previous_answer_as_current_progress() {
+    let (_dir,core,c,key)=fixture();
+    core.store.managed_append_text(&key,&c.epoch,"previous-answer","assistant","previous complete answer").unwrap();
+    let id=uuid::Uuid::new_v4().to_string();
+    send(&core,&key,&id,1,"SEND","slow".into(),Default::default(),false).unwrap();
+    c.refresh_pending_observations(&core.store);
+    let w=core.store.codex_chat_context(&key).unwrap();
+    assert_eq!(w.snapshot.turn_id.as_deref(),Some(format!("managed:acp-agent:{id}").as_str()));
+    assert!(w.snapshot.item_id.is_none());
+    assert!(w.snapshot.text.is_empty());
+    assert_eq!(w.snapshot.state,"RUNNING");
+    wait(&core,&id,"SENT");
+    let w=core.store.codex_chat_context(&key).unwrap();
+    assert_eq!(w.snapshot.text,"reply:slow");
+}
+
+#[test]
 fn creation_label_is_visible_before_first_prompt_and_native_title_can_follow() {
     let (_dir,core,c,key)=fixture();
     apply_creation_label(&core.store,&key,Some("Experiment 1 - Neon")).unwrap();

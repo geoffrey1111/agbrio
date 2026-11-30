@@ -43,8 +43,9 @@ pub(super) fn verify_publisher(c:&Connection,token:&str,sid:&str,instance:&str,c
     // Token, session and plugin instance prove the publisher; the working directory may
     // differ from the session's root during a turn.
     let _=cwd;
-    let matched:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM claude_sessions WHERE session_id=?1 AND instance_id=?2 AND connection_id=?3 AND lease_until>?4 AND state!='SESSION_END')",params![sid,instance,owner,now()],|r|r.get(0)).map_err(db_error)?;
-    if !matched {return Err("CLAUDE_COMMAND_PUBLISHER_CHANGED".into());} Ok(())
+    let lease:Option<i64>=c.query_row("SELECT lease_until FROM claude_sessions WHERE session_id=?1 AND instance_id=?2 AND connection_id=?3 AND state!='SESSION_END'",params![sid,instance,owner],|r|r.get(0)).optional().map_err(db_error)?;
+    let Some(lease)=lease else{return Err("CLAUDE_COMMAND_PUBLISHER_CHANGED".into())};
+    if lease<=now(){return Err("CLAUDE_SESSION_LEASE_EXPIRED".into());} Ok(())
 }
 impl RouterStore {
     /// Atomically journal a reviewed assistant send and its distinct origin.
@@ -167,6 +168,18 @@ impl RouterStore {
         let key=format!("{PREFIX}{}",start.session_id);
         let w=store.codex_chat_context(&key).unwrap();
         WatchReply{id:id(),thread_id:key,cwd:start.cwd.clone(),generation:w.generation,source_sequence:None,expected_turn_id:Some(turn.into()),mode:"SEND".into(),text:"Approved exact text\n中文\n```code```".into(),options:serde_json::json!({"attachments":[]}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0}
+    }
+    #[test] fn expired_heartbeat_is_distinguished_from_a_changed_publisher_without_accepting_either(){
+        let temp=tempfile::tempdir().unwrap();let store=RouterStore::open_at(temp.path().join("router.db")).unwrap();let pair=store.create_claude_connection().unwrap();let start=event(temp.path(),"SESSION_START",1,None);
+        store.ingest_claude_event(&pair.token,&start).unwrap();
+        store.with_connection(|c|{
+            c.execute("UPDATE claude_sessions SET lease_until=0 WHERE session_id=?1",[&start.session_id]).map_err(db_error)?;
+            assert_eq!(verify_publisher(c,&pair.token,&start.session_id,&start.instance_id,&start.cwd).unwrap_err(),"CLAUDE_SESSION_LEASE_EXPIRED");
+            assert_eq!(verify_publisher(c,&pair.token,&start.session_id,&id(),&start.cwd).unwrap_err(),"CLAUDE_COMMAND_PUBLISHER_CHANGED");
+            Ok(())
+        }).unwrap();
+        let heartbeat=event(temp.path(),"HEARTBEAT",2,None);store.ingest_claude_event(&pair.token,&heartbeat).unwrap();
+        store.with_connection(|c|verify_publisher(c,&pair.token,&start.session_id,&start.instance_id,&start.cwd)).unwrap();
     }
     #[test] fn explicit_queues_are_fifo_and_unknown_blocks_every_later_offer(){
         let temp=tempfile::tempdir().unwrap();let store=RouterStore::open_at(temp.path().join("router.db")).unwrap();let pair=store.create_claude_connection().unwrap();let start=event(temp.path(),"SESSION_START",1,None);let turn=id();

@@ -138,6 +138,21 @@ impl RouterStore {
         self.with_connection(|c|{let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
    let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM managed_conversations m JOIN codex_watches w ON w.thread_id=m.thread_id WHERE m.thread_id=?1 AND m.epoch=?2 AND w.enabled=1 AND w.cwd=m.cwd)",params![key,epoch],|r|r.get(0)).map_err(db_error)?;
    if !valid{return Err("MANAGED_CONVERSATION_EPOCH_CHANGED".into());}
+   // session/load may replay only a prefix of a public answer. A successful
+   // load is not proof that its transcript is more complete than our durable
+   // observations. Compare ordered display content only, never routing or send
+   // receipts, and retain existing IDs/bytes if the replay strictly regresses.
+   let mut prior:Vec<(String,String)>=Vec::new();
+   {let mut stmt=tx.prepare("SELECT role,text FROM managed_public_messages WHERE thread_id=?1 ORDER BY ordinal LIMIT 10001").map_err(db_error)?;
+    let items=stmt.query_map([key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(db_error)?;
+    let mut bytes=0;let mut count=0;
+    for item in items {let(role,text)=item.map_err(db_error)?;bytes+=text.len();count+=1;if bytes>8*1024*1024||count>10000{return Err("MANAGED_HISTORY_LIMIT".into());}if let Some((_,tail))=prior.last_mut().filter(|(r,_)|*r==role){tail.push_str(&text);}else{prior.push((role,text));}}
+   }
+   if !prior.is_empty() && rows.len()<=prior.len()
+       && rows.iter().zip(&prior).all(|((r,t),(old_r,old_t))|r==old_r&&old_t.starts_with(t))
+       && (rows.len()<prior.len()||rows.iter().zip(&prior).any(|((_,t),(_,old_t))|t.len()<old_t.len())) {
+       tx.commit().map_err(db_error)?;return Ok(());
+   }
    tx.execute("DELETE FROM managed_public_messages WHERE thread_id=?1",[key]).map_err(db_error)?;
    for (i,(role,text)) in rows.iter().enumerate(){tx.execute("INSERT INTO managed_public_messages(thread_id,id,role,text,at) VALUES(?1,?2,?3,?4,?5)",params![key,format!("acp-history:{i}"),role,text,now()]).map_err(db_error)?;}
    tx.commit().map_err(db_error)?;Ok(())})
@@ -208,6 +223,13 @@ mod tests {
         let at=s.managed_message_at(&meta.thread_id).unwrap().unwrap();
         assert_eq!(at,h["messages"][1]["timestamp"].as_i64().unwrap());
         assert_eq!(s.managed_message_at("missing").unwrap(),None);
+        // A shorter native replay must not erase a complete observed answer.
+        s.replace_managed_history(&meta.thread_id,"first",&[("user".into(),"one".into()),("assistant".into(),"two".into())]).unwrap();
+        let retained=s.managed_public_history(&meta.thread_id,None).unwrap();
+        assert_eq!(retained["messages"][1]["id"],"assistant-1");
+        assert_eq!(retained["messages"][1]["text"],"two\nthree");
+        s.replace_managed_history(&meta.thread_id,"first",&[]).unwrap();
+        assert_eq!(s.managed_public_history(&meta.thread_id,None).unwrap()["messages"],retained["messages"]);
         // Observation/polling does not create activity and prevent quiet folding.
         s.codex_watch_unavailable(&meta.thread_id,1).unwrap();
         assert_eq!(s.managed_message_at(&meta.thread_id).unwrap(),Some(at));

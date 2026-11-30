@@ -1,3 +1,30 @@
+# Owner supplement 2026-12-01: automatic local update handoff
+
+Owner now authorizes the development agent to perform a verified local update
+after finishing the requested fixes, without asking for another update command.
+This supersedes the default owner-run timing requirement below for future local
+updates. Use the same signed, version-pinned installer and exact-instance CLI;
+do not force-kill native agents or bypass receipts. Before shutdown, retain a
+checkpoint of every currently executing watched conversation: exact provider,
+native ID, cwd, generation, current native turn/reply, observation time and live
+read evidence. Cached RUNNING alone is not a live execution checkpoint.
+
+After readiness, compare each original conversation. Leave still-running and
+successfully completed originals alone. For an independently confirmed original
+interruption, owner authorizes one new literal `继续` to that exact conversation
+through the normal reviewed/idempotent send path (Claude always QUEUE). Retain
+one request/action/receipt identity per checkpoint target; never retry UNKNOWN,
+clear its fence, resend the old business prompt, clone, change membership, resume
+an explicitly paused watch or answer permissions. Record blocked/uncertain cases
+instead of pretending every native task resumed. Retain the signed wrapper,
+checkpoint, comparison, continuation receipts and latest recovery backup.
+
+After successful installation/readback, move exact obsolete installer packages
+and task-created disposable build artifacts into the designated global _trash;
+preserve the installed resources, latest recovery backup, signing material,
+source, evidence and others' active build dependencies. Same-volume moves do not
+free disk space. Public publishing still requires its own authorization.
+
 # Owner supplement 2026-11-30: recover reclaimed Claude managers
 
 Owner explicitly allows bringing the exact existing Claude Desktop management

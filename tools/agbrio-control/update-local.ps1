@@ -6,6 +6,7 @@ param(
  [Parameter(Mandatory)][string]$Version,
  [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$NativeSha256,
  [string]$Executable=(Join-Path $PSScriptRoot '../ai-work-router.exe'),
+ [string]$ConversationCheckpoint='',
  [switch]$ValidateOnly
 )
 $ErrorActionPreference='Stop'
@@ -23,6 +24,11 @@ function Read-Control([string]$Operation,[string]$Expected=''){
 function Matching-Processes{
  @(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'" | Where-Object {$_.ExecutablePath -ieq $exe})
 }
+function Assert-ConversationCheckpoint($Owner){
+ $checkpoint=Get-Content -LiteralPath $ConversationCheckpoint -Raw|ConvertFrom-Json
+ $age=[DateTime]::UtcNow-([DateTime]$checkpoint.observedAt).ToUniversalTime()
+ if($checkpoint.schemaVersion -ne 1 -or $checkpoint.instanceId -cne $Owner.instanceId -or $checkpoint.version -cne $Owner.appVersion -or !$checkpoint.observedAt -or $age -gt [TimeSpan]::FromMinutes(5) -or $age -lt [TimeSpan]::FromSeconds(-30) -or !$checkpoint.PSObject.Properties['conversations']){throw 'Update conversation checkpoint is stale, invalid or belongs to another Host; no shutdown requested'}
+}
 $package=(Resolve-Path -LiteralPath $Installer).Path
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 $installRoot=Split-Path $exe -Parent
@@ -36,7 +42,7 @@ $installed=[semver](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if($installed -gt $desired){throw 'A newer Agbrio is installed; refusing downgrade'}
 if($package.StartsWith($installRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Keep the update package outside the installation directory'}
 Assert-Hash $package $InstallerSha256
-if($ValidateOnly){[pscustomobject]@{state='VALIDATED_ONLY';installedVersion="$installed";targetVersion=$Version;installer=$package;stopped=$false;installed=$false}|ConvertTo-Json;return}
+if($ValidateOnly){if($ConversationCheckpoint){Assert-ConversationCheckpoint (Read-Control 'Status')};[pscustomobject]@{state='VALIDATED_ONLY';installedVersion="$installed";targetVersion=$Version;installer=$package;stopped=$false;installed=$false}|ConvertTo-Json;return}
 
 $updateRoot=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/updates'
 New-Item -ItemType Directory -Path $updateRoot -Force | Out-Null
@@ -55,6 +61,9 @@ try{
  if((Matching-Processes).Count){
   $old=Read-Control 'Status'
   if($old.appVersion -cne "$installed"){throw 'Installed/running version differs; no shutdown requested'}
+  if($ConversationCheckpoint){
+   Assert-ConversationCheckpoint $old
+  }
   $stopped=Read-Control 'Stop' $old.instanceId
   if($stopped.state -ne 'STOPPED'){throw 'Old Host exit is unconfirmed'}
  }
@@ -65,6 +74,7 @@ try{
  }
  $backup=Join-Path $updateRoot ('backups/'+$installed+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N'))
  New-Item -ItemType Directory -Path $backup | Out-Null
+ if($ConversationCheckpoint){Copy-Item -LiteralPath $ConversationCheckpoint -Destination (Join-Path $backup 'conversations-before.json')}
  Copy-Item -LiteralPath $installRoot -Destination (Join-Path $backup 'installation') -Recurse
  $profile=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data'
  if(Test-Path -LiteralPath $profile){Copy-Item -LiteralPath $profile -Destination (Join-Path $backup 'data') -Recurse}
@@ -77,7 +87,7 @@ try{
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed executable version differs'}
  $new=Read-Control 'Start'
  if($new.state -ne 'RUNNING' -or $new.appVersion -cne $Version){throw 'New Host readiness is unconfirmed'}
- $receipt=[ordered]@{state='INSTALLED_AND_RUNNING';version=$Version;installedAt=[DateTime]::UtcNow.ToString('o');installerSha256=$InstallerSha256;nativeSha256=$NativeSha256;instanceId=$new.instanceId;pid=$new.pid;backup=$backup;taskContinuationVerified=$false}
+ $receipt=[ordered]@{state='INSTALLED_AND_RUNNING';version=$Version;installedAt=[DateTime]::UtcNow.ToString('o');installerSha256=$InstallerSha256;nativeSha256=$NativeSha256;instanceId=$new.instanceId;pid=$new.pid;backup=$backup;taskContinuationVerified=$false;conversationCheckpoint=if($ConversationCheckpoint){Join-Path $backup 'conversations-before.json'}else{$null}}
  $receipt|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $backup 'receipt.json') -Encoding utf8
  $receipt|ConvertTo-Json
 }catch{

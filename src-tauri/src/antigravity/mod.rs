@@ -492,15 +492,18 @@ impl Client {
         if matches!(state, "RUNNING" | "ACTION_REQUIRED") && live.active.is_none() { return Ok(()); }
         let w = store.codex_chat_context(&live.key)?;
         let messages = store.managed_public_history(&live.key, None)?;
-        let last = messages["messages"]
-            .as_array()
-            .and_then(|a| a.iter().rev().find(|m| m["role"] == "assistant"));
+        let active_item = live.active.as_ref().map(|a| a.agent_message.as_str());
+        let last = messages["messages"].as_array().and_then(|a| {
+            a.iter().rev().find(|m| m["role"] == "assistant"
+                && active_item.is_none_or(|id| m["id"] == id))
+        });
         store.record_codex_watch(
             &live.key,
             w.generation,
             &WatchSnapshot {
                 state: state.into(),
-                turn_id: last.and_then(|m| m["turnId"].as_str()).map(str::to_owned),
+                turn_id: active_item.map(|id| format!("managed:{id}"))
+                    .or_else(|| last.and_then(|m| m["turnId"].as_str()).map(str::to_owned)),
                 item_id: last.and_then(|m| m["id"].as_str()).map(str::to_owned),
                 text: last
                     .and_then(|m| m["text"].as_str())

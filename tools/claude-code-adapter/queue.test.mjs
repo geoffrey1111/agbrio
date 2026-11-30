@@ -26,6 +26,17 @@ test('a normal session keeps its root when its working directory changes',async(
  await emit(f.$,f.state,'SESSION_START');await refreshCwd(f.$,f.state);await emit(f.$,f.state,'HEARTBEAT');
  assert.deepEqual(f.posts.map(e=>e.cwd),[PROJECT,PROJECT]);
 });
+
+test('an invalid SDK HTTP result retains the exact event and cannot show an old HTTP 200',async()=>{
+ const f=fixture(()=>true);await emit(f.$,f.state,'SESSION_START');
+ assert.equal(f.state.httpStatus,200);
+ f.$.http.fetch=async()=>undefined;
+ await assert.rejects(()=>emit(f.$,f.state,'HEARTBEAT'),/AGBRIO_HTTP_RESPONSE_INVALID/);
+ assert.equal(f.state.httpStatus,null);const event=f.state.pending[0];
+ f.$.http.fetch=async(_,init)=>{f.posts.push(JSON.parse(init.body));return{ok:true,status:200,text:'{}'};};
+ await emit(f.$,f.state,'HEARTBEAT');
+ assert.equal(f.posts.at(-1).eventId,event.eventId);assert.equal(f.state.pending.length,0);
+});
 test('a spare session follows its current folder for later events',async()=>{
  const f=fixture(()=>true);await emit(f.$,f.state,'SESSION_START');
  await refreshCwd(f.$,f.state);await emit(f.$,f.state,'HEARTBEAT');

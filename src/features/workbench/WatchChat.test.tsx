@@ -364,6 +364,18 @@ it('async native Codex questions are interactive in the reader with an exact per
  const view=render(<WatchChat original={original} api={{state:async()=>({...state,asyncQuestions:[card]}),command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
  const radio=await screen.findByRole('radio',{name:'A Bounded'});expect(radio.closest('.v4-chat-reader')).not.toBeNull();fireEvent.click(radio);fireEvent.click(screen.getByRole('button',{name:'发送'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='ASYNC_RESPOND'&&c.id==='answer-original'&&c.requestId==='call-original')).toBe(true));expect(view.container.querySelector('.v4-chat-dock .v4-question-card')).toBeNull();await waitFor(()=>expect(screen.queryByRole('radio',{name:'A Bounded'})).not.toBeInTheDocument());expect(screen.queryByText(/正在核对这次答复/)).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'回答问题'})).not.toBeInTheDocument();expect(command.mock.calls.filter(([c])=>c.action==='ASYNC_RESPOND')).toHaveLength(1);
 });
+it('reconciles an async answer after a lost response without sending it again',async()=>{
+ const card={requestId:'lost-original',answerId:'lost-answer',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,questions:[{id:'lost-choice',label:'Lost response',required:true,options:[{label:'Keep',description:''}]}]};
+ let accepted=false;
+ const read=vi.fn(async()=>({...state,asyncQuestions:[{...card,responseSent:accepted}]}));
+ const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='ASYNC_RESPOND'){accepted=true;throw Error('HTTP response lost');}return{messages:[],nextCursor:null};});
+ render(<WatchChat original={original} api={{state:read,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('radio',{name:'Keep'}));fireEvent.click(screen.getByRole('button',{name:'发送'}));
+ await waitFor(()=>expect(screen.queryByRole('radio',{name:'Keep'})).not.toBeInTheDocument());
+ expect(command.mock.calls.filter(([c])=>c.action==='ASYNC_RESPOND')).toHaveLength(1);
+ expect(read.mock.calls.length).toBeGreaterThan(1);
+});
+
 it('does not turn an async preflight rejection into pending-delivery feedback and keeps the answer selected',async()=>{
  const card={requestId:'preflight-original',answerId:'answer-preflight',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,questions:[{id:'question-preflight',label:'Preflight choice',required:true,options:[{label:'Keep',description:''}]}]};
  const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='ASYNC_RESPOND')throw Error('REPLY_ASYNC_IDLE_USE_SEND_CHAT_NOT_SENT');return{messages:[],nextCursor:null};});
@@ -504,6 +516,21 @@ it('AGY renders pending native echo and cached snapshot once and displays the na
  expect(screen.getByText('gemini-native · high')).toBeVisible();
  expect(screen.getByLabelText('AGY 已开始处理，等待本轮结果')).toBeVisible();
  expect(screen.getByText('AGY 正在使用工具 · 2 项进行中')).toBeVisible();
+ expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
+});
+
+it('keeps unsent AGY queue messages outside the running native transcript',async()=>{
+ const key='antigravity:queued-fixture';
+ const answer={id:'acp-agent:active',turnId:'managed:acp-agent:active',role:'assistant' as const,text:'ongoing public answer',order:1};
+ const watch={...state.watch,threadId:key,checkedAt:Date.now(),snapshot:{state:'RUNNING',turnId:answer.turnId,itemId:answer.id,text:answer.text}};
+ const queued={...response('next-queue','QUEUED'),threadId:key,turnId:null,mode:'QUEUE' as const,text:'next instruction, not delivered'};
+ const current:WatchChatState={...state,provider:'ANTIGRAVITY',watch,ownedTurnId:'active',externalBusy:true,publicMessages:[answer],replies:[queued]};
+ const command=vi.fn(async(_input:Record<string,unknown>)=>({messages:[answer],nextCursor:null,order:'OLDEST_FIRST'}));
+ const view=render(<WatchChat original={watch} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByLabelText('AGY 待发送队列');
+ expect(screen.getByText(queued.text).closest('details')).toHaveAttribute('aria-label','AGY 待发送队列');
+ expect([...view.container.querySelectorAll('.v4-chat-message')].map(e=>e.textContent)).toEqual([expect.stringContaining(answer.text)]);
+ expect(screen.getByText('这些消息尚未发送；等当前回合结束后依次投递，不会打断当前回复。')).toBeVisible();
  expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
 });
 
