@@ -1,5 +1,13 @@
 # Owner supplement 2026-12-01: automatic local update handoff
 
+Correction after the first automatic attempt: the Codex tool worker is a child
+of Agbrio, so an in-app updater can be terminated by its own Host shutdown.
+For the current rc.185 update the owner explicitly chose an independent manual
+PowerShell command. Do not launch another shutdown from this agent. Future
+automatic updates require an independently desktop-owned updater, an early
+durable log and verified post-update continuation outside the old Host's process
+tree. The manual wrapper rejects Agbrio ancestry before requesting shutdown.
+
 Owner now authorizes the development agent to perform a verified local update
 after finishing the requested fixes, without asking for another update command.
 This supersedes the default owner-run timing requirement below for future local
