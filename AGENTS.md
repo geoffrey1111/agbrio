@@ -11,6 +11,14 @@ protections remain unchanged. Deployment uses the deferred owner-run updater.
 
 # Owner supplement 2026-11-30: AGY managers
 
+Owner supplement 2026-12-01: Antigravity managers must support the same owner
+IMPORTANT upward reporting rule as Codex. Classify the exact ACP prompt's public
+assistant answer only after its original SENT receipt; never thoughts, previews,
+another turn, or user instructions. Keep questions/failures/UNKNOWN visible and
+retire equivalent legacy full-result subscriptions without replaying attempts.
+Pausing a watch is not stopping the native agent: present live prompt state
+separately and never automatically re-enable an explicitly paused watch.
+
 Owner permits exact native ANTIGRAVITY conversations as management-area managers,
 fixed metadata notifications through their guarded native ACP queue, and opted-in
 idle patrol wakes under the same stop, hourly, topology and UNKNOWN guards as Codex.

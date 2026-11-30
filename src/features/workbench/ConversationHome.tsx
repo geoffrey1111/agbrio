@@ -48,7 +48,8 @@ const messageTime=(value:number|null|undefined)=>typeof value==="number"&&Number
 export const when=(value:number)=>{if(!value)return"";const minutes=(Date.now()-value)/60000;if(minutes<1)return uiText("刚刚");if(minutes<60)return tc("{0} 分钟",Math.floor(minutes));const date=new Date(value);return minutes<1440?new Intl.DateTimeFormat(getLanguage(),{hour:"2-digit",minute:"2-digit"}).format(date):new Intl.DateTimeFormat(getLanguage(),{month:"numeric",day:"numeric"}).format(date);};
 
 export function watchTone(w:CodexWatch,now=Date.now()):[Tone,string]{
- if(!w.enabled&&!w.threadId.startsWith("pi:"))return["done",uiText("已暂停")];
+ if(w.threadId.startsWith('antigravity:')&&w.progress?.transportConnected&&w.progress.promptPending)return['run',uiText(w.enabled?'执行中':'执行中 · 监听已暂停')];
+ if(!w.enabled&&!w.threadId.startsWith("pi:"))return["done",uiText("监听已暂停")];
  // A classified upstream account problem (balance, quota, auth) is the owner's to fix, not a read failure.
  if(w.threadId.startsWith("pi:")&&providerOwnerAttention(w.errorCode))return["wait",uiText("需要你处理")];
  if(w.threadId.startsWith("pi:")&&w.snapshot.state==="FAILED")return["wait",uiText("执行失败")];

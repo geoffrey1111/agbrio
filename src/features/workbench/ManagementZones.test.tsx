@@ -19,6 +19,17 @@ it('allows disabling reports after the source seat changes to Claude',async()=>{
  fireEvent.change(within(dialog).getByLabelText('报告方式'),{target:{value:'OFF'}});fireEvent.click(within(dialog).getByRole('button',{name:'保存报告设置'}));
  await waitFor(()=>expect(api.change).toHaveBeenCalledWith(expect.objectContaining({action:'REPORTING',reportMode:'OFF'})));
 });
+it('lets an Antigravity manager save important-only reports to the receiving zone',async()=>{
+ const {api}=fixture(data=>{const source=data.zones[1].manager!;source.provider='ANTIGRAVITY';source.threadId='antigravity:source';data.zones[1].managerId=source.threadId;});
+ fireEvent.click(await screen.findByRole('button',{name:/工程开发/,pressed:false}));
+ fireEvent.click(screen.getByRole('button',{name:/向上报告/}));
+ const dialog=screen.getByRole('dialog');
+ expect(within(dialog).getByText(/支持 Codex 和 Antigravity/)).toBeVisible();
+ fireEvent.change(within(dialog).getByLabelText('接收管理区'),{target:{value:'a'}});
+ expect(within(dialog).getByRole('button',{name:'保存报告设置'})).toBeEnabled();
+ fireEvent.click(within(dialog).getByRole('button',{name:'保存报告设置'}));
+ await waitFor(()=>expect(api.change).toHaveBeenCalledWith(expect.objectContaining({action:'REPORTING',zoneId:'b',revision:5,reportMode:'IMPORTANT',reportTargetZoneId:'a'})));
+});
 it('does not offer adoption for another zone manager or an already assigned executor',async()=>{
  const {api}=fixture(data=>{data.legacyAssignments=[{managerId:'claude_code:old',threadId:'new'},{managerId:'claude_code:old',threadId:'exec'}];});
  await screen.findByRole('button',{name:/美术制作/,pressed:true});

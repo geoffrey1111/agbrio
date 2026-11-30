@@ -537,6 +537,38 @@ impl RouterStore {
         s.observe_codex_notices(&root,w.generation,&w.cwd,"uncertain","unknown",None,None,&[]).unwrap();
         s.with_connection(|c|{let rows:Vec<(String,String)>=c.prepare("SELECT turn_id,text FROM claude_codex_notices").unwrap().query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().collect::<Result<_,_>>().unwrap();assert_eq!(rows.len(),4);assert!(!rows.iter().any(|(t,b)|t.starts_with("ordinary")||b.contains("PRIVATE_BODY")));Ok(())}).unwrap();
     }
+    #[test] fn agy_upward_important_reports_use_exact_native_answers_and_retire_legacy_waits(){
+        let(_d,s,claude,root,source)=fixture();let cwd=s.codex_chat_context(&source).unwrap().cwd;
+        let native=Uuid::new_v4().to_string();let key=format!("antigravity:{native}");
+        s.enable_codex_watch(&key,"AGY manager",&cwd,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:"【找总管理】 stale preview".into()}).unwrap();
+        s.register_managed_conversation(&super::super::managed_conversations::ManagedConversation{thread_id:key.clone(),provider:"ANTIGRAVITY".into(),native_id:native,cwd:cwd.clone(),epoch:"test".into(),configuration:json!({})}).unwrap();
+        let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&key);
+        let binding=codex_notices::Binding{receiver_sid:claude.strip_prefix("claude_code:").unwrap().into(),receiver_cwd:cwd.clone(),thread_id:key.clone(),generation:1,source_cwd:cwd.clone(),anchor_turn:"anchor".into(),mode:"TASK".into(),goal_key:None,expires_at:253402300799000};
+        s.register_codex_notice(&binding).unwrap();
+        s.notify_antigravity_event(&key,1,"already-uncertain","TURN_RESULT","UNKNOWN",None,now()).unwrap();
+        s.with_connection(|c|{c.execute("UPDATE claude_codex_notices SET status='UNKNOWN'",[]).map_err(db_error)?;Ok(())}).unwrap();
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();
+        assert_eq!(s.management_zones().unwrap()["zones"].as_array().unwrap().iter().find(|z|z["id"]==child).unwrap()["reporting"]["state"],"ON");
+        for(label,text,status)in [("ordinary","normal PRIVATE_BODY","SENT"),("marked","【找总管理】 PRIVATE_BODY","SENT"),("unknown-receipt","【找总管理】 PRIVATE_BODY","UNKNOWN"),("user-only","normal PRIVATE_BODY","SENT")] {
+            let id=Uuid::new_v4().to_string();let turn=format!("managed:acp-agent:{id}");
+            s.with_connection(|c|{c.execute("INSERT INTO watch_replies(id,thread_id,cwd,generation,mode,text,options_json,payload_hash,status,created_at,updated_at) VALUES(?1,?2,?3,1,'SEND','【找总管理】 user input','{}','fixture',?4,?5,?5)",params![id,key,cwd,status,now()+10]).map_err(db_error)?;Ok(())}).unwrap();
+            s.managed_append_text(&key,"test",&format!("acp-agent:{id}"),"assistant",text).unwrap();
+            for _ in 0..2{s.notify_antigravity_event(&key,1,&turn,"TURN_RESULT","RESULT_READY",None,now()+10).unwrap();}
+            s.with_connection(|c|{let count:i64=c.query_row("SELECT count(*) FROM claude_codex_notices WHERE turn_id=?1",[&turn],|r|r.get(0)).map_err(db_error)?;assert_eq!(count,if label=="marked"{1}else{0},"{label}");Ok(())}).unwrap();
+        }
+        s.notify_antigravity_event(&key,1,"failed","TURN_RESULT","FAILED",None,now()+10).unwrap();
+        s.notify_antigravity_event(&key,1,"question","QUESTION","ACTION_REQUIRED",Some("exact-question"),now()+10).unwrap();
+        s.sync_management_routes().unwrap();s.sync_management_routes().unwrap();
+        s.with_connection(|c|{let body:String=c.query_row("SELECT group_concat(text) FROM claude_codex_notices",[],|r|r.get(0)).map_err(db_error)?;assert!(!body.contains("PRIVATE_BODY"));assert_eq!(c.query_row("SELECT count(*) FROM claude_codex_notices WHERE status='UNKNOWN'",[],|r|r.get::<_,i64>(0)).unwrap(),1);assert_eq!(c.query_row("SELECT count(*) FROM claude_codex_notices WHERE turn_id IN ('failed','question')",[],|r|r.get::<_,i64>(0)).unwrap(),2);Ok(())}).unwrap();
+        s.pause_codex_watch(&key).unwrap();
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":2,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();
+        assert!(!s.codex_chat_context(&key).unwrap().enabled);
+        assert_eq!(s.management_zones().unwrap()["zones"].as_array().unwrap().iter().find(|z|z["id"]==child).unwrap()["reporting"]["state"],"PAUSED");
+        s.enable_codex_watch(&key,"AGY manager",&cwd,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+        s.sync_management_routes().unwrap();
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":child,"revision":3,"managerId":root})).unwrap();
+        assert_eq!(s.management_zones().unwrap()["zones"].as_array().unwrap().iter().find(|z|z["id"]==child).unwrap()["reporting"]["state"],"ON");
+    }
     #[test] fn manager_reporting_follows_both_seats_without_replaying_unknown_and_rejects_cycles(){
         let(_d,s,claude,root,next)=fixture();let parent=create(&s,"Parent",&claude);let child=create(&s,"Child",&root);
         let input=json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent});

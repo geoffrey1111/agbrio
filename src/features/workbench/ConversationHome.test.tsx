@@ -1,11 +1,17 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
-import {ConversationHome} from './ConversationHome';
+import {ConversationHome,watchTone} from './ConversationHome';
 import {TodoPage} from './TodoPage';
 import type {CodexWatch,NotificationApi} from './CodexNotifications';
 import {QUIET_WATCH_AGE} from './watchPresentation';
 import {readModels} from './readModelCache';
 afterEach(cleanup);
+it('keeps a natively running AGY conversation in the execution group when only its watch is paused',()=>{
+ const row={...watch('antigravity:exact',Date.now(),'RUNNING'),enabled:false,progress:{activeTools:1,promptPending:true,transportConnected:true}};
+ expect(watchTone(row)).toEqual(['run','执行中 · 监听已暂停']);
+ expect(watchTone({...row,progress:{...row.progress,transportConnected:false}})).toEqual(['done','监听已暂停']);
+ expect(watchTone({...row,progress:{...row.progress,promptPending:false}})).toEqual(['done','监听已暂停']);
+});
 it('finds an exact native deep link and reports an incomplete catalog without enabling a conversation',async()=>{
  const a=fixture([]);const id='10000000-0000-4000-8000-000000000099';
  vi.mocked(a.api.threads).mockResolvedValue({threads:[{id,label:'Native title',updatedAt:'1'},{id:'other',label:'Other title',updatedAt:'1'}],complete:false} as never);
