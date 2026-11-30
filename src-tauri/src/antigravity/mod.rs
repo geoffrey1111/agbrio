@@ -1,6 +1,7 @@
 ﻿//! Native Antigravity ACP client. One lazy process is shared by all sessions.
 //! Native credentials, tools and permissions stay inside agy. No model proxy.
 mod rpc;
+mod mcp_readiness;
 use crate::{
     host_application::RouterCore,
     watch_chat::{ChatCommand, ReplyOptions},
@@ -256,6 +257,9 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     if let Some(c) = slot.as_ref().filter(|c| !c.rpc.closed()) {
         return Ok(c.clone());
     }
+    // A failed startup must remain retryable, without leaving a live ACP client
+    // whose native MCP tool discovery was cached while Host was restarting.
+    mcp_readiness::check(&native_mcp_servers()?)?;
     let target: Arc<Mutex<Weak<Client>>> = Arc::new(Mutex::new(Weak::new()));
     let weak = target.clone();
     let store = Arc::downgrade(&core.store);

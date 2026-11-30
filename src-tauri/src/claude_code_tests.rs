@@ -496,3 +496,10 @@ fn explicit_connection_renews_expired_same_host_and_preserves_existing_managed_s
  assert_eq!(core.store.claude_connections().unwrap().len(),2);
  host.shutdown(&core);
 }
+
+#[test]fn refresh_bridge_only_preserves_configuration_disabled_state_and_never_installs_or_reloads(){
+ let temp=tempfile::tempdir().unwrap();let(_core,_host,cache,mut admin)=connection_fixture(&temp);
+ let package=temp.path().join("claude-code-plugin/.claude-plugin/plugin.json");let mut manifest:serde_json::Value=serde_json::from_slice(&std::fs::read(&package).unwrap()).unwrap();manifest["version"]=serde_json::json!("0.1.27");std::fs::write(package,manifest.to_string()).unwrap();admin.update_version=Some("0.1.27".into());*admin.enabled.lock().unwrap()=false;
+ let result=refresh_plugin_at(temp.path(),&admin,&cache).unwrap();assert_eq!(result["pluginVersion"],"0.1.27");assert_eq!(result["configurationChanged"],false);assert!(!*admin.enabled.lock().unwrap());assert!(admin.configured.lock().unwrap().is_empty());assert!(admin.calls.lock().unwrap().iter().all(|args|matches!(args.get(1).map(String::as_str),Some("list"|"update"))));
+ *admin.installed.lock().unwrap()=false;assert_eq!(refresh_plugin_at(temp.path(),&admin,&cache).unwrap_err(),"CLAUDE_PLUGIN_USER_INSTALL_REQUIRED");
+}

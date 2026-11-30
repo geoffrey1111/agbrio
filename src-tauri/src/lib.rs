@@ -1,3 +1,8 @@
+mod claude_manager_wake;
+#[tauri::command]
+async fn claude_manager_wake_settings(state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{state.store.claude_manager_wake_settings()}
+#[tauri::command]
+async fn claude_manager_wake_save(state:tauri::State<'_,RouterState>,enabled:bool)->Result<serde_json::Value,String>{state.store.set_claude_manager_wake(enabled)}
 mod pi;
 mod conversation_creation;
 mod claude_creation;
@@ -1349,7 +1354,7 @@ pub fn run() {
         list_existing_codex_threads,
         verify_existing_codex_thread,
         create_thread,
-        owner_conversation_creation,antigravity_permissions,antigravity_permissions_save,
+        owner_conversation_creation,antigravity_permissions,antigravity_permissions_save,claude_manager_wake_settings,claude_manager_wake_save,
         start_unprojected_codex_thread,
         read_thread_history,
         resume_thread,
@@ -1414,7 +1419,7 @@ pub fn run() {
         list_existing_codex_threads,
         verify_existing_codex_thread,
         create_thread,
-        owner_conversation_creation,antigravity_permissions,antigravity_permissions_save,
+        owner_conversation_creation,antigravity_permissions,antigravity_permissions_save,claude_manager_wake_settings,claude_manager_wake_save,
         start_unprojected_codex_thread,
         read_thread_history,
         resume_thread,

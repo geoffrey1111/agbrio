@@ -16,6 +16,7 @@ export interface UnifiedWorkbenchProps {
   notificationDetail?:boolean;
   devicePanel?:ReactNode;
   assistantPanel?:ReactNode;
+  claudeManagerWakePanel?:ReactNode;
   piSettingsPanel?:ReactNode;
   antigravitySettingsPanel?:ReactNode;
   quotaPanel?:ReactNode;

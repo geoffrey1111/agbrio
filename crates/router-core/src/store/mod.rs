@@ -16,6 +16,7 @@ pub mod management_zones;
 pub mod management_reporting;
 pub mod management_reminders;
 pub mod patrol;
+pub mod claude_manager_wake;
 pub mod mcp_events;
 pub mod dispatch;
 pub mod migration;

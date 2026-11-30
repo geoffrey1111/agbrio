@@ -17,6 +17,7 @@ native-board-acceptance = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono = "0.4"
 dom_query = "=0.27.0"
 futures-util = "0.3"
 router-core = { path = "../crates/router-core" }
@@ -47,7 +48,7 @@ tauri-plugin-autostart = "2.5.1"
 tauri-plugin-single-instance = "2.4.4"
 winreg = "0.55"
 windows-core = "0.61.2"
-windows = { version = "0.61.3", features = ["Data_Xml_Dom", "UI_Notifications", "Security_Credentials", "Win32_System_WinRT", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Notifications", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_JobObjects"] }
+windows = { version = "0.61.3", features = ["Data_Xml_Dom", "UI_Notifications", "Security_Credentials", "Win32_System_WinRT", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Notifications", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_System_Ole", "Win32_UI_Notifications", "System"] }

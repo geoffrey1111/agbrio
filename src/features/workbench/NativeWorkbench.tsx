@@ -141,7 +141,7 @@ export function NativeWorkbench(props:UnifiedWorkbenchProps) {
   const inSettings=surface==="SETTINGS";
   const settingsSplit=split&&inSettings;
   const {current:settingsCurrent,jump:jumpSettings}=useSettingsIndex(inSettings,content);
-  const settingsGroups:SettingsGroup[]=["OVERVIEW",...(codexPanel||props.antigravitySettingsPanel||props.piSettingsPanel||props.assistantPanel?["CONNECTIONS" as const]:[]),"DEVICES","NOTIFY",...(props.runtimeProtectionPanel?["PROTECTION" as const]:[]),"WORKSPACE","GENERAL"];
+  const settingsGroups:SettingsGroup[]=["OVERVIEW",...(codexPanel||props.antigravitySettingsPanel||props.piSettingsPanel||props.assistantPanel||props.claudeManagerWakePanel?["CONNECTIONS" as const]:[]),"DEVICES","NOTIFY",...(props.runtimeProtectionPanel?["PROTECTION" as const]:[]),"WORKSPACE","GENERAL"];
   const jumpTo=(id:SettingsGroup,target?:string)=>{jumpSettings(id,target);if(!inSettings)navigate("SETTINGS");};
   const settingsTask=(target:"RUNTIME"|"RECYCLE"|"NOTIFICATION_LOG")=>navigate(target);
   const go=(icon:React.ReactNode,label:string,onClick:()=>void,sub?:React.ReactNode)=><button type="button" onClick={onClick}>{icon}<span className="v7-row-text"><span>{label}</span>{sub?<small>{sub}</small>:null}</span><ChevronRight size={18}/></button>;
@@ -191,6 +191,7 @@ export function NativeWorkbench(props:UnifiedWorkbenchProps) {
             {settingsGroups.includes("CONNECTIONS")&&<SettingsIndexGroup id="CONNECTIONS">
               {codexPanel&&<SettingsIndexItem id="settings-codex" label="Codex 连接">{codexPanel}<details className="v7-help"><summary>{uiText("连接状态")}</summary>{runtimeChecks}</details></SettingsIndexItem>}
               {props.antigravitySettingsPanel&&<SettingsIndexItem id="settings-antigravity" label="Antigravity（AGY）">{props.antigravitySettingsPanel}</SettingsIndexItem>}
+              {props.claudeManagerWakePanel&&<SettingsIndexItem id="settings-claude-reception" label="Claude 管理通知后台接收">{props.claudeManagerWakePanel}</SettingsIndexItem>}
               {props.piSettingsPanel&&<SettingsIndexItem id="settings-pi" label="Pi 子任务">{props.piSettingsPanel}</SettingsIndexItem>}
               {props.assistantPanel&&<SettingsIndexItem id="settings-assistant" label="AI 助手">{props.assistantPanel}</SettingsIndexItem>}
             </SettingsIndexGroup>}

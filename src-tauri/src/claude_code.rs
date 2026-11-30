@@ -74,6 +74,32 @@ pub(crate) fn connect(core:&RouterCore,host:&crate::HostRuntime,resources:&std::
     let profile=std::env::var_os("USERPROFILE").ok_or("CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?;
     connect_admin(core,host,resources,&crate::claude_code_desktop::OfficialCli{executable},&std::path::PathBuf::from(profile).join(".claude/plugins/cache"))
 }
+/// Update an already installed bridge only. No install, enable, configuration,
+/// token rotation, prompt or reload of a live conversation is permitted here.
+pub(crate) fn refresh_plugin_only(resources:&std::path::Path)->Result<serde_json::Value,String>{
+    let executable=crate::claude_code_desktop::engine_at(&crate::claude_code_desktop::engine_roots())?;
+    let admin=crate::claude_code_desktop::OfficialCli{executable};
+    let root=std::path::PathBuf::from(std::env::var_os("USERPROFILE").ok_or("CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?).join(".claude/plugins/cache");
+    refresh_plugin_at(resources,&admin,&root)
+}
+fn refresh_plugin_at(resources:&std::path::Path,admin:&dyn crate::claude_code_desktop::PluginAdmin,cache_root:&std::path::Path)->Result<serde_json::Value,String>{
+    let manifest:serde_json::Value=std::fs::read(resources.join("claude-code-plugin/.claude-plugin/plugin.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).ok_or("CLAUDE_OBSERVATION_PLUGIN_NOT_PACKAGED")?;
+    if manifest["name"]!="agbrio-bridge"{return Err("CLAUDE_OBSERVATION_PLUGIN_NOT_PACKAGED".into())}
+    let required=manifest["version"].as_str().and_then(|v|semver::Version::parse(v).ok()).ok_or("CLAUDE_PLUGIN_VERSION_UNCONFIRMED")?;
+    let id="agbrio-bridge@agbrio-observation";let cache=std::fs::canonicalize(cache_root).map_err(|_|"CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?;
+    let args=|v:&[&str]|v.iter().map(|v|v.to_string()).collect::<Vec<_>>();
+    for attempt in 0..2{
+        let list=admin.run(&args(&["plugin","list","--json"]),None)?;
+        let installed=list.as_array().and_then(|rows|rows.iter().find(|r|r["id"]==id&&r["scope"]=="user")).ok_or("CLAUDE_PLUGIN_USER_INSTALL_REQUIRED")?;
+        let path=installed["installPath"].as_str().and_then(|p|std::fs::canonicalize(p).ok()).filter(|p|p.starts_with(&cache)).ok_or("CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?;
+        let current:serde_json::Value=std::fs::read(path.join(".claude-plugin/plugin.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).ok_or("CLAUDE_PLUGIN_VERSION_UNCONFIRMED")?;
+        if current["name"]!="agbrio-bridge"{return Err("CLAUDE_PLUGIN_VERSION_UNCONFIRMED".into())}
+        let version=current["version"].as_str().and_then(|v|semver::Version::parse(v).ok()).ok_or("CLAUDE_PLUGIN_VERSION_UNCONFIRMED")?;
+        if version>=required{return Ok(serde_json::json!({"state":"INSTALLED","pluginVersion":version.to_string(),"reloadExistingSessions":true,"configurationChanged":false,"liveSessionsInterrupted":false}))}
+        if attempt==0{admin.run(&args(&["plugin","update",id,"--scope","user","--json"]),None)?;}
+    }
+    Err("CLAUDE_PLUGIN_UPDATE_UNCONFIRMED".into())
+}
 fn connect_admin(core:&RouterCore,host:&crate::HostRuntime,resources:&std::path::Path,admin:&dyn crate::claude_code_desktop::PluginAdmin,cache_root:&std::path::Path)->Result<ConnectionResult,String>{
     // The public entry already reuses a proven compatible publisher. A live
     // older publisher must not skip the explicit package-version/update gate.

@@ -93,3 +93,41 @@ QUEUE when busy, with exact route/generation and UNKNOWN protection. Opted-in
 PatrolConfigure/PatrolEnable may select their stable manager seat; Claude remains
 excluded from automatic patrol wakes. Native MCP login stays in `agy mcp`;
 Agbrio forwards the enabled Agbrio HTTP config without copying credentials.
+
+### Recover Desktop-reclaimed Claude managers
+
+Settings → Connections → Claude 管理通知后台接收, or the owner CLI:
+
+    ./control.ps1 -Command ClaudeManagerWake
+    ./control.ps1 -Command SetClaudeManagerWake -ClaudeWakeEnabled $true
+
+Off by default. An explicitly opted-in Host may select the exact existing native
+Desktop manager when a READY/BACKLOG task notice waits, the publisher lease is
+expired, and Desktop logs confirm `governor_evict` in the same offline epoch.
+It may bring Claude to the foreground. It never sends a prompt, imports a copy,
+changes a notice receipt or retries UNKNOWN. Current management seats are
+rechecked, so replacement managers need no pinned per-conversation setting.
+Each offline epoch is attempted once; each receiver has a one-minute cooldown
+with a global five-second spacing. Legitimate new offline epochs are not cut
+off by an hourly quota.
+`OPEN_REQUESTED` only means the OS accepted the activation request.
+`LEASE_RESTORED` means an original plugin heartbeat was observed; consult the
+original notice for actual delivery. `NO_HEARTBEAT` stays visible after sixty
+seconds and never authorizes an automatic retry. Manual pauses, archived or
+ambiguous native identities and a closed Desktop are not automatically opened.
+
+Local MCP OAuth discovery, registration and refresh use the existing exact
+loopback Host entrance without the public tunnel. Native AGY retains credentials;
+original grants, expiry, refresh rotation and revocation remain enforced. Owner
+consent still uses the paired public page. A fresh ACP engine is not started
+while the local MCP discovery endpoints are unavailable; subsequent reads can
+retry readiness without resending a model prompt or a tool operation.
+
+`-Command RefreshClaudePlugin` updates an **already installed** bridge through the
+existing official Desktop engine, checks its version, and preserves configuration,
+credentials, disabled state and all live conversations. It never installs Claude,
+creates an observation authorization or reloads an active engine. The rc.183
+wrapper performs this step after installation. Existing live Claude conversations
+can load bridge 0.1.27 with `/reload-plugins`; newly recovered engines load it on
+startup. Version 0.1.27 recognizes Antigravity fixed task metadata under the same
+claim/nonce/native-row receipt rules as Codex, Pi and Claude Code.

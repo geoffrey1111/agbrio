@@ -59,11 +59,11 @@ fn resource_boundary(headers:&HeaderMap,state:&MobileHttpState)->Result<bool,Api
 fn canonical_resource(state:&MobileHttpState,value:&str)->String{if value==local_resource(state){resource(state)}else{value.to_owned()}}
 pub(super) async fn metadata(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<serde_json::Value>{
  let local=resource_boundary(&headers,&state)?;let origin=&state.config.allowed_origin;
- Ok(Json(serde_json::json!({"resource":if local{local_resource(&state)}else{resource(&state)},"authorization_servers":[origin],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"bearer_methods_supported":["header"]})))
+ Ok(Json(serde_json::json!({"resource":if local{local_resource(&state)}else{resource(&state)},"authorization_servers":[if local{local_origin(&state)}else{origin.clone()}],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"bearer_methods_supported":["header"]})))
 }
 pub(super) async fn authorization_metadata(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<serde_json::Value>{
- boundary(&headers,&state)?;let origin=&state.config.allowed_origin;
- Ok(Json(serde_json::json!({"issuer":origin,"authorization_endpoint":format!("{origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),"registration_endpoint":format!("{origin}/oauth/register"),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"client_id_metadata_document_supported":false})))
+ let local=resource_boundary(&headers,&state)?;let origin=if local{local_origin(&state)}else{state.config.allowed_origin.clone()};let consent_origin=&state.config.allowed_origin;
+ Ok(Json(serde_json::json!({"issuer":origin,"authorization_endpoint":format!("{consent_origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),"registration_endpoint":format!("{origin}/oauth/register"),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"client_id_metadata_document_supported":false})))
 }
 fn default_client_name()->String{"MCP client".into()}
 #[derive(Deserialize)]pub(super) struct Registration{#[serde(default="default_client_name")]client_name:String,redirect_uris:Vec<String>,token_endpoint_auth_method:Option<String>,grant_types:Option<Vec<String>>,response_types:Option<Vec<String>>}
@@ -81,7 +81,7 @@ fn workbuddy_redirect_allowed(value:&str,u:&url::Url)->bool{
  !source.is_empty()&&source.len()<=128&&source.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'-')&&source.as_bytes()[0].is_ascii_alphanumeric()
 }
 pub(super) async fn register(State(state):State<MobileHttpState>,headers:HeaderMap,Json(input):Json<Registration>)->Result<(StatusCode,Json<serde_json::Value>),ApiError>{
- boundary(&headers,&state)?;
+ resource_boundary(&headers,&state)?;
  // Refresh is opt-in at registration. Legacy clients deserialize refresh=false;
  // their existing authorization/token semantics and credentials are preserved.
  if input.client_name.trim().is_empty()||input.client_name.len()>120||input.redirect_uris.is_empty()||input.redirect_uris.len()>8||!input.redirect_uris.iter().all(|v|redirect_allowed(v))||input.token_endpoint_auth_method.as_deref().is_some_and(|m|m!="none")||input.grant_types.as_ref().is_some_and(|g|!g.iter().any(|v|v=="authorization_code")||g.len()>2||g.iter().any(|v|v!="authorization_code"&&v!="refresh_token")||(g.len()==2&&g[0]==g[1]))||input.response_types.as_ref().is_some_and(|g|g!=&["code"]){return Err(bad());}
@@ -135,7 +135,7 @@ pub(super) async fn consent(State(state):State<MobileHttpState>,headers:HeaderMa
 }
 #[derive(Deserialize)]pub(super) struct Exchange{grant_type:String,#[serde(default)]code:String,client_id:String,#[serde(default)]redirect_uri:String,#[serde(default)]code_verifier:String,#[serde(default)]resource:String,#[serde(default)]refresh_token:String,scope:Option<String>}
 pub(super) async fn token(State(state):State<MobileHttpState>,headers:HeaderMap,Form(input):Form<Exchange>)->Result<Response,ApiError>{
- boundary(&headers,&state)?;let mut auth=oauth(&state)?;auth.prune();
+ resource_boundary(&headers,&state)?;let mut auth=oauth(&state)?;auth.prune();
  if input.grant_type=="refresh_token"{
   let audience=if input.resource.is_empty(){resource(&state)}else{canonical_resource(&state,&input.resource)};
   let result=if audience!=resource(&state){Err("ASSISTANT_OAUTH_INVALID_GRANT".into())}else{state.core.store.refresh_assistant_oauth_tokens(&input.refresh_token,&input.client_id,&audience,input.scope.as_deref())};

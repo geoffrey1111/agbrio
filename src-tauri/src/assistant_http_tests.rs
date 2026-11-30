@@ -258,15 +258,15 @@ fn the_local_entrance_serves_only_mcp_with_the_same_grant(){
  let list=json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
  let post=|name:&str|c.post(format!("{base}/mcp")).header("host",name).header("accept","application/json, text/event-stream");
  let unauth=post(local).json(&list).send().await.unwrap();assert_eq!(unauth.status(),StatusCode::UNAUTHORIZED);assert!(unauth.headers()["www-authenticate"].to_str().unwrap().contains("http://127.0.0.1:0/.well-known/oauth-protected-resource/mcp"));
- let meta:Value=c.get(format!("{base}/.well-known/oauth-protected-resource/mcp")).header("host",local).send().await.unwrap().json().await.unwrap();assert_eq!(meta["resource"],"http://127.0.0.1:0/mcp");assert_eq!(meta["authorization_servers"][0],"https://assistant.fixture.invalid");
+ let meta:Value=c.get(format!("{base}/.well-known/oauth-protected-resource/mcp")).header("host",local).send().await.unwrap().json().await.unwrap();assert_eq!(meta["resource"],"http://127.0.0.1:0/mcp");assert_eq!(meta["authorization_servers"][0],"http://127.0.0.1:0");
  let public:Value=c.get(format!("{base}/.well-known/oauth-protected-resource/mcp")).header("host","assistant.fixture.invalid").send().await.unwrap().json().await.unwrap();assert_eq!(public["resource"],"https://assistant.fixture.invalid/mcp");
  assert_eq!(post(local).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::OK);
  assert_eq!(post("assistant.fixture.invalid").bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::OK);
  for origin in ["http://127.0.0.1:0","https://evil.invalid","null"]{assert_eq!(post(local).header("origin",origin).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::FORBIDDEN);}
  for name in ["localhost:0","127.0.0.1:1","127.0.0.1","evil.invalid"]{assert_eq!(post(name).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::FORBIDDEN);}
- assert_eq!(c.post(format!("{base}/oauth/register")).header("host",local).json(&json!({"redirect_uris":["http://127.0.0.1:1/cb"]})).send().await.unwrap().status(),StatusCode::FORBIDDEN);
- assert_eq!(c.post(format!("{base}/oauth/token")).header("host",local).form(&[("grant_type","refresh_token"),("client_id","x"),("refresh_token","y")]).send().await.unwrap().status(),StatusCode::FORBIDDEN);
- assert_eq!(c.get(format!("{base}/.well-known/oauth-authorization-server")).header("host",local).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+ assert_eq!(c.post(format!("{base}/oauth/register")).header("host",local).header("origin","https://evil.invalid").json(&json!({"redirect_uris":["http://127.0.0.1:1/cb"]})).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+ assert_eq!(c.post(format!("{base}/oauth/token")).header("host",local).form(&[("grant_type","refresh_token"),("client_id","x"),("refresh_token","y")]).send().await.unwrap().status(),StatusCode::BAD_REQUEST);
+ let auth_meta:Value=c.get(format!("{base}/.well-known/oauth-authorization-server")).header("host",local).send().await.unwrap().json().await.unwrap();assert_eq!(auth_meta["issuer"],"http://127.0.0.1:0");assert_eq!(auth_meta["token_endpoint"],"http://127.0.0.1:0/oauth/token");assert_eq!(auth_meta["authorization_endpoint"],"https://assistant.fixture.invalid/oauth/authorize");
  assert_eq!(c.get(format!("{base}/v1/mobile/assistant/settings")).header("host",local).send().await.unwrap().status(),StatusCode::FORBIDDEN);
  core.store.revoke_assistant_grant(&gid).unwrap();assert_eq!(post(local).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::UNAUTHORIZED);assert_eq!(post("assistant.fixture.invalid").bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::UNAUTHORIZED);
  let _=handle.shutdown.send(());handle.task.await.unwrap();
@@ -607,4 +607,24 @@ fn reviewed_created_chat_can_join_exact_zone_without_grant_or_native_task_change
  let other=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Other grant".into(),rules:g.rules.clone(),expires_at:now_ms()+600000}).unwrap();
  let denied=crate::assistant_mcp::call(&core,&other.id,"agbrio_prepare_action",json!({"requestId":"cross-grant","operation":"ENABLE_WATCH","input":{"threadId":thread,"management":{"zoneId":zone,"revision":2,"managerId":manager,"generation":1}}})).unwrap();
  let rejected=crate::assistant_mcp::call(&core,&other.id,"agbrio_execute_action",approve(&denied)).unwrap();assert_eq!(rejected["status"],"FAILED");assert_eq!(rejected["errorCode"],"MANAGEMENT_SAME_GRANT_CREATION_REQUIRED");
+}
+
+#[test]fn loopback_oauth_refresh_survives_store_restart_with_original_grant_and_browser_boundaries(){
+ let(d,core,gid,_)=fixture();let resource="https://assistant.fixture.invalid/mcp";
+ let pair=core.store.issue_assistant_oauth_tokens(&gid,"native-agy-existing",resource).unwrap();
+ // Reopen the same store just as an update does. Tokens and grants are durable,
+ // while metadata/native client registration stays on the exact local entrance.
+ let reopened=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());
+ let core=RouterCore{store:reopened,session:Arc::new(Mutex::new(Default::default()))};
+ let host=crate::HostRuntime::default();let rt=tokio::runtime::Runtime::new().unwrap();rt.block_on(async{
+  let handle=start(core.clone(),config(d.path()),host.clone()).await.unwrap();let base=format!("http://{}",handle.address);let c=client();let local="127.0.0.1:0";
+  let exchange=|origin:Option<&str>|{let mut request=c.post(format!("{base}/oauth/token")).header("host",local);if let Some(origin)=origin{request=request.header("origin",origin)}request.form(&[("grant_type","refresh_token"),("client_id","native-agy-existing"),("refresh_token",pair.refresh_token.as_str()),("resource","http://127.0.0.1:0/mcp")])};
+  assert_eq!(exchange(Some("https://evil.invalid")).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+  let response=exchange(None).send().await.unwrap();assert_eq!(response.status(),StatusCode::OK);let renewed:Value=response.json().await.unwrap();
+  let grant=core.store.authenticate_assistant(renewed["access_token"].as_str().unwrap(),resource).unwrap();assert_eq!(grant.id,gid);
+  assert_eq!(c.post(format!("{base}/mcp")).header("host",local).header("accept","application/json, text/event-stream").bearer_auth(renewed["access_token"].as_str().unwrap()).json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap().status(),StatusCode::OK);
+  assert_eq!(c.get(format!("{base}/v1/mobile/assistant/settings")).header("host",local).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+  core.store.revoke_assistant_grant(&gid).unwrap();assert!(core.store.authenticate_assistant(renewed["access_token"].as_str().unwrap(),resource).is_err());
+  handle.shutdown.send(()).unwrap();handle.task.await.unwrap();
+ });
 }

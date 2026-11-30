@@ -67,6 +67,19 @@ fn read_prefix(path: &Path) -> Prefix {
     let _ = reader.deserialize_map(&mut prefix);
     prefix
 }
+/// Activation is stricter than display: never pick one of ambiguous copies.
+pub(crate) fn activation_local_id(native: &str, cwd: &str) -> Option<String> {
+    let mut found = None;
+    for (path, archived) in session_files(&session_roots()) {
+        let p = read_prefix(&path);
+        if p.id.as_deref() != Some(native) { continue; }
+        let local = p.local_id?;
+        if p.archived || archived.contains(&local) || !p.cwd.as_deref().is_some_and(|root|router_core::claude_code::same_root(root,cwd)) { return None; }
+        if found.as_ref().is_some_and(|old|old != &local) { return None; }
+        found = Some(local);
+    }
+    found
+}
 fn read_name(path: &Path, wanted: &HashMap<String,String>) -> Option<(String,String)> {
     let prefix = read_prefix(path);
     let (id, cwd, title) = (prefix.id?, prefix.cwd?, prefix.title?);

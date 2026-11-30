@@ -1,3 +1,14 @@
+# Owner supplement 2026-11-30: recover reclaimed Claude managers
+
+Owner explicitly allows bringing the exact existing Claude Desktop management
+conversation to the foreground when pending native task notices cannot reach it
+because Desktop governor eviction disposed its engine. Owner-only opt-in,
+current-seat/native UUID/canonical-root checks, exact local ID, durable offline-
+epoch claim and cooldown are required. Never use `last`, import/resume copies,
+patch the governor, manufacture a task, override a manual stop or reinterpret an
+open request as a delivered notice. Existing UNKNOWN/nonce/native receipt
+protections remain unchanged. Deployment uses the deferred owner-run updater.
+
 # Owner supplement 2026-11-30: AGY managers
 
 Owner permits exact native ANTIGRAVITY conversations as management-area managers,

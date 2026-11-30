@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
- [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure')][string]$Command='Status',
+ [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -11,6 +11,7 @@ param(
  [string]$ExecutorsJson='',
  [string]$ChangeJson='',
  [ValidateSet('ASK','FULL_ACCESS')][string]$PermissionMode='ASK',
+ [bool]$ClaudeWakeEnabled=$false,
  [string]$CreationInputFile='',
  [string]$PatrolConfigFile='',
  [string]$Folder='',
@@ -40,6 +41,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
    $payload.executors=ConvertFrom-Json -InputObject $ExecutorsJson -AsHashtable -NoEnumerate
   }
   if($Operation -eq 'CHANGE_MANAGEMENT_ZONE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change -or $change -isnot [System.Collections.IDictionary]){throw 'MANAGEMENT_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'MANAGEMENT_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.managementChange=$change}
+  if($Operation -eq 'SET_CLAUDE_MANAGER_WAKE'){$payload.claudeWakeEnabled=$ClaudeWakeEnabled}
   if($Operation -eq 'SET_ANTIGRAVITY_PERMISSIONS'){$payload.permissionMode=$PermissionMode}
   if($Operation -eq 'PATROL_CHANGE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change){throw 'PATROL_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'PATROL_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.patrolChange=$change}
   if($Operation -eq 'PATROL_ENABLE' -and $PatrolConfigFile){$payload.patrolConfig=Get-Content -LiteralPath $PatrolConfigFile -Raw|ConvertFrom-Json}
@@ -131,6 +133,9 @@ try {
   'Capabilities' {Invoke-Control 'CAPABILITIES' $ExpectedInstance $RequestId}
   'Diagnostics' {Invoke-Control 'DIAGNOSTICS' $ExpectedInstance $RequestId}
   'AntigravityPermissions' {Invoke-Control 'ANTIGRAVITY_PERMISSIONS' $ExpectedInstance $RequestId}
+  'RefreshClaudePlugin' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'REFRESH_CLAUDE_PLUGIN' $owner.instanceId $RequestId}
+  'ClaudeManagerWake' {Invoke-Control 'CLAUDE_MANAGER_WAKE' $ExpectedInstance}
+  'SetClaudeManagerWake' {if(!$PSBoundParameters.ContainsKey('ClaudeWakeEnabled')){throw 'CLAUDE_WAKE_SETTING_REQUIRED'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'SET_CLAUDE_MANAGER_WAKE' $owner.instanceId $RequestId}
   'SetAntigravityPermissions' {if(!$PSBoundParameters.ContainsKey('PermissionMode')){throw 'ANTIGRAVITY_PERMISSION_SETTING_INVALID'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'SET_ANTIGRAVITY_PERMISSIONS' $owner.instanceId $RequestId}
   'ConversationOptions' {Invoke-Control 'CONVERSATION_OPTIONS' $ExpectedInstance $RequestId}
   'ConversationReceipt' {

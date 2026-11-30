@@ -255,3 +255,10 @@ fn owner_creation_cli_requires_exact_instance_and_original_identity_and_reads_un
 }
 
 #[test]fn permission_default_can_only_be_changed_by_exact_local_owner_and_replays_are_fenced(){let(_d,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();let mut r:Value=serde_json::from_slice(&request("SET_ANTIGRAVITY_PERMISSIONS",None)).unwrap();r["permissionMode"]=json!("FULL_ACCESS");assert_eq!(dispatch(&core,&host,&serde_json::to_vec(&r).unwrap(),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");assert_eq!(core.store.antigravity_permission_mode().unwrap(),"ASK");r["expectedInstance"]=json!(host.instance_id());let bytes=serde_json::to_vec(&r).unwrap();let reply=dispatch(&core,&host,&bytes,&mut seen).0;assert_eq!(reply["data"]["defaultMode"],"FULL_ACCESS","{reply}");assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0,reply);r["permissionMode"]=json!("ASK");assert!(dispatch(&core,&host,&serde_json::to_vec(&r).unwrap(),&mut seen).0.get("errorCode").is_some());assert_eq!(core.store.antigravity_permission_mode().unwrap(),"FULL_ACCESS");}
+
+#[test]fn claude_manager_wake_owner_only_setting_is_pinned_and_replay_safe(){
+ let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+ assert_eq!(dispatch(&core,&host,&request("CLAUDE_MANAGER_WAKE",None),&mut seen).0["data"]["enabled"],false);
+ assert_eq!(dispatch(&core,&host,&request("SET_CLAUDE_MANAGER_WAKE",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+ let mut input:Value=serde_json::from_slice(&request("SET_CLAUDE_MANAGER_WAKE",Some(host.instance_id()))).unwrap();input["claudeWakeEnabled"]=json!(true);let bytes=serde_json::to_vec(&input).unwrap();let applied=dispatch(&core,&host,&bytes,&mut seen);assert_eq!(applied.0["data"]["enabled"],true);core.store.set_claude_manager_wake(false).unwrap();assert_eq!(dispatch(&core,&host,&bytes,&mut seen),applied);assert_eq!(core.store.claude_manager_wake_settings().unwrap()["enabled"],false);
+}

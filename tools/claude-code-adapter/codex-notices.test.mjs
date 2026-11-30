@@ -13,3 +13,12 @@ test('foreign append cannot acknowledge and persistence failure submits no nativ
 test('goal subscription registration contains only exact target metadata',async()=>{const f=fixture();await registerTaskWait(f.$,f.state,{threadId:'exact',generation:1,turnId:'anchor',followGoal:true,ttlSeconds:86400});assert.equal(f.posts[0].followGoal,true);assert.equal(f.posts[0].action,'REGISTER');assert.equal(f.out.length,0);});
 
 test('failed offer/claim transport retries only the persisted pre-submit phase',async()=>{const f=fixture();const fetch=f.$.http.fetch;let failures=1;f.$.http.fetch=async(u,o)=>{if(JSON.parse(o.body).action==='CLAIM'&&failures-->0)throw Error('offline before native call');return fetch(u,o);};await assert.rejects(()=>tickTaskNotices(f.$,f.state));assert.equal(f.out.length,0);assert.equal([...f.data.values()][0][0].status,'PREPARED');f.time(106000);await tickTaskNotices(f.$,f.state);assert.equal(f.out.filter(v=>v.text.includes('a'.repeat(64))).length,1);f.time(112000);await tickTaskNotices(f.$,f.state);assert.equal(f.out.filter(v=>v.text.includes('a'.repeat(64))).length,1);});
+
+test('Antigravity fixed metadata passes the same native claim and receipt fences',async()=>{
+ const f=fixture();const fetch=f.$.http.fetch;f.$.http.fetch=async(u,o)=>{const r=await fetch(u,o);if(JSON.parse(o.body).action==='OFFER'){const v=JSON.parse(r.text);if(v.notice)v.notice.text=v.notice.text.replace('Agbrio Codex','Agbrio Antigravity');return{...r,text:JSON.stringify(v)};}return r;};
+ await tickTaskNotices(f.$,f.state);assert.equal(f.out.length,1);assert.match(f.out[0].text,/^Agbrio Antigravity task notice/);assert.equal(f.statuses.get('a'.repeat(64)),'UNKNOWN');await f.append();assert.equal(f.statuses.get('a'.repeat(64)),'DELIVERED');
+ f.time(106000);await tickTaskNotices(f.$,f.state);assert.equal(f.out.filter(v=>v.text.includes('a'.repeat(64))).length,1);
+});
+test('unrecognized provider metadata cannot be submitted or claim a notice',async()=>{
+ const f=fixture();const fetch=f.$.http.fetch;f.$.http.fetch=async(u,o)=>{const r=await fetch(u,o);const v=JSON.parse(r.text);if(v.notice)v.notice.text=v.notice.text.replace('Agbrio Codex','Agbrio untrusted');return{...r,text:JSON.stringify(v)};};await assert.rejects(()=>tickTaskNotices(f.$,f.state),/AGBRIO_NOTICE_INVALID/);assert.equal(f.out.length,0);assert.equal(f.posts.filter(p=>p.action==='CLAIM').length,0);
+});

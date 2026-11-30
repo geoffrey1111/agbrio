@@ -777,6 +777,7 @@ pub(crate) fn tick(core: &RouterCore) {
     let Ok(_lock) = gate().try_lock() else {
         return;
     };
+    let _ = crate::claude_manager_wake::tick(core);
     let _ = blockers::notice_alerts(core,now(),&crate::watch_notifications::show_patrol);
     let _ = rearm_observed_work(core, now());
     let _ = evaluate(

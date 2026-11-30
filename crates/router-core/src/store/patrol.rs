@@ -1,6 +1,7 @@
 //! Owner-only patrol persistence: a durable intent precedes native submission.
 use super::*;
 pub(super) fn migrate(c: &Connection) -> Result<(), String> {
+    super::claude_manager_wake::migrate(c)?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS patrol_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL,json TEXT NOT NULL);CREATE TABLE IF NOT EXISTS patrol_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL UNIQUE,json TEXT NOT NULL);CREATE TABLE IF NOT EXISTS patrol_alerts(id TEXT PRIMARY KEY,at INTEGER NOT NULL,json TEXT NOT NULL);").map_err(db_error)
 }
 impl RouterStore {
