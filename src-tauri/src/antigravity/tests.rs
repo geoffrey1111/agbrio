@@ -54,6 +54,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
     rpc.request("initialize", json!({"protocolVersion":1}))
         .unwrap();
     let c = Arc::new(Client {
+        host_session:Arc::downgrade(&core.session),
         permission_mode: "ASK".into(),
         rpc,
         epoch: "fixture-epoch".into(),
@@ -395,4 +396,43 @@ fn observed_native_processing_is_exact_reply_scoped_and_does_not_complete_receip
 #[test]fn cached_native_auth_finishes_before_session_consumer_and_missing_method_fails_closed(){
  let dir=tempfile::tempdir().unwrap();let script=dir.path().join("auth.cjs");std::fs::write(&script,r#"let ready=false;require('readline').createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);let result={};if(r.method==='authenticate')ready=true;if(r.method==='session/load'&&!ready)return process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,error:{code:-32000}})+'\n');process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:r.id,result})+'\n');});"#).unwrap();
  let mut cmd=Command::new("node");cmd.arg(script);let rpc=rpc::Rpc::start(cmd,Arc::new(|_|{})).unwrap();let init=json!({"authMethods":[{"id":"oauth-personal"}]});assert!(rpc.request("session/load",json!({})).is_err());authenticate_cached(&rpc,&init).unwrap();assert!(rpc.request("session/load",json!({})).is_ok());assert!(authenticate_cached(&rpc,&json!({"authMethods":[{"id":"unavailable"}]})).is_err());
+}
+
+#[test]
+fn only_enabled_native_agbrio_http_is_forwarded_without_credentials(){
+ assert_eq!(configured_mcp_servers(&json!({})).unwrap(),json!([]));
+ assert_eq!(configured_mcp_servers(&json!({"mcpServers":{"agbrio":{"disabled":true,"serverUrl":"invalid"}}})).unwrap(),json!([]));
+ let servers=configured_mcp_servers(&json!({"mcpServers":{"agbrio":{"serverUrl":"http://127.0.0.1:47114/mcp","headers":{"Authorization":"PRIVATE"}},"other":{"serverUrl":"https://example.com"}}})).unwrap();
+ assert_eq!(servers,json!([{"type":"http","name":"agbrio","url":"http://127.0.0.1:47114/mcp","headers":[]}]));
+ assert!(!servers.to_string().contains("PRIVATE"));
+ assert!(configured_mcp_servers(&json!({"mcpServers":{"agbrio":{"serverUrl":"https://user:secret@example.com/mcp"}}})).is_err());
+}
+
+#[test]
+fn native_manager_notification_queues_behind_original_turn_and_finishes_once(){
+ let(_d,core,_c,key)=fixture();let cwd=core.store.codex_chat_context(&key).unwrap().cwd;
+ let source=uuid::Uuid::new_v4().to_string();core.store.enable_codex_watch(&source,"executor",&cwd,&WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+ let zone=core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"AGY manager","managerId":key})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_string();
+ core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":zone,"revision":1,"threadId":source,"generation":1})).unwrap()).unwrap();
+ let first=uuid::Uuid::new_v4().to_string();send(&core,&key,&first,1,"SEND","slow".into(),Default::default(),false).unwrap();
+ core.store.publish_management_event(&source,1,"executor-turn","QUESTION","ACTION_REQUIRED",Some("exact-question"),now()).unwrap();
+ crate::management_zones::poll(&core.store,&core.session);
+ let rows=core.store.management_codex_deliveries().unwrap();assert_eq!(rows.len(),1);let notice=rows[0].0.id.clone();let reply=rows[0].2.clone().unwrap();
+ assert_eq!(core.store.watch_reply(&reply).unwrap().unwrap().status,"QUEUED");
+ wait(&core,&first,"SENT");wait(&core,&reply,"SENT");core.store.reconcile_management_codex_notice(&notice,&reply).unwrap();
+ assert!(core.store.management_codex_deliveries().unwrap().is_empty());
+ assert_eq!(core.store.watch_replies(&key).unwrap().len(),2);
+}
+
+#[test]
+fn opted_in_agy_patrol_wakes_exact_idle_manager_through_original_guard(){
+ let(_d,core,c,key)=fixture();let cwd=core.store.codex_chat_context(&key).unwrap().cwd;
+ let native=uuid::Uuid::new_v4().to_string();let manager=c.register(&core.store,&native,&cwd,json!({})).unwrap();
+ let zone=core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"AGY patrol","managerId":manager})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_string();
+ crate::patrol::change(&core,serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"revision":0,"enabled":true,"config":{"rootThreadId":manager,"rootZoneId":zone,"zoneIds":[zone],"intervalMinutes":1,"quietMinutes":1}})).unwrap()).unwrap();
+ let(rev,mut document)=core.store.patrol_read().unwrap().unwrap();document["state"]["idleSince"]=json!(now()-120_000);core.store.patrol_save(rev,&document,None).unwrap();
+ crate::patrol::tick(&core);let status=crate::patrol::status(&core).unwrap();
+ let id=status["state"]["wake"]["id"].as_str().expect("AGY patrol must record original wake");wait(&core,id,"SENT");
+ let receipt=core.store.watch_reply(id).unwrap().unwrap();assert_eq!(receipt.thread_id,manager);assert_eq!(receipt.mode,"SEND");
+ crate::patrol::tick(&core);assert_eq!(core.store.watch_replies(&manager).unwrap().len(),1);
 }

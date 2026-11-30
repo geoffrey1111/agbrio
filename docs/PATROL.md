@@ -1,10 +1,10 @@
-# Host-local Codex idle patrol
+# Host-local native manager idle patrol
 
 This optional owner feature checks selected management areas and sends one fixed
-wake instruction to the configured Codex manager. Scheduling, decisions, stop
+wake instruction to the configured Codex or Antigravity manager. Scheduling, decisions, stop
 markers, receipts and notifications run in Host. No Claude API, model call or
 Claude conversation message is used. Claude area-manager state is observed only
-from existing local plugin/native records. Only the awakened Codex turn can use
+from existing local plugin/native records. Only the awakened native manager turn can use
 model quota. Patrol does not dispatch business tasks itself.
 
 ## Configure through the current-user CLI
@@ -14,7 +14,7 @@ locally; do not commit actual conversation or management-area IDs:
 
 ```json
 {
-  "rootThreadId": "<native Codex manager UUID>",
+  "rootThreadId": "<native Codex UUID or antigravity:UUID>",
   "zoneIds": ["<management area UUID>", "<another area UUID>"],
   "intervalMinutes": 30,
   "quietMinutes": 10,
@@ -24,7 +24,7 @@ locally; do not commit actual conversation or management-area IDs:
 
 Root must already manage one selected area. All managers and members are checked,
 including members hidden from the execution-only management view. Current native
-state checks support Codex and locally observed Claude Code. Other providers,
+state checks support Codex, native Antigravity and locally observed Claude Code. Other providers,
 missing conversations, stale/unconfirmed native state or changed membership fail
 closed and are recorded; they never prove idle. This feature does not modify
 area membership, grants, models or permissions.

@@ -1,6 +1,6 @@
 //! Owner-configured idle patrol. All scheduling/decisions are local and deterministic.
 //! No Claude API or message sender is reachable here; the only write is a guarded
-//! normal SEND to the exact configured Codex manager with a durable original ID.
+//! normal SEND to the exact configured Codex or AGY manager with a durable original ID.
 use crate::host_application::RouterCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -46,7 +46,7 @@ fn quiet() -> u32 {
 }
 impl Config {
     fn validate(&self) -> Result<(), String> {
-        if uuid::Uuid::parse_str(&self.root_thread_id).is_err()
+        if uuid::Uuid::parse_str(self.root_thread_id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(&self.root_thread_id)).is_err()
             || self.root_zone_id.as_ref().is_some_and(|id| uuid::Uuid::parse_str(id).is_err() || !self.zone_ids.contains(id))
             || self.zone_ids.is_empty()
             || self.zone_ids.len() > 8
@@ -128,7 +128,7 @@ fn resolve(core: &RouterCore, c: &Config, wake: Option<&Wake>) -> Result<Config,
         let view = core.store.management_zones()?;
         let z = view["zones"].as_array().and_then(|rows| rows.iter().find(|z| z["id"] == *zone_id)).ok_or("PATROL_ZONE_NOT_FOUND")?;
         let manager = &z["manager"];
-        if manager["provider"] != "CODEX" { return Err("PATROL_CODEX_MANAGER_REQUIRED".into()); }
+        if manager["provider"] != "CODEX" && manager["provider"] != "ANTIGRAVITY" { return Err("PATROL_CODEX_MANAGER_REQUIRED".into()); }
         next.root_thread_id = manager["threadId"].as_str().ok_or("PATROL_MANAGER_UNAVAILABLE")?.into();
         if next.root_thread_id != c.root_thread_id && wake.is_some() {
             return Err("PATROL_HANDOVER_EXISTING_WAKE".into());
@@ -332,11 +332,14 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
                 .or(core.store.conversation_message_at(id, cwd)?)
                 .unwrap_or(0);
             (state, s.turn_id, activity)
-        } else if row["provider"] == "CODEX" {
+        } else if row["provider"] == "CODEX" || row["provider"] == "ANTIGRAVITY" {
             if core.session.try_lock().is_err() {
                 return Err("PATROL_BACKEND_BUSY".into());
             }
-            let v = crate::watch_chat::read_value(core, id)?;
+            let v = if row["provider"] == "ANTIGRAVITY" {
+                crate::antigravity::notice_preflight(core,id,false)?;
+                crate::antigravity::state(core,id)?
+            } else { crate::watch_chat::read_value(core, id)? };
             if v["watch"]["generation"] != row["generation"] || v["watch"]["cwd"] != row["cwd"] {
                 return Err("PATROL_MEMBER_CHANGED".into());
             }
@@ -466,12 +469,11 @@ fn alert(
     Ok(false)
 }
 fn send(core: &RouterCore, c: &Config, o: &Observation, id: &str) -> Result<Value, String> {
-    let (mode, turn) = crate::watch_chat::automatic_reply_target(
-        core,
-        &c.root_thread_id,
-        o.root_generation,
-        None,
-    )?;
+    let (mode, turn) = if c.root_thread_id.starts_with(crate::antigravity::PREFIX) {
+        let (watch,mode,turn)=crate::antigravity::notice_preflight(core,&c.root_thread_id,true)?;
+        if watch.generation!=o.root_generation{return Err("PATROL_ROOT_CHANGED_NOT_SENT".into())}
+        (mode,turn)
+    } else { crate::watch_chat::automatic_reply_target(core,&c.root_thread_id,o.root_generation,None)? };
     if mode != "SEND" || turn != o.root_turn {
         return Err("PATROL_ROOT_CHANGED_NOT_SENT".into());
     }
@@ -836,7 +838,7 @@ pub(crate) fn guard(
                         return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
                     }
                 }
-                if s.adapter.as_ref().is_some_and(|a| a.is_turn_active(id)) {
+                if s.adapter.as_ref().is_some_and(|a| a.is_turn_active(id)) || (row["provider"]=="ANTIGRAVITY" && crate::antigravity::active_in(&s.antigravity,id)) {
                     return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
                 }
                 let state = view["zones"]

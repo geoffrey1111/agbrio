@@ -352,6 +352,7 @@ pub(crate) fn management_notice_command(core:&RouterCore,id:&str)->Result<(),Str
  let r=core.store.watch_reply(id)?.ok_or("MANAGEMENT_RECEIPT_INVALID")?;
  if r.status!="QUEUED"{return Ok(());}
  core.store.require_management_intent(id)?;
+ if r.thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::submit_prepared(core,&r);}
  let w=watch(core,&r.thread_id)?;
  let outcome=(||{let mut s=core.session.lock().map_err(|_|"Router session unavailable")?;dispatch(core,&mut s,&w,&r,None,None)})();
  match outcome{Ok(_)=>Ok(()),Err(error)=>{

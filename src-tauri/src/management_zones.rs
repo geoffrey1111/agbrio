@@ -102,6 +102,7 @@ pub(crate) fn replace(core:&RouterCore,request_id:&str,zone_id:&str,expected_rev
             format!("claude_code:{sid}")
         }
         "CODEX" if uuid::Uuid::parse_str(&target.session_id).is_ok()=>target.session_id.clone(),
+        "ANTIGRAVITY" if uuid::Uuid::parse_str(target.session_id.strip_prefix("antigravity:").unwrap_or(&target.session_id)).is_ok()=>format!("antigravity:{}",target.session_id.strip_prefix("antigravity:").unwrap_or(&target.session_id)),
         _=>return Err("MANAGEMENT_MANAGER_UNSUPPORTED".into()),
     };
     change_with_identity(core,&Change{request_id:request_id.into(),action:"APPOINT".into(),zone_id:Some(zone_id.into()),revision:Some(expected_revision),name:None,manager_id:Some(manager_id),thread_id:None,generation:None,from_revision:None,from_zone_id:None,thread_ids:None,report_mode:None,report_target_zone_id:None},Some(&identity))
@@ -127,7 +128,7 @@ pub(crate) fn maintain(core:&RouterCore){
     if std::thread::Builder::new().name("management-notices".into()).spawn(move||{let _reset=Reset;poll(&store,&session);}).is_err(){RUNNING.store(false,Ordering::Release);}
 }
 pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
-    let _=store.sync_management_routes();let _=store.observe_management_passive();
+    let _=store.sync_management_routes();let _=store.observe_management_passive();let _=store.observe_antigravity_notices();
     let Ok(rows)=store.management_codex_deliveries()else{return};if rows.is_empty(){return;}
     static NEXT:AtomicUsize=AtomicUsize::new(0);
     let offset=NEXT.fetch_add(4,Ordering::Relaxed)%rows.len();
@@ -143,7 +144,8 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
             }
             continue;
         }
-        let Ok((watch,mode,turn))=crate::watch_chat::resource_notice_preflight(&core,&s.binding.receiver_sid)else{continue};
+        let preflight=if s.receiver_provider=="ANTIGRAVITY"{crate::antigravity::notice_preflight(&core,&s.binding.receiver_sid,false)}else{crate::watch_chat::resource_notice_preflight(&core,&s.binding.receiver_sid)};
+        let Ok((watch,mode,turn))=preflight else{continue};
         if watch.cwd!=s.binding.receiver_cwd{continue;}
         let id=request_id(&n.id,*attempt);
         let options=serde_json::to_value(crate::watch_chat::ReplyOptions::default()).unwrap_or_default();

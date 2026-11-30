@@ -67,7 +67,7 @@ fn name(value:Option<&str>)->Result<&str,String>{
 }
 fn manager(c:&Connection,id:&str)->Result<(),String>{
     let row=conversation(c,id)?;
-    if matches!(row.provider.as_str(),"PI"|"ANTIGRAVITY"){return Err("MANAGEMENT_MANAGER_UNSUPPORTED".into());}
+    if row.provider=="PI"{return Err("MANAGEMENT_MANAGER_UNSUPPORTED".into());}
     if c.query_row("SELECT EXISTS(SELECT 1 FROM management_members WHERE thread_id=?1)",[id],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err("MANAGEMENT_MANAGER_IS_EXECUTOR".into());}
     Ok(())
 }
@@ -105,7 +105,7 @@ pub(super) fn validate_reply_route(c:&Connection,reply:&str)->Result<(),String>{
         validate_subscription(c,&subscription)?;
         super::management_reminders::validate_native_kind(&kind)?;
         let options:Value=serde_json::from_str(&options).map_err(|_|"MANAGEMENT_RECEIPT_INVALID")?;
-        if subscription.receiver_provider!="CODEX"||fixed!=attempted||status!="UNKNOWN"||!matches!(mode.as_str(),"SEND"|"STEER")||options!=json!({"model":null,"effort":null,"attachments":[]}){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
+        if !matches!(subscription.receiver_provider.as_str(),"CODEX"|"ANTIGRAVITY")||fixed!=attempted||status!="UNKNOWN"||!(if subscription.receiver_provider=="ANTIGRAVITY"{matches!(mode.as_str(),"SEND"|"QUEUE")}else{matches!(mode.as_str(),"SEND"|"STEER")})||options!=json!({"model":null,"effort":null,"attachments":[]}){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
     }Ok(())
 }
 fn rehome_ready(c:&Connection)->Result<(),String>{
@@ -225,7 +225,7 @@ impl RouterStore {
         Ok(row.map(|(id,manager,revision)|{let cwd=manager.as_deref().and_then(|id|conversation(c,id).ok()).map(|r|r.cwd);json!({"zoneId":id,"managerId":manager,"managerCwd":cwd,"revision":revision})}))
     })}
     pub fn management_codex_deliveries(&self)->Result<Vec<(codex_notices::Notice,codex_notices::Subscription,Option<String>,i64)>,String>{self.with_connection(|c|{
-        let mut q=c.prepare("SELECT n.id,a.reply_id,COALESCE(a.attempt,1) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id LEFT JOIN management_codex_attempts a ON a.notice_id=n.id WHERE s.receiver_provider='CODEX' AND s.management_zone_id IS NOT NULL AND ((n.status='READY' AND s.status='ACTIVE') OR n.status='UNKNOWN') AND COALESCE(a.retry_at,0)<=?1 ORDER BY CASE n.kind WHEN 'QUESTION' THEN 0 ELSE 1 END,n.created_at LIMIT 16").map_err(db_error)?;
+        let mut q=c.prepare("SELECT n.id,a.reply_id,COALESCE(a.attempt,1) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id LEFT JOIN management_codex_attempts a ON a.notice_id=n.id WHERE s.receiver_provider IN ('CODEX','ANTIGRAVITY') AND s.management_zone_id IS NOT NULL AND ((n.status='READY' AND s.status='ACTIVE') OR n.status='UNKNOWN') AND COALESCE(a.retry_at,0)<=?1 ORDER BY CASE n.kind WHEN 'QUESTION' THEN 0 ELSE 1 END,n.created_at LIMIT 16").map_err(db_error)?;
         let rows=q.query_map([now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
         rows.into_iter().map(|(id,reply,attempt)|{let n=c.query_row("SELECT * FROM claude_codex_notices WHERE id=?1",[id],codex_notices::notice).map_err(db_error)?;let s=c.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],codex_notices::subscription).map_err(db_error)?;Ok((n,s,reply,attempt))}).collect()
     })}
@@ -234,11 +234,11 @@ impl RouterStore {
         let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
         let n=tx.query_row("SELECT * FROM claude_codex_notices WHERE id=?1",[id],codex_notices::notice).map_err(db_error)?;
         let s=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],codex_notices::subscription).map_err(db_error)?;
-        if s.receiver_provider!="CODEX"||n.status!="READY"{return Ok(false);}validate_subscription(&tx,&s)?;super::management_reminders::validate_native_kind(&n.kind)?;
+        if !matches!(s.receiver_provider.as_str(),"CODEX"|"ANTIGRAVITY")||n.status!="READY"{return Ok(false);}validate_subscription(&tx,&s)?;super::management_reminders::validate_native_kind(&n.kind)?;
         let receiver=conversation(&tx,&s.binding.receiver_sid)?;
         if !receiver.available||now()-receiver.checked_at>30000{return Ok(false);}
-        if intent.thread_id!=s.binding.receiver_sid||intent.cwd!=receiver.cwd||intent.generation!=receiver.generation||intent.text!=n.text||!matches!(intent.mode.as_str(),"SEND"|"STEER")||intent.source_sequence.is_some(){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
-        super::watch_reply::prepare_watch_reply_at(&tx,intent)?;
+        if intent.thread_id!=s.binding.receiver_sid||intent.cwd!=receiver.cwd||intent.generation!=receiver.generation||intent.text!=n.text||!(if s.receiver_provider=="ANTIGRAVITY"{matches!(intent.mode.as_str(),"SEND"|"QUEUE")}else{matches!(intent.mode.as_str(),"SEND"|"STEER")})||intent.source_sequence.is_some(){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
+        super::watch_reply::prepare_watch_reply_queue_at(&tx,intent,s.receiver_provider=="ANTIGRAVITY"&&intent.mode=="QUEUE")?;
         if tx.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE id=?1 AND status='READY'",[id]).map_err(db_error)?!=1{return Ok(false);}
         tx.execute("INSERT INTO management_codex_attempts(notice_id,reply_id) VALUES(?1,?2) ON CONFLICT(notice_id) DO UPDATE SET reply_id=excluded.reply_id",params![id,intent.id]).map_err(db_error)?;
         tx.commit().map_err(db_error)?;Ok(true)
@@ -571,6 +571,41 @@ impl RouterStore {
         s.set_watch_item_removed("WATCH",&claude,true).unwrap();assert!(s.codex_chat_context(&claude).is_err());
     }
     pub(super) fn add(s:&RouterStore,zone:&str,source:&str,revision:i64)->Result<Value,String>{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"ADD","zoneId":zone,"revision":revision,"threadId":source,"generation":1}))}
+    #[test]
+    fn agy_manager_metadata_queue_is_exact_and_handover_never_replays_unknown(){
+        let(_d,s,_,_,source)=fixture();let cwd=s.codex_chat_context(&source).unwrap().cwd;
+        let native=Uuid::new_v4().to_string();let key=format!("antigravity:{native}");
+        s.enable_codex_watch(&key,"AGY manager",&cwd,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+        s.register_managed_conversation(&super::super::managed_conversations::ManagedConversation{thread_id:key.clone(),provider:"ANTIGRAVITY".into(),native_id:native,cwd:cwd.clone(),epoch:"test".into(),configuration:json!({})}).unwrap();
+        let zone=create(&s,"AGY manager",&key);add(&s,&zone,&source,1).unwrap();
+        assert!(add(&s,&zone,&key,2).is_err());
+        s.publish_management_event(&source,1,"working","QUESTION","ACTION_REQUIRED",Some("question"),now()).unwrap();
+        let rows=s.management_codex_deliveries().unwrap();assert_eq!(rows.len(),1);let(n,sub,_,_)=&rows[0];assert_eq!(sub.receiver_provider,"ANTIGRAVITY");
+        let r=super::super::watch_reply::WatchReply{id:Uuid::new_v4().to_string(),thread_id:key.clone(),cwd:cwd.clone(),generation:1,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),text:n.text.clone(),options:json!({"model":null,"effort":null,"attachments":[]}),payload_hash:String::new(),status:"QUEUED".into(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+        assert!(s.claim_management_codex_notice(&n.id,&r).unwrap());
+        assert!(s.management_queued_intent(&n.id,&r.id).unwrap().is_some());
+        let claimed=s.claim_watch_reply(&r.id).unwrap();assert_eq!(claimed.status,"SENDING");
+        assert!(s.management_queued_intent(&n.id,&r.id).unwrap().is_none());
+        s.finish_watch_reply(&r.id,"UNKNOWN",None,Some("TEST_UNKNOWN")).unwrap();
+        s.reconcile_management_codex_notice(&n.id,&r.id).unwrap();
+        assert!(s.management_queued_intent(&n.id,&r.id).unwrap().is_none());
+    }
+    #[test]
+    fn standalone_agy_task_backfills_only_native_sent_and_preserves_unknown(){
+        let(_d,s,claude,_,source)=fixture();let cwd=s.codex_chat_context(&source).unwrap().cwd;
+        let native=Uuid::new_v4().to_string();let key=format!("antigravity:{native}");
+        s.enable_codex_watch(&key,"AGY",&cwd,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+        s.register_managed_conversation(&super::super::managed_conversations::ManagedConversation{thread_id:key.clone(),provider:"ANTIGRAVITY".into(),native_id:native,cwd:cwd.clone(),epoch:"test".into(),configuration:json!({})}).unwrap();
+        let b=codex_notices::Binding{receiver_sid:claude.strip_prefix("claude_code:").unwrap().into(),receiver_cwd:cwd.clone(),thread_id:key.clone(),generation:1,source_cwd:cwd.clone(),anchor_turn:"anchor".into(),mode:"TASK".into(),goal_key:None,expires_at:253402300799000};s.register_codex_notice(&b).unwrap();
+        s.record_codex_watch(&key,1,&codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:None,item_id:None,text:"PRIVATE".into()}).unwrap();
+        let request=Uuid::new_v4().to_string();
+        s.with_connection(|c|{c.execute("INSERT INTO watch_replies(id,thread_id,cwd,generation,mode,text,options_json,payload_hash,status,created_at,updated_at) VALUES(?1,?2,?3,1,'SEND','private','{}','fixture','UNKNOWN',?4,?4)",params![request,key,cwd,now()+10]).map_err(db_error)?;Ok(())}).unwrap();
+        s.observe_antigravity_notices().unwrap();
+        s.with_connection(|c|{assert_eq!(c.query_row("SELECT count(*) FROM claude_codex_notices",[],|r|r.get::<_,i64>(0)).unwrap(),0);c.execute("UPDATE watch_replies SET status='SENT' WHERE id=?1",[&request]).unwrap();Ok(())}).unwrap();
+        s.observe_antigravity_notices().unwrap();s.observe_antigravity_notices().unwrap();
+        s.with_connection(|c|{let rows=c.query_row("SELECT count(*),min(text) FROM claude_codex_notices",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).unwrap();assert_eq!(rows.0,1);assert!(!rows.1.contains("PRIVATE"));c.execute("UPDATE claude_codex_notices SET status='UNKNOWN'",[]).unwrap();Ok(())}).unwrap();
+        s.observe_antigravity_notices().unwrap();assert_eq!(s.pending_codex_native_receipts().unwrap().len(),1);
+    }
     #[test]
     fn agy_passive_result_requires_original_sent_receipt_and_deduplicates() {
         let (_d,s,claude,_,source)=fixture();let zone=create(&s,"AGY notices",&claude);

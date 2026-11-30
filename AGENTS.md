@@ -1,3 +1,14 @@
+# Owner supplement 2026-11-30: AGY managers
+
+Owner permits exact native ANTIGRAVITY conversations as management-area managers,
+fixed metadata notifications through their guarded native ACP queue, and opted-in
+idle patrol wakes under the same stop, hourly, topology and UNKNOWN guards as Codex.
+Do not message Claude or call Claude APIs during this acceptance. Appointment and
+member transfer remain owner CLI/desktop actions; MCP grants cannot self-appoint.
+Forward only the owner's enabled native Agbrio MCP configuration into ACP, using
+native OAuth without extracting credentials. Preserve active sessions; installation
+is deferred to the owner's pinned update command.
+
 ﻿# 2026-11-04 — Owner-selected management areas (Windows task)
 
 Owner requests multiple management areas, Claude Code or Codex managers, one area per executor, and owner UI appointment/atomic transfer without manual subscription churn. This authorizes fixed task metadata notifications to the exact selected manager through the existing Claude plugin or guarded Codex writer; it does not authorize arbitrary result/body relays, business prompt replay, native task interruption, account changes or permission expansion. Preserve original Pi parents and native identities. Owner desktop/PWA operations are revision-bound and idempotent; MCP may read the associations but cannot appoint itself or edit them. Assignment is not authenticated native MCP caller attestation. Keep UNKNOWN native attempts fenced; only an atomically journalled never-admitted metadata intent may continue under the same request ID, with the current route rechecked inside the physical writer claim. Follow the owner’s current release instruction; preserve the unrelated Mac work.

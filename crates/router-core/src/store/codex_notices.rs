@@ -112,6 +112,29 @@ impl RouterStore{
   tx.execute("INSERT INTO claude_codex_subscriptions(id,receiver_sid,receiver_cwd,thread_id,generation,source_cwd,anchor_turn,mode,goal_key,expires_at,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,b.receiver_sid,b.receiver_cwd,b.thread_id,b.generation,b.source_cwd,b.anchor_turn,b.mode,b.goal_key,b.expires_at,now()]).map_err(db_error)?;let result=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&id],subscription).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(result)
  })}
  pub fn codex_notice_sources(&self,thread:Option<&str>)->Result<Vec<Subscription>,String>{self.with_connection(|c|{let mut q=c.prepare("SELECT * FROM claude_codex_subscriptions WHERE status='ACTIVE' AND mode!='PI' AND expires_at>?1 AND (?2 IS NULL OR thread_id=?2) ORDER BY created_at LIMIT 512").map_err(db_error)?;let rows=q.query_map(params![now(),thread],subscription).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)})}
+ /// Native ACP result only; preserves all exact subscription and source guards.
+ pub fn notify_antigravity_event(&self,thread:&str,generation:i64,turn:&str,kind:&str,state:&str,request:Option<&str>,at:i64)->Result<(),String>{self.with_connection(|c|{
+  let w=codex_watch::chat_context(c,thread)?;
+  let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM managed_conversations WHERE thread_id=?1 AND provider='ANTIGRAVITY' AND cwd=?2)",params![thread,w.cwd],|r|r.get(0)).map_err(db_error)?;
+  if !valid||!w.enabled||w.generation!=generation{return Err("CLAUDE_NOTICE_SOURCE_CHANGED".into());}
+  let mut q=c.prepare("SELECT * FROM claude_codex_subscriptions WHERE thread_id=?1 AND generation=?2 AND status='ACTIVE' AND expires_at>?3 AND created_at<=?4").map_err(db_error)?;
+  let rows=q.query_map(params![thread,generation,now(),at],subscription).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
+  for sub in rows{if sub.binding.source_cwd!=w.cwd{continue;}
+   if sub.management_zone_id.is_some(){super::management_zones::validate_subscription(c,&sub)?;}else{require_binding(c,&sub.binding)?;}
+   if sub.binding.mode!="TASK"&&sub.binding.anchor_turn!=turn{continue;}
+   enqueue(c,&sub,turn,kind,state,request,at)?;
+   if kind=="TURN_RESULT" && sub.binding.mode=="TURN" {c.execute("UPDATE claude_codex_subscriptions SET status='DONE' WHERE id=?1",[&sub.id]).map_err(db_error)?;}
+  }Ok(())
+ })}
+ /// Recover only a proven original ACP terminal receipt. UNKNOWN is never completion.
+ pub fn observe_antigravity_notices(&self)->Result<(),String>{
+  let rows=self.with_connection(|c|{
+   let mut q=c.prepare("SELECT w.thread_id,w.generation,w.snapshot_json,r.id,r.updated_at FROM codex_watches w JOIN managed_conversations m ON m.thread_id=w.thread_id AND m.cwd=w.cwd AND m.provider='ANTIGRAVITY' JOIN watch_replies r ON r.thread_id=w.thread_id AND r.generation=w.generation AND r.status='SENT' WHERE w.enabled=1 AND EXISTS(SELECT 1 FROM claude_codex_subscriptions s WHERE s.thread_id=w.thread_id AND s.generation=w.generation AND s.status='ACTIVE' AND s.expires_at>?1 AND s.created_at<=r.updated_at) AND r.rowid=(SELECT x.rowid FROM watch_replies x WHERE x.thread_id=w.thread_id AND x.generation=w.generation ORDER BY x.updated_at DESC,x.rowid DESC LIMIT 1) LIMIT 128").map_err(db_error)?;
+   let rows=q.query_map([now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
+  })?;
+  for(thread,generation,snapshot,id,at)in rows{let v:Value=serde_json::from_str(&snapshot).map_err(|_|"CLAUDE_NOTICE_SOURCE_CHANGED")?;let state=v["state"].as_str().unwrap_or("");if matches!(state,"RESULT_READY"|"INTERRUPTED"){self.notify_antigravity_event(&thread,generation,&format!("managed:acp-agent:{id}"),"TURN_RESULT",state,None,at)?;}}
+  Ok(())
+ }
  pub fn observe_codex_notices(&self,thread:&str,generation:i64,cwd:&str,turn:&str,turn_state:&str,goal_key:Option<&str>,goal_state:Option<&str>,questions:&[Question])->Result<(),String>{self.with_connection(|c|{
   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;let w=super::codex_watch::chat_context(&tx,thread)?;if !w.enabled||w.generation!=generation||w.cwd!=cwd{return Err("CLAUDE_NOTICE_SOURCE_CHANGED".into());}
   let mut q=tx.prepare("SELECT * FROM claude_codex_subscriptions WHERE thread_id=?1 AND status='ACTIVE' AND expires_at>?2").map_err(db_error)?;let sources=q.query_map(params![thread,now()],subscription).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
@@ -159,8 +182,12 @@ impl RouterStore{
   }Ok(())
  }
  pub fn undelivered_manager_questions(&self)->Result<Vec<Value>,String>{self.with_connection(|c|{
- let mut q=c.prepare("SELECT n.id,s.thread_id,s.receiver_sid,n.request_id,n.question_summary,n.created_at,n.status,s.management_zone_id,n.verified_at,COALESCE((SELECT w.label FROM codex_watches w WHERE w.thread_id=s.thread_id),s.thread_id) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.status='ACTIVE' AND s.receiver_provider='CLAUDE_CODE' AND s.management_zone_id IS NOT NULL AND n.kind IN ('QUESTION','PI_QUESTION') AND n.status IN ('READY','BACKLOG','UNKNOWN') AND (n.verified_at>?1 OR n.status IN ('BACKLOG','UNKNOWN')) ORDER BY n.created_at LIMIT 128").map_err(db_error)?;
- let rows=q.query_map([now()-3*60*1000],|r|Ok(serde_json::json!({"noticeId":r.get::<_,String>(0)?,"threadId":r.get::<_,String>(1)?,"receiverId":format!("claude_code:{}",r.get::<_,String>(2)?),"requestId":r.get::<_,Option<String>>(3)?,"summary":r.get::<_,Option<String>>(4)?,"createdAt":r.get::<_,i64>(5)?,"status":r.get::<_,String>(6)?,"zoneId":r.get::<_,String>(7)?,"verifiedAt":r.get::<_,Option<i64>>(8)?,"threadLabel":r.get::<_,String>(9)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
+ let mut q=c.prepare("SELECT n.id,s.thread_id,s.receiver_sid,n.request_id,n.question_summary,n.created_at,n.status,s.management_zone_id,n.verified_at,COALESCE((SELECT w.label FROM codex_watches w WHERE w.thread_id=s.thread_id),s.thread_id),s.receiver_provider FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.status='ACTIVE' AND s.receiver_provider IN ('CLAUDE_CODE','ANTIGRAVITY') AND s.management_zone_id IS NOT NULL AND n.kind IN ('QUESTION','PI_QUESTION') AND n.status IN ('READY','BACKLOG','UNKNOWN') AND (n.verified_at>?1 OR n.status IN ('BACKLOG','UNKNOWN')) ORDER BY n.created_at LIMIT 128").map_err(db_error)?;
+ let rows=q.query_map([now()-3*60*1000],|r|Ok(serde_json::json!({"noticeId":r.get::<_,String>(0)?,"threadId":r.get::<_,String>(1)?,"receiverId":if r.get::<_,String>(10)?=="CLAUDE_CODE"{format!("claude_code:{}",r.get::<_,String>(2)?)}else{r.get::<_,String>(2)?},"requestId":r.get::<_,Option<String>>(3)?,"summary":r.get::<_,Option<String>>(4)?,"createdAt":r.get::<_,i64>(5)?,"status":r.get::<_,String>(6)?,"zoneId":r.get::<_,String>(7)?,"verifiedAt":r.get::<_,Option<i64>>(8)?,"threadLabel":r.get::<_,String>(9)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
+ })}
+ pub fn undelivered_agy_manager_events(&self)->Result<Vec<Value>,String>{self.with_connection(|c|{
+  let mut q=c.prepare("SELECT n.id,s.thread_id,s.receiver_sid,n.created_at,n.status,s.management_zone_id,n.kind FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.status='ACTIVE' AND s.receiver_provider='ANTIGRAVITY' AND s.management_zone_id IS NOT NULL AND n.kind NOT IN ('QUESTION','PI_QUESTION') AND n.status IN ('READY','BACKLOG','UNKNOWN') ORDER BY n.created_at LIMIT 128").map_err(db_error)?;
+  let rows=q.query_map([],|r|Ok(serde_json::json!({"noticeId":r.get::<_,String>(0)?,"threadId":r.get::<_,String>(1)?,"threadLabel":r.get::<_,String>(1)?,"receiverId":r.get::<_,String>(2)?,"createdAt":r.get::<_,i64>(3)?,"status":r.get::<_,String>(4)?,"zoneId":r.get::<_,String>(5)?,"summary":format!("{} 通知尚未确认送达，请核对原对话",r.get::<_,String>(6)?)}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
  })}
  pub fn reconcile_answered_notice_question(&self,thread:&str,generation:i64,request:&str)->Result<(),String>{self.with_connection(|c|{
  let w=codex_watch::chat_context(c,thread)?;if !w.enabled||w.generation!=generation{return Err("CLAUDE_NOTICE_SOURCE_CHANGED".into())}

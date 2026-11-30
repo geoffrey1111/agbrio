@@ -17,8 +17,9 @@ https://antigravity.google/docs/faq .
 
 ## Shared lifecycle and identity
 
-One lazy `agy acp --stdio --disable-telemetry` connection serves all watched
-sessions. No process is started per page or poll. Resolve the installed native
+One lazy `agy acp --stdio --disable-telemetry --process-per-session` front
+connection routes native per-session workers. The official HTTP MCP path requires
+this flag; it is not a second model invocation. No process is started per page or poll. Resolve the installed native
 executable through an explicit exact path or the owner's installation PATH;
 never download or authenticate while discovering conversations.
 
@@ -47,7 +48,7 @@ turn tokens are labelled adapter observations, not native message/turn IDs.
 | Stop | Exact adapter control token -> session/cancel | Request receipt is not completion confirmation |
 | Native tool permission | session/request_permission -> offered once/reject option | No persistent grant, autoapproval or permission bypass |
 | Disconnect | Durable UNKNOWN receipt | No retry, new ID, copied prompt or takeover |
-| Management | Existing Codex/Claude manager may add a watched agy executor | No automatic membership edits; agy is not a native management-notice receiver |
+| Management | Native AGY may be an owner-appointed manager or executor | Fixed metadata uses guarded SEND/QUEUE; owner CLI/desktop controls appointments and transfers |
 
 Native subagent graphs, arbitrary artifacts, persistent permission changes,
 Desktop coexistence and mid-turn steering are not advertised as available.
@@ -176,3 +177,23 @@ antigravity_quota_read; paired phones use the authenticated GET
 /v1/mobile/antigravity-quota route. A failed refresh is labelled as stale and
 never turns old data into a fresh reading. AGY running follow-ups remain QUEUE;
 this quota addition does not add native steering support.
+
+## ACP MCP connection and management automation
+
+Before `session/new` and exact `session/load`, Agbrio forwards the enabled
+`agbrio` HTTP endpoint from the native `.gemini/config/mcp_config.json` as ACP
+`mcpServers`. The official native per-session worker resolves its existing OAuth.
+Agbrio does not copy token files or Authorization headers. A missing/disabled
+entry stays absent. Finish `agy mcp` authentication in native AGY if required;
+permissions and native denials remain visible and are not silently approved.
+See https://antigravity.google/docs/ide/extensions/acp/ and
+https://agentclientprotocol.com/protocol/v1/session-setup .
+
+AGY can read and send reviewed messages with its existing MCP grant. Management
+appointment and cross-area transfer intentionally use the current-user owner CLI,
+not a new self-appointing MCP permission. See [management areas](MANAGEMENT_AREAS.md)
+for exact commands. Native full access does not grant extra Agbrio MCP scopes.
+
+Native confirmed terminal results also reach standalone `codex_wait` TASK/TURN
+subscriptions. Recovery uses the original SENT receipt with exact generation,
+project and current subscription; no UNKNOWN is declared completed or replayed.

@@ -89,6 +89,7 @@ struct Permission {
     attempted: bool,
 }
 struct Client {
+    host_session: Weak<Mutex<crate::host_application::Session>>,
     permission_mode: String,
     rpc: Arc<rpc::Rpc>,
     epoch: String,
@@ -260,7 +261,7 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     let store = Arc::downgrade(&core.store);
     let permission_mode = core.store.antigravity_permission_mode()?;
     let mut cmd = Command::new(executable()?);
-    cmd.args(["acp", "--stdio", "--disable-telemetry"]);
+    cmd.args(["acp", "--stdio", "--disable-telemetry", "--process-per-session"]);
     configure_permissions(&mut cmd,&permission_mode)?;
     let rpc = rpc::Rpc::start(
         cmd,
@@ -277,6 +278,7 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     }
     authenticate_cached(&rpc, &init)?;
     let c = Arc::new(Client {
+        host_session:Arc::downgrade(&core.session),
         permission_mode,
         rpc,
         epoch: uuid::Uuid::new_v4().to_string(),
@@ -301,7 +303,8 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
 }
 // Initialize alone does not resolve native cached auth. AGY's first auth pass
 // may skip MCP reload before the account is ready; finish it before session
-// initialization so that the native session consumer can load configured MCPs.
+// initialization. Explicit mcpServers plus native per-session workers below
+// are also required; authentication alone does not reload the skipped plugin.
 // Native agy retains all credentials and handles its configured MCP OAuth.
 fn authenticate_cached(rpc:&rpc::Rpc, init:&Value)->Result<(),String>{
     let Some(methods)=init["authMethods"].as_array().filter(|m|!m.is_empty()) else{return Ok(());};
@@ -309,6 +312,24 @@ fn authenticate_cached(rpc:&rpc::Rpc, init:&Value)->Result<(),String>{
     if !methods.iter().any(|m|m["id"]==selected){return Err("ANTIGRAVITY_NATIVE_AUTH_METHOD_UNAVAILABLE".into());}
     rpc.request("authenticate",json!({"methodId":selected})).map_err(|_|"ANTIGRAVITY_NATIVE_LOGIN_REQUIRED")?;
     Ok(())
+}
+// Forward only the enabled native Agbrio endpoint. Native AGY owns OAuth;
+// neither credential stores nor configured authorization headers are copied.
+fn native_mcp_servers() -> Result<Value,String> {
+    let home=std::env::var_os("USERPROFILE").or_else(||std::env::var_os("HOME"))
+        .ok_or("ANTIGRAVITY_NATIVE_CONFIG_UNAVAILABLE")?;
+    let path=std::path::PathBuf::from(home).join(".gemini/config/mcp_config.json");
+    let bytes=match std::fs::read(path){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(json!([])),Err(_)=>return Err("ANTIGRAVITY_NATIVE_CONFIG_UNAVAILABLE".into())};
+    let config:Value=serde_json::from_slice(&bytes).map_err(|_|"ANTIGRAVITY_NATIVE_CONFIG_INVALID")?;
+    configured_mcp_servers(&config)
+}
+fn configured_mcp_servers(config:&Value)->Result<Value,String>{
+    let Some(entry)=config.pointer("/mcpServers/agbrio").filter(|e|e.is_object()) else{return Ok(json!([]))};
+    if entry["disabled"]==true{return Ok(json!([]))}
+    let url=entry["serverUrl"].as_str().or_else(||entry["url"].as_str()).ok_or("ANTIGRAVITY_AGBRIO_MCP_HTTP_REQUIRED")?;
+    let parsed=url::Url::parse(url).map_err(|_|"ANTIGRAVITY_AGBRIO_MCP_ENDPOINT_INVALID")?;
+    if !matches!(parsed.scheme(),"http"|"https") || !parsed.username().is_empty() || parsed.password().is_some() || parsed.query().is_some() || parsed.fragment().is_some(){return Err("ANTIGRAVITY_AGBRIO_MCP_ENDPOINT_INVALID".into())}
+    Ok(json!([{"type":"http","name":"agbrio","url":url,"headers":[]}]))
 }
 // Native configuration is the only model identity source; never infer from text.
 fn runtime_configuration(config: &Value) -> Option<Value> {
@@ -409,7 +430,7 @@ impl Client {
             .replay = Some(Vec::new());
         let loaded = self.rpc.request(
             "session/load",
-            json!({"sessionId":meta.native_id,"cwd":meta.cwd,"mcpServers":[]}),
+            json!({"sessionId":meta.native_id,"cwd":meta.cwd,"mcpServers":native_mcp_servers()?}),
         );
         if loaded.is_err() {
             self.sessions
@@ -534,7 +555,7 @@ impl Client {
                     .unwrap_or_default();
                 if let Ok(mut p) = self.permissions.lock() {
                     p.insert(
-                        id,
+                        id.clone(),
                         Permission {
                             native: event["id"].clone(),
                             session: sid.into(),
@@ -545,6 +566,7 @@ impl Client {
                     );
                 }
                 let _ = self.snapshot(store, sid, "ACTION_REQUIRED");
+                let _=store.notify_antigravity_event(&key,w.generation,w.snapshot.turn_id.as_deref().unwrap_or(""),"QUESTION","ACTION_REQUIRED",Some(&id),now());
             }
             return;
         }
@@ -819,7 +841,7 @@ pub(crate) fn create_empty_for(
     let c = client(core)?;
     let created = c
         .rpc
-        .request("session/new", json!({"cwd":directory,"mcpServers":[]}))?;
+        .request("session/new", json!({"cwd":directory,"mcpServers":native_mcp_servers()?}))?;
     let sid = created["sessionId"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 256)
@@ -985,6 +1007,15 @@ pub(crate) fn send(
     pump(core.store.clone(), c, sid);
     Ok(json!(core.store.watch_reply(&input.id)?))
 }
+pub(crate) fn notice_preflight(core:&RouterCore,key:&str,idle_only:bool)->Result<(router_core::store::codex_watch::CodexWatch,String,Option<String>),String>{
+ let c=client(core)?;let sid=c.ensure(core,key)?;let view=state(core,key)?;
+ if view["requests"].as_array().is_some_and(|v|!v.is_empty()){return Err("ANTIGRAVITY_PERMISSION_PENDING".into());}
+ let busy=c.sessions.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?.get(&sid).is_none_or(|l|l.active.is_some());
+ if idle_only&&busy{return Err("PATROL_ROOT_CHANGED_NOT_SENT".into());}
+ let w=core.store.codex_chat_context(key)?;core.store.record_codex_watch(key,w.generation,&w.snapshot)?;let w=core.store.codex_chat_context(key)?;let turn=w.snapshot.turn_id.clone();Ok((w,if busy{"QUEUE"}else{"SEND"}.into(),turn))
+}
+pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>{let c=client(core)?;let sid=c.ensure(core,&r.thread_id)?;pump(core.store.clone(),c,sid);Ok(())}
+pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.active.is_some())))).unwrap_or(false)}
 pub(crate) fn dispatch_queue(core: &RouterCore) {
     let Ok(rows) = core.store.queued_watch_replies() else {
         return;
@@ -1024,6 +1055,7 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
             return Err("ANTIGRAVITY_NATIVE_BUSY_OR_PERMISSION_PENDING".into());
         }
         store.authorize_managed_reply(&r.id, &key)?;
+        if let Some(session)=c.host_session.upgrade(){let core=RouterCore{store:store.clone(),session:session.clone()};let locked=session.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;crate::patrol::guard(&core,&r,&locked)?;}else{return Err("ANTIGRAVITY_SERVICE_UNAVAILABLE".into());}
         let options = serde_json::from_value::<ReplyOptions>(r.options.clone())
             .map_err(|_| "REPLY_OPTIONS_INVALID")?;
         let _cache = crate::attachment_cache::guard()?;
@@ -1110,10 +1142,9 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
             }
         }
         let _ = c.snapshot(&store, &sid, outcome);
-        if outcome != "UNKNOWN" {
-            let _ = store.publish_management_event(&key,generation,&format!("managed:acp-agent:{id}"),"TURN_RESULT",outcome,None,now());
-            pump(store, c, sid);
-        }
+        let kind=if outcome=="UNKNOWN"{"TURN_FAILURE"}else{"TURN_RESULT"};
+        let _ = store.notify_antigravity_event(&key,generation,&format!("managed:acp-agent:{id}"),kind,outcome,None,now());
+        if outcome != "UNKNOWN" { pump(store, c, sid); }
     });
 }
 pub(crate) fn validate_response(
@@ -1279,6 +1310,7 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
                 .lock()
                 .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
                 .remove(&request_id);
+            let _ = core.store.reconcile_answered_notice_question(&key,w.generation,&request_id);
             let _ = c.snapshot(&core.store, &sid, "RUNNING");
             Ok(json!({"accepted":true,"nativeCompletionConfirmed":false}))
         }
