@@ -139,7 +139,7 @@ pub(super) async fn token(State(state):State<MobileHttpState>,headers:HeaderMap,
  if input.grant_type=="refresh_token"{
   let audience=if input.resource.is_empty(){resource(&state)}else{canonical_resource(&state,&input.resource)};
   let result=if audience!=resource(&state){Err("ASSISTANT_OAUTH_INVALID_GRANT".into())}else{state.core.store.refresh_assistant_oauth_tokens(&input.refresh_token,&input.client_id,&audience,input.scope.as_deref())};
-  return Ok(match result{Ok(pair)=>oauth_token_response(serde_json::json!({"access_token":pair.access_token,"refresh_token":pair.refresh_token,"token_type":"Bearer","expires_in":(pair.expires_at/1000-clock() as i64).max(0),"scope":pair.scope})),Err(_)=>{let mut r=oauth_token_response(serde_json::json!({"error":"invalid_grant"}));*r.status_mut()=StatusCode::BAD_REQUEST;r}});
+  return Ok(match result{Ok(pair)=>oauth_token_response(serde_json::json!({"access_token":pair.access_token,"refresh_token":pair.refresh_token,"token_type":"Bearer","expires_in":(pair.expires_at/1000-clock() as i64).max(0),"scope":pair.scope})),Err(code)=>oauth_refresh_error(&code)});
  }
  let requested=canonical_resource(&state,&input.resource);
  let code=auth.codes.get(&digest(&input.code)).ok_or_else(bad)?;
@@ -157,6 +157,21 @@ pub(super) async fn token(State(state):State<MobileHttpState>,headers:HeaderMap,
  auth.codes.remove(&digest(&input.code));
  Ok(oauth_token_response(result))
 }
+// Only known credential failures ask a client to abandon its cached login.
+// Persistence/service failures retain credentials and remain retryable.
+fn auth_unavailable()->Response{
+ let mut response=(StatusCode::SERVICE_UNAVAILABLE,Json(serde_json::json!({"error":"temporarily_unavailable"}))).into_response();
+ response.headers_mut().insert("retry-after",HeaderValue::from_static("1"));
+ response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));response
+}
+fn oauth_refresh_error(code:&str)->Response{
+ let error=match code{
+  "ASSISTANT_OAUTH_INVALID_GRANT"|"ASSISTANT_OAUTH_REFRESH_REPLAY"|"ASSISTANT_GRANT_REVOKED_OR_EXPIRED"|"ASSISTANT_GRANT_UNAVAILABLE"|"ASSISTANT_BRIDGE_CHANGED_OR_REMOVED"=>"invalid_grant",
+  "ASSISTANT_OAUTH_SCOPE_INVALID"=>"invalid_scope",
+  _=>return auth_unavailable(),
+ };
+ let mut response=oauth_token_response(serde_json::json!({"error":error}));*response.status_mut()=StatusCode::BAD_REQUEST;response
+}
 fn oauth_token_response(value:serde_json::Value)->Response{
  let mut response=Json(value).into_response();
  response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));response.headers_mut().insert("pragma",HeaderValue::from_static("no-cache"));response
@@ -171,7 +186,7 @@ async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json:
  let local=resource_boundary(&headers,state)?;
  let credential=headers.get("authorization").and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).unwrap_or("");
  let grant=match state.core.store.authenticate_assistant(credential,&resource(&state)){
-    Ok(g)=>g,Err(_)=>{let mut response=(StatusCode::UNAUTHORIZED,Json(serde_json::json!({"error":"invalid_token"}))).into_response();response.headers_mut().insert("www-authenticate",format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{INSTANCE_SCOPE}\"",if local{local_origin(state)}else{state.config.allowed_origin.clone()}).parse().map_err(|_|bad())?);return Ok(response);}
+    Ok(g)=>g,Err(code) if !matches!(code.as_str(),"ASSISTANT_UNAUTHORIZED"|"ASSISTANT_GRANT_REVOKED_OR_EXPIRED"|"ASSISTANT_GRANT_UNAVAILABLE"|"ASSISTANT_BRIDGE_CHANGED_OR_REMOVED")=>return Ok(auth_unavailable()),Err(_)=>{let mut response=(StatusCode::UNAUTHORIZED,Json(serde_json::json!({"error":"invalid_token"}))).into_response();response.headers_mut().insert("www-authenticate",format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{INSTANCE_SCOPE}\"",if local{local_origin(state)}else{state.config.allowed_origin.clone()}).parse().map_err(|_|bad())?);return Ok(response);}
  };
  state.assistant_discovery.authorized(trace);
  if let Some(v)=headers.get("mcp-protocol-version"){if !matches!(v.to_str().ok(),Some("2026-07-28"|"2025-11-25"|"2025-06-18"|"2025-03-26")){return Err(bad());}}

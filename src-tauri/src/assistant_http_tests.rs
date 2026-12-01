@@ -628,3 +628,13 @@ fn reviewed_created_chat_can_join_exact_zone_without_grant_or_native_task_change
   handle.shutdown.send(()).unwrap();handle.task.await.unwrap();
  });
 }
+
+#[test]fn oauth_transient_store_failure_never_requests_reauthentication(){
+ let response=oauth_refresh_error("Router persistence error: database is locked");
+ assert_eq!(response.status(),StatusCode::SERVICE_UNAVAILABLE);
+ assert_eq!(response.headers()["retry-after"],"1");
+ assert!(!response.headers().contains_key("www-authenticate"));
+ for code in ["ASSISTANT_OAUTH_INVALID_GRANT","ASSISTANT_OAUTH_REFRESH_REPLAY","ASSISTANT_GRANT_REVOKED_OR_EXPIRED"]{
+  assert_eq!(oauth_refresh_error(code).status(),StatusCode::BAD_REQUEST);
+ }
+}

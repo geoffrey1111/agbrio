@@ -84,7 +84,7 @@ fn grant(c: &Connection, id: &str) -> Result<AssistantGrant, String> {
             Ok(AssistantGrant { id:r.get(0)?,workstream_id:r.get::<_,Option<String>>(1)?.unwrap_or_default(),source_role:r.get(2)?,binding_revision:r.get(3)?,label:r.get(4)?,
                 rules: serde_json::from_str(&rules).map_err(|e|rusqlite::Error::FromSqlConversionFailure(5,rusqlite::types::Type::Text,Box::new(e)))?,
                 created_at:r.get(6)?,expires_at:r.get(7)?,revoked_at:r.get(8)?,scope:r.get(9)?,approval_mode:r.get(10)? })
-        }).map_err(|_| "ASSISTANT_GRANT_UNAVAILABLE".to_string())?;
+        }).optional().map_err(db_error)?.ok_or("ASSISTANT_GRANT_UNAVAILABLE")?;
     // The serialized version is the immutable grant ID, not an editable label.
     g.rules.shrink_to_fit(); Ok(g)
 }
@@ -157,7 +157,7 @@ impl RouterStore {
     pub fn authenticate_assistant(&self,token:&str,resource:&str)->Result<AssistantGrant,String>{self.with_connection(|c|{
         if token.len()!=64{return Err("ASSISTANT_UNAUTHORIZED".into());}
         let gid:String=c.query_row("SELECT grant_id FROM assistant_access WHERE token_hash=?1 AND resource=?2 AND expires_at>?3",
-            params![format!("{:x}",Sha256::digest(token.as_bytes())),resource,now()],|r|r.get(0)).map_err(|_|"ASSISTANT_UNAUTHORIZED".to_string())?;
+            params![format!("{:x}",Sha256::digest(token.as_bytes())),resource,now()],|r|r.get(0)).optional().map_err(db_error)?.ok_or("ASSISTANT_UNAUTHORIZED")?;
         active(c,&gid)
     })}
     pub fn register_assistant_draft(&self,gid:&str,hid:&str,observation:&str)->Result<(),String>{self.register_assistant_draft_request(gid,hid,observation,None,None)}
@@ -291,5 +291,18 @@ impl RouterStore {
   bounded(&input.label,80)?;
   if input.expires_at<=now()||input.expires_at>now()+90*86_400_000{return Err("ASSISTANT_GRANT_INVALID".into());}
   self.with_connection(|c|{let gid=id();c.execute("INSERT INTO assistant_grants(id,workstream_id,source_role,binding_revision,label,brief_json,created_at,expires_at,revoked_at,scope,approval_mode) VALUES(?1,NULL,'BOTH',0,?2,'[]',?3,?4,NULL,'INSTANCE','CONVERSATION_REVIEW')",params![gid,input.label,now(),input.expires_at]).map_err(db_error)?;grant(c,&gid)})
+ }
+}
+
+#[cfg(test)]
+mod authentication_failure_regression {
+ use super::*;
+ #[test]
+ fn persistence_failure_is_not_reported_as_an_invalid_credential() {
+  let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("router.db")).unwrap();
+  let token="a".repeat(64);
+  assert_eq!(s.authenticate_assistant(&token,"https://fixture.invalid/mcp").unwrap_err(),"ASSISTANT_UNAUTHORIZED");
+  s.with_connection(|c|c.execute_batch("DROP TABLE assistant_access").map_err(db_error)).unwrap();
+  assert!(s.authenticate_assistant(&token,"https://fixture.invalid/mcp").unwrap_err().starts_with("Router persistence error:"));
  }
 }

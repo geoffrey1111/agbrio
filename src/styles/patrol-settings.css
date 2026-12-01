@@ -12,7 +12,7 @@
 .patrol-field select,.patrol-field input{min-height:44px;width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--v7-line-strong);border-radius:10px;padding:8px 12px;background:var(--v7-surface);color:inherit;font:inherit;font-size:16px}
 .patrol-status{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;font-variant-numeric:tabular-nums}
 .patrol-status dt{color:var(--v7-ink-2)}.patrol-status dd{margin:0}
-.patrol-settings footer{position:sticky;bottom:0;background:var(--v7-surface);padding:12px 0}
+.patrol-settings footer{position:static;background:var(--v7-surface);padding:12px 0}
 .patrol-settings summary{cursor:pointer;min-height:44px;align-content:center}
 .patrol-settings :is(button,input,select,summary):focus-visible{outline:2px solid var(--v7-accent);outline-offset:3px}
 @media(max-width:520px){.patrol-status{grid-template-columns:1fr;gap:4px}.patrol-status dd{margin-bottom:8px}}

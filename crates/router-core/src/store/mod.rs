@@ -816,9 +816,10 @@ impl RouterStore {
         role_bridge::migrate(&mut connection, &path)?;
         endpoint_claims::migrate(&mut connection, &path)?;
         claude_code::migrate(&mut connection, &path)?;
-        // Every native event prunes its own bounded dedupe window. Old publisher
-        // instances remain evidence; never scan their entire journal per heartbeat.
-        connection.execute_batch("CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON claude_event_journal(session_id,instance_id,sequence);
+        // Indexed latest-receipt lookup and daily journal maintenance share the store.
+        // Retain old publisher instances as evidence; event intake never prunes.
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS watch_replies_latest_generation ON watch_replies(thread_id,generation,updated_at);
+CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON claude_event_journal(session_id,instance_id,sequence);
             CREATE TABLE IF NOT EXISTS claude_journal_maintenance(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_run_at INTEGER NOT NULL)").map_err(db_error)?;
         claude_manual::migrate(&mut connection)?;
         assistant_actions::migrate(&mut connection)?;

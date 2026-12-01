@@ -1,4 +1,5 @@
 //! Durable, bounded, metadata-only native notifications. No provider write here.
+const AGY_NOTICE_BACKFILL_SQL: &str = "SELECT w.thread_id,w.generation,w.snapshot_json,r.id,r.updated_at FROM codex_watches w JOIN managed_conversations m ON m.thread_id=w.thread_id AND m.cwd=w.cwd AND m.provider='ANTIGRAVITY' JOIN watch_replies r ON r.rowid=(SELECT x.rowid FROM watch_replies x WHERE x.thread_id=w.thread_id AND x.generation=w.generation ORDER BY x.updated_at DESC,x.rowid DESC LIMIT 1) AND r.status='SENT' WHERE w.enabled=1 AND EXISTS(SELECT 1 FROM claude_codex_subscriptions s WHERE s.thread_id=w.thread_id AND s.generation=w.generation AND s.status='ACTIVE' AND s.expires_at>?1 AND s.created_at<=r.updated_at) LIMIT 128";
 use super::*;
 use serde::Deserialize;
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -129,7 +130,7 @@ impl RouterStore{
  /// Recover only a proven original ACP terminal receipt. UNKNOWN is never completion.
  pub fn observe_antigravity_notices(&self)->Result<(),String>{
   let rows=self.with_connection(|c|{
-   let mut q=c.prepare("SELECT w.thread_id,w.generation,w.snapshot_json,r.id,r.updated_at FROM codex_watches w JOIN managed_conversations m ON m.thread_id=w.thread_id AND m.cwd=w.cwd AND m.provider='ANTIGRAVITY' JOIN watch_replies r ON r.thread_id=w.thread_id AND r.generation=w.generation AND r.status='SENT' WHERE w.enabled=1 AND EXISTS(SELECT 1 FROM claude_codex_subscriptions s WHERE s.thread_id=w.thread_id AND s.generation=w.generation AND s.status='ACTIVE' AND s.expires_at>?1 AND s.created_at<=r.updated_at) AND r.rowid=(SELECT x.rowid FROM watch_replies x WHERE x.thread_id=w.thread_id AND x.generation=w.generation ORDER BY x.updated_at DESC,x.rowid DESC LIMIT 1) LIMIT 128").map_err(db_error)?;
+   let mut q=c.prepare(AGY_NOTICE_BACKFILL_SQL).map_err(db_error)?;
    let rows=q.query_map([now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,i64>(4)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
   })?;
   for(thread,generation,snapshot,id,at)in rows{let v:Value=serde_json::from_str(&snapshot).map_err(|_|"CLAUDE_NOTICE_SOURCE_CHANGED")?;let state=v["state"].as_str().unwrap_or("");if matches!(state,"RESULT_READY"|"INTERRUPTED"){self.notify_antigravity_event(&thread,generation,&format!("managed:acp-agent:{id}"),"TURN_RESULT",state,None,at)?;}}
@@ -384,4 +385,20 @@ impl RouterStore{
   }
  }
 
+}
+
+#[cfg(test)]
+mod backfill_query_regression {
+ use super::*;
+ #[test]
+ fn latest_receipt_uses_index_without_scanning_reply_history_after_reopen() {
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("router.db");
+  drop(RouterStore::open_at(&path).unwrap());let s=RouterStore::open_at(&path).unwrap();
+  s.with_connection(|c|{
+   let mut q=c.prepare(&format!("EXPLAIN QUERY PLAN {AGY_NOTICE_BACKFILL_SQL}")).unwrap();
+   let plans=q.query_map([now()],|r|r.get::<_,String>(3)).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+   assert!(plans.iter().any(|p|p.contains("watch_replies_latest_generation")),"{plans:?}");
+   assert!(!plans.iter().any(|p|p=="SCAN r"||p.contains("TEMP B-TREE")),"{plans:?}");Ok(())
+  }).unwrap();
+ }
 }
