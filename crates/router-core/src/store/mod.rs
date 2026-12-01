@@ -829,6 +829,8 @@ CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON cla
         bridge_notifications::migrate(&mut connection)?;
         goal_control::migrate(&connection)?;
         assistant_processed::migrate(&connection)?;
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS claude_manual_pending_session ON claude_manual_commands(session_id,offered_at);
+            CREATE INDEX IF NOT EXISTS codex_subscription_receiver ON claude_codex_subscriptions(receiver_sid,receiver_cwd,status,expires_at)").map_err(db_error)?;
         let store=Self {
             connection: Mutex::new(connection),
             _preview_profile: None,

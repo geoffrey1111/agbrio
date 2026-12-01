@@ -1,5 +1,6 @@
 //! Durable, bounded, metadata-only native notifications. No provider write here.
 const AGY_NOTICE_BACKFILL_SQL: &str = "SELECT w.thread_id,w.generation,w.snapshot_json,r.id,r.updated_at FROM codex_watches w JOIN managed_conversations m ON m.thread_id=w.thread_id AND m.cwd=w.cwd AND m.provider='ANTIGRAVITY' JOIN watch_replies r ON r.rowid=(SELECT x.rowid FROM watch_replies x WHERE x.thread_id=w.thread_id AND x.generation=w.generation ORDER BY x.updated_at DESC,x.rowid DESC LIMIT 1) AND r.status='SENT' WHERE w.enabled=1 AND EXISTS(SELECT 1 FROM claude_codex_subscriptions s WHERE s.thread_id=w.thread_id AND s.generation=w.generation AND s.status='ACTIVE' AND s.expires_at>?1 AND s.created_at<=r.updated_at) LIMIT 128";
+const CLAUDE_NOTICE_BACKLOG_SQL:&str="SELECT n.* FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND s.status='ACTIVE' AND s.management_zone_id IS NOT NULL AND n.kind='TURN_RESULT' AND n.status='BACKLOG' AND n.claimed_at IS NULL AND n.native_message_id IS NULL AND NOT EXISTS(SELECT 1 FROM claude_codex_notice_claims cl WHERE cl.notice_id=n.id) ORDER BY n.created_at,n.id LIMIT 64";
 use super::*;
 use serde::Deserialize;
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -211,7 +212,7 @@ impl RouterStore{
  if p.exclude_notice_ids.as_ref().is_some_and(|ids|ids.len()>16||ids.iter().any(|id|id.len()!=64||!id.bytes().all(|b|b.is_ascii_hexdigit()))){return Err("CLAUDE_NOTICE_RECEIPT_INVALID".into());}
  let excluded=serde_json::to_string(&p.exclude_notice_ids.clone().unwrap_or_default()).map_err(|_|"CLAUDE_NOTICE_RECEIPT_INVALID")?;let receiver_root=self.claude_session(&p.session_id)?.cwd;self.with_connection(|c|{let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
   if p.action=="OFFER" {
-   let mut q=tx.prepare("SELECT n.* FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND s.status='ACTIVE' AND s.management_zone_id IS NOT NULL AND n.kind='TURN_RESULT' AND n.status='BACKLOG' AND n.claimed_at IS NULL AND n.native_message_id IS NULL AND NOT EXISTS(SELECT 1 FROM claude_codex_notice_claims cl WHERE cl.notice_id=n.id) ORDER BY n.created_at,n.id LIMIT 64").map_err(db_error)?;
+   let mut q=tx.prepare(CLAUDE_NOTICE_BACKLOG_SQL).map_err(db_error)?;
    let rows=q.query_map(params![p.session_id,receiver_root],notice).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
    for n in rows { let s=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],subscription).map_err(db_error)?;if notice_binding(&tx,&s,&n).is_ok(){tx.execute("UPDATE claude_codex_notices SET status='READY',verified_at=?2 WHERE id=?1 AND status='BACKLOG'",params![n.id,now()]).map_err(db_error)?;} }
   }
@@ -400,5 +401,13 @@ mod backfill_query_regression {
    assert!(plans.iter().any(|p|p.contains("watch_replies_latest_generation")),"{plans:?}");
    assert!(!plans.iter().any(|p|p=="SCAN r"||p.contains("TEMP B-TREE")),"{plans:?}");Ok(())
   }).unwrap();
+ }
+}
+
+#[cfg(test)]mod receiver_index_regression{
+ use super::*;
+ #[test]fn receiver_backlog_does_not_scan_all_notices_after_reopen(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("router.db");drop(RouterStore::open_at(&path).unwrap());let s=RouterStore::open_at(&path).unwrap();
+  s.with_connection(|c|{let mut q=c.prepare(&format!("EXPLAIN QUERY PLAN {CLAUDE_NOTICE_BACKLOG_SQL}")).unwrap();let plan=q.query_map(["exact-native-session","D:/fixture"],|r|r.get::<_,String>(3)).unwrap().collect::<Result<Vec<_>,_>>().unwrap();assert!(plan.iter().any(|v|v.contains("codex_subscription_receiver")),"{plan:?}");assert!(!plan.iter().any(|v|v.starts_with("SCAN n")||v.starts_with("SCAN s")),"{plan:?}");Ok(())}).unwrap();
  }
 }

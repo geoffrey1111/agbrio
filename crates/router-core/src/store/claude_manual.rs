@@ -1,6 +1,7 @@
 //! Claude native input transport. Reviewed assistant messages have a separate
 //! durable provenance record; owner-authored messages retain their old route.
 use super::*;
+const CLAUDE_MANUAL_OFFER_SQL:&str="SELECT r.id,r.thread_id,r.text FROM claude_manual_commands m JOIN watch_replies r ON r.id=m.request_id WHERE m.session_id=?1 AND r.status='QUEUED' AND m.offered_at IS NULL ORDER BY r.created_at,r.rowid LIMIT 1";
 use crate::claude_code::Event;
 use super::watch_reply::WatchReply;
 use serde::Deserialize;
@@ -90,7 +91,7 @@ impl RouterStore {
         verify_publisher(&tx,token,&event.session_id,&event.instance_id,&event.cwd)?;
         tx.execute("INSERT INTO claude_control_leases(session_id,instance_id,checked_at) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO UPDATE SET instance_id=excluded.instance_id,checked_at=excluded.checked_at",params![event.session_id,event.instance_id,now()]).map_err(db_error)?;
         if event.kind!="HEARTBEAT" {tx.commit().map_err(db_error)?;return Ok(None);}
-        let candidate:Option<(String,String,String)>=tx.query_row("SELECT r.id,r.thread_id,r.text FROM claude_manual_commands m JOIN watch_replies r ON r.id=m.request_id WHERE m.session_id=?1 AND r.status='QUEUED' AND m.offered_at IS NULL ORDER BY r.created_at,r.rowid LIMIT 1",[&event.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_error)?;
+        let candidate:Option<(String,String,String)>=tx.query_row(CLAUDE_MANUAL_OFFER_SQL,[&event.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_error)?;
         let Some((request,key,text))=candidate else{let offer=bridge_offer(&tx,event)?;tx.commit().map_err(db_error)?;return Ok(offer)};
         // Revocation/expiry and changed review evidence cancel an unattempted
         // assistant command. Never touch an offered or ambiguous native write.
@@ -330,4 +331,12 @@ fn bridge_receipt(c:&Connection,input:&ManualReceipt)->Result<(),String>{
     }
     c.execute("UPDATE claude_bridge_commands SET message_id=?2 WHERE handoff_id=?1",params![input.request_id,input.message_id]).map_err(db_error)?;
     Ok(())
+}
+
+#[cfg(test)]mod pending_offer_index_regression{
+ use super::*;
+ #[test]fn heartbeat_offer_does_not_scan_all_reply_history_after_reopen(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("router.db");drop(RouterStore::open_at(&path).unwrap());let s=RouterStore::open_at(&path).unwrap();
+  s.with_connection(|c|{let mut q=c.prepare(&format!("EXPLAIN QUERY PLAN {CLAUDE_MANUAL_OFFER_SQL}")).unwrap();let plan=q.query_map(["exact-native-session"],|r|r.get::<_,String>(3)).unwrap().collect::<Result<Vec<_>,_>>().unwrap();assert!(plan.iter().any(|v|v.contains("claude_manual_pending_session")),"{plan:?}");assert!(!plan.iter().any(|v|v.starts_with("SCAN r")),"{plan:?}");Ok(())}).unwrap();
+ }
 }
