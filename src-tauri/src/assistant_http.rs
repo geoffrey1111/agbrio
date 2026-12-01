@@ -135,12 +135,19 @@ pub(super) async fn consent(State(state):State<MobileHttpState>,headers:HeaderMa
 }
 #[derive(Deserialize)]pub(super) struct Exchange{grant_type:String,#[serde(default)]code:String,client_id:String,#[serde(default)]redirect_uri:String,#[serde(default)]code_verifier:String,#[serde(default)]resource:String,#[serde(default)]refresh_token:String,scope:Option<String>}
 pub(super) async fn token(State(state):State<MobileHttpState>,headers:HeaderMap,Form(input):Form<Exchange>)->Result<Response,ApiError>{
- resource_boundary(&headers,&state)?;let mut auth=oauth(&state)?;auth.prune();
+ resource_boundary(&headers,&state)?;
  if input.grant_type=="refresh_token"{
   let audience=if input.resource.is_empty(){resource(&state)}else{canonical_resource(&state,&input.resource)};
-  let result=if audience!=resource(&state){Err("ASSISTANT_OAUTH_INVALID_GRANT".into())}else{state.core.store.refresh_assistant_oauth_tokens(&input.refresh_token,&input.client_id,&audience,input.scope.as_deref())};
+  let result=if audience!=resource(&state){Err("ASSISTANT_OAUTH_INVALID_GRANT".into())}else{
+   let store=state.core.store.clone();
+   match tokio::task::spawn_blocking(move||store.refresh_assistant_oauth_tokens(&input.refresh_token,&input.client_id,&audience,input.scope.as_deref())).await{
+    Ok(result)=>result,Err(_)=>Err("ASSISTANT_AUTH_WORKER_UNAVAILABLE".into()),
+   }
+  };
+  state.assistant_discovery.authorization("REFRESH",result.as_ref().err().map(String::as_str));
   return Ok(match result{Ok(pair)=>oauth_token_response(serde_json::json!({"access_token":pair.access_token,"refresh_token":pair.refresh_token,"token_type":"Bearer","expires_in":(pair.expires_at/1000-clock() as i64).max(0),"scope":pair.scope})),Err(code)=>oauth_refresh_error(&code)});
  }
+ let mut auth=oauth(&state)?;auth.prune();
  let requested=canonical_resource(&state,&input.resource);
  let code=auth.codes.get(&digest(&input.code)).ok_or_else(bad)?;
  if input.grant_type!="authorization_code"||input.client_id!=code.intent.client_id||input.redirect_uri!=code.intent.redirect||requested!=code.intent.resource||requested!=resource(&state)||!(43..=128).contains(&input.code_verifier.len())||!input.code_verifier.bytes().all(|b|b.is_ascii_alphanumeric()||b"-._~".contains(&b))||Base64UrlUnpadded::encode_string(&Sha256::digest(input.code_verifier.as_bytes()))!=code.intent.challenge{return Err(bad());}
@@ -184,8 +191,11 @@ pub(super) async fn mcp(State(state):State<MobileHttpState>,headers:HeaderMap,Js
 }
 async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json::Value,trace:Option<u64>)->Result<Response,ApiError>{
  let local=resource_boundary(&headers,state)?;
- let credential=headers.get("authorization").and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).unwrap_or("");
- let grant=match state.core.store.authenticate_assistant(credential,&resource(&state)){
+ let credential=headers.get("authorization").and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).unwrap_or("").to_owned();
+ let store=state.core.store.clone();let audience=resource(state);
+ let authenticated=match tokio::task::spawn_blocking(move||store.authenticate_assistant(&credential,&audience)).await{Ok(result)=>result,Err(_)=>Err("ASSISTANT_AUTH_WORKER_UNAVAILABLE".into())};
+ if let Err(code)=&authenticated{state.assistant_discovery.authorization("MCP",Some(code));}
+ let grant=match authenticated{
     Ok(g)=>g,Err(code) if !matches!(code.as_str(),"ASSISTANT_UNAUTHORIZED"|"ASSISTANT_GRANT_REVOKED_OR_EXPIRED"|"ASSISTANT_GRANT_UNAVAILABLE"|"ASSISTANT_BRIDGE_CHANGED_OR_REMOVED")=>return Ok(auth_unavailable()),Err(_)=>{let mut response=(StatusCode::UNAUTHORIZED,Json(serde_json::json!({"error":"invalid_token"}))).into_response();response.headers_mut().insert("www-authenticate",format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{INSTANCE_SCOPE}\"",if local{local_origin(state)}else{state.config.allowed_origin.clone()}).parse().map_err(|_|bad())?);return Ok(response);}
  };
  state.assistant_discovery.authorized(trace);

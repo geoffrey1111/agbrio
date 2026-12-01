@@ -638,3 +638,33 @@ fn reviewed_created_chat_can_join_exact_zone_without_grant_or_native_task_change
   assert_eq!(oauth_refresh_error(code).status(),StatusCode::BAD_REQUEST);
  }
 }
+
+#[test]fn refresh_waiting_for_database_never_blocks_listener_or_discovery(){
+ let(d,core,gid,_)=fixture();let audience="https://assistant.fixture.invalid/mcp";
+ let pair=core.store.issue_assistant_oauth_tokens(&gid,"lock-fixture",audience).unwrap();
+ let host=crate::HostRuntime::default();
+ let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+ rt.block_on(async{
+  let handle=start(core.clone(),config(d.path()),host.clone()).await.unwrap();
+  let base=format!("http://{}",handle.address);let client=client();
+  let(path, (ready_tx,ready_rx),(release_tx,release_rx))=(d.path().join("router.db"),std::sync::mpsc::channel(),std::sync::mpsc::channel());
+  let lock=std::thread::spawn(move||{
+   let db=rusqlite::Connection::open(path).unwrap();db.execute_batch("BEGIN IMMEDIATE").unwrap();
+   ready_tx.send(()).unwrap();let _=release_rx.recv_timeout(std::time::Duration::from_secs(3));
+   db.execute_batch("ROLLBACK").unwrap();
+  });
+  ready_rx.recv().unwrap();let started=Instant::now();let refresh_client=client.clone();let refresh_base=base.clone();
+  let refresh=tokio::spawn(async move{
+   refresh_client.post(format!("{refresh_base}/oauth/token")).header("host","127.0.0.1:0")
+    .form(&[("grant_type","refresh_token"),("client_id","lock-fixture"),("refresh_token",pair.refresh_token.as_str()),("resource","http://127.0.0.1:0/mcp")]).send().await.unwrap()
+  });
+  tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+  let metadata=client.get(format!("{base}/.well-known/oauth-authorization-server")).header("host","127.0.0.1:0").send().await.unwrap();
+  let elapsed=started.elapsed();let _=release_tx.send(());lock.join().unwrap();
+  assert_eq!(metadata.status(),StatusCode::OK);
+  assert!(elapsed<std::time::Duration::from_secs(1),"listener stalled behind refresh DB lock: {elapsed:?}");
+  let response=refresh.await.unwrap();assert_eq!(response.status(),StatusCode::OK);
+  let renewed:Value=response.json().await.unwrap();assert_eq!(core.store.authenticate_assistant(renewed["access_token"].as_str().unwrap(),audience).unwrap().id,gid);
+  handle.shutdown.send(()).unwrap();handle.task.await.unwrap();
+ });
+}

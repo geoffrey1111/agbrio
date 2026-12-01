@@ -70,12 +70,30 @@ struct Entry {
     advertised_events: Option<bool>, event_count: Option<usize>,
     params_kind: &'static str, request_meta_kind: &'static str, cursor_kind: &'static str, extra_parameter_count: usize,
 }
-struct State { entries: VecDeque<Entry>, counts: BTreeMap<&'static str,u64>, sequence: u64 }
+struct State { entries: VecDeque<Entry>, counts: BTreeMap<&'static str,u64>, sequence: u64, authorization: VecDeque<Value> }
 pub(super) struct DiscoveryDiagnostics { listener_id: String, started_at: i64, state: Mutex<State> }
 impl Default for DiscoveryDiagnostics {
-    fn default() -> Self { Self {listener_id:uuid::Uuid::new_v4().to_string(),started_at:now(),state:Mutex::new(State{entries:VecDeque::new(),counts:BTreeMap::new(),sequence:0})} }
+    fn default() -> Self { Self {listener_id:uuid::Uuid::new_v4().to_string(),started_at:now(),state:Mutex::new(State{entries:VecDeque::new(),counts:BTreeMap::new(),sequence:0,authorization:VecDeque::new()})} }
 }
 impl DiscoveryDiagnostics {
+    // Record only fixed categories. No client IDs, token hashes, URL or DB errors.
+    pub(super) fn authorization(&self, stage:&'static str, error:Option<&str>) {
+        let stage=match stage{"REFRESH"=>"REFRESH","MCP"=>"MCP",_=>return};
+        let outcome=match error {
+            None=>"SUCCESS",
+            Some("ASSISTANT_OAUTH_REFRESH_REPLAY")=>"REFRESH_REPLAY",
+            Some("ASSISTANT_OAUTH_INVALID_GRANT")=>"INVALID_GRANT",
+            Some("ASSISTANT_OAUTH_SCOPE_INVALID")=>"INVALID_SCOPE",
+            Some("ASSISTANT_UNAUTHORIZED")=>"INVALID_ACCESS",
+            Some("ASSISTANT_GRANT_REVOKED_OR_EXPIRED")=>"GRANT_REVOKED_OR_EXPIRED",
+            Some("ASSISTANT_GRANT_UNAVAILABLE")=>"GRANT_MISSING",
+            Some("ASSISTANT_BRIDGE_CHANGED_OR_REMOVED")=>"BRIDGE_CHANGED_OR_REMOVED",
+            _=>"SERVICE_UNAVAILABLE",
+        };
+        let Ok(mut state)=self.state.lock()else{return};
+        if state.authorization.len()==LIMIT{state.authorization.pop_front();}
+        state.authorization.push_back(json!({"at":now(),"stage":stage,"outcome":outcome}));
+    }
     pub(super) fn begin(&self, headers: &HeaderMap, input: &Value) -> Option<u64> {
         let method=match input["method"].as_str() {
             Some("server/discover")=>"server/discover",Some("initialize")=>"initialize",
@@ -120,13 +138,23 @@ impl DiscoveryDiagnostics {
         let Ok(s)=self.state.lock()else{return json!({"available":false})};
         json!({"listenerId":self.listener_id,"startedAt":self.started_at,"serverVersion":crate::assistant_mcp::SERVER_VERSION,
             "retention":"LAST_64_DISCOVERY_REQUESTS_SINCE_LISTENER_START","requestCounts":s.counts,"recentRequests":s.entries,
-            "recordsPrivateContent":false,"platformDiscoveryProven":false})
+            "recentAuthorization":s.authorization,"recordsPrivateContent":false,"platformDiscoveryProven":false})
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authorization_evidence_is_bounded_and_never_retains_private_errors() {
+        let d=DiscoveryDiagnostics::default();
+        for _ in 0..80 { d.authorization("REFRESH",Some("database locked: private-path private-token")); }
+        d.authorization("REFRESH",Some("ASSISTANT_OAUTH_REFRESH_REPLAY"));
+        let v=d.snapshot();let entries=v["recentAuthorization"].as_array().unwrap();
+        assert_eq!(entries.len(),64);assert_eq!(entries[0]["outcome"],"SERVICE_UNAVAILABLE");
+        assert_eq!(entries.last().unwrap()["outcome"],"REFRESH_REPLAY");
+        assert!(!v.to_string().contains("private-"));
+    }
     #[test]
     fn callback_failure_records_known_categories_without_private_error_text() {
         let d = DiscoveryDiagnostics::default();

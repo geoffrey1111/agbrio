@@ -1,13 +1,9 @@
-//! Native CLI-owned quota lookup. No ACP session, model call, credential read,
-//! account identity or conversation contents cross this projection.
-use crate::codex_quota::{Bucket, Quota, Window};
-use serde_json::Value;
-use std::{
-    io::Read,
-    process::{Command, Stdio},
-    sync::{Mutex, OnceLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+//! Quota projection. Full-engine CLI usage probing is disabled: it initializes
+//! native MCP authentication and can interfere with existing session clients.
+use crate::codex_quota::Quota;
+#[cfg(test)]use crate::codex_quota::{Bucket, Window};
+#[cfg(test)]use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -22,6 +18,7 @@ fn unavailable(reason: &'static str) -> Quota {
         buckets: vec![],
     }
 }
+#[cfg(test)]
 pub(crate) fn project(value: &Value) -> Quota {
     if value["status"] != "SUCCESS"
         || value["command"]["name"] != "usage"
@@ -103,79 +100,10 @@ pub(crate) fn project(value: &Value) -> Quota {
     }
 }
 pub(crate) fn read() -> Quota {
-    static CACHE: OnceLock<Mutex<Option<(Instant, Quota)>>> = OnceLock::new();
-    let Ok(mut cache) = CACHE.get_or_init(Default::default).try_lock() else {
-        return unavailable("BACKEND_BUSY");
-    };
-    if let Some((at, value)) = cache.as_ref() {
-        if at.elapsed() < Duration::from_secs(60) {
-            return value.clone();
-        }
-    }
-    let result = lookup();
-    // A failed refresh never becomes a new successful observation timestamp.
-    if result.status == "AVAILABLE" {
-        *cache = Some((Instant::now(), result.clone()))
-    }
-    result
-}
-fn lookup() -> Quota {
-    let Ok(exe) = crate::antigravity::executable() else {
-        return unavailable("CLI_NOT_INSTALLED");
-    };
-    let mut command = Command::new(exe);
-    command
-        .args([
-            "--print",
-            "/usage",
-            "--output-format",
-            "json",
-            "--print-timeout",
-            "15s",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    let Ok(mut child) = command.spawn() else {
-        return unavailable("CLI_UNAVAILABLE");
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return unavailable("CLI_UNAVAILABLE");
-    };
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.take(65537).read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = Instant::now() + Duration::from_secs(18);
-    let success = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
-            }
-        }
-    };
-    let Ok(bytes) = reader.join() else {
-        return unavailable("CLI_UNAVAILABLE");
-    };
-    if !success || bytes.len() > 65536 {
-        return unavailable("CLI_USAGE_UNAVAILABLE");
-    }
-    let Ok(value) = serde_json::from_slice(&bytes) else {
-        return unavailable("INVALID_USAGE_RESPONSE");
-    };
-    project(&value)
+    // --print /usage initializes a full native engine and MCP authentication.
+    // It must not share/rotate the live sessions' credentials for a quota read.
+    // Keep unavailable until the native CLI offers a metadata-only entrance.
+    unavailable("NATIVE_USAGE_PROBE_DISABLED")
 }
 #[cfg(test)]
 mod tests {
