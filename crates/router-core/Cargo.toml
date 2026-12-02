@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 hmac = "=0.12.1"

@@ -121,7 +121,15 @@ fn event(root:&Path,kind:&str,sequence:i64)->Event {
         let rows=s.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap().collect::<Result<Vec<_>,_>>().unwrap();Ok(rows)
     }).unwrap();
     let preserved:Vec<_>=after.into_iter().filter(|(name,_)|name!="claude_event_journal_session_instance_sequence").collect();
-    assert_eq!(schema,preserved);
+    let mut expected=schema;
+    // These independently maintained startup indexes are intentionally added
+    // when an older provider schema is opened; all original DDL must survive.
+    for (name,sql) in [
+      ("claude_manual_pending_session","CREATE INDEX claude_manual_pending_session ON claude_manual_commands(session_id,offered_at)"),
+      ("codex_subscription_receiver","CREATE INDEX codex_subscription_receiver ON claude_codex_subscriptions(receiver_sid,receiver_cwd,status,expires_at)"),
+      ("watch_replies_latest_generation","CREATE INDEX watch_replies_latest_generation ON watch_replies(thread_id,generation,updated_at)")
+    ] {expected.push((name.to_string(),sql.to_string()));}
+    expected.sort();assert_eq!(expected,preserved);
     store.with_connection(|c| {assert_eq!(c.query_row("PRAGMA integrity_check",[],|r|r.get::<_,String>(0)).unwrap(),"ok");assert!(!c.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());assert_eq!(c.query_row("PRAGMA foreign_keys",[],|r|r.get::<_,i64>(0)).unwrap(),1);Ok(())}).unwrap();
 }
 #[test] fn failed_migration_rolls_back_schema_and_restores_foreign_key_enforcement() {

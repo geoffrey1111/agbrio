@@ -10,7 +10,7 @@ pub(crate) fn validate(core:&RouterCore,thread:&str,generation:i64,mode:&str,que
  let sid=router_core::store::claude_manual::native_id(thread)?;
  let session=crate::claude_code::observed_session(core,sid,Some(&watch.cwd))?;
  if session.state=="WAITING_DECISION"{return Err("CLAUDE_NATIVE_APPROVAL_PENDING".into());}
- if expected.is_some_and(|turn|session.turn_id.as_deref()!=Some(turn)){return Err("REPLY_TURN_CHANGED_REFRESH".into());}
+ if mode!="QUEUE"&&expected.is_some_and(|turn|session.turn_id.as_deref()!=Some(turn)){return Err("REPLY_TURN_CHANGED_REFRESH".into());}
  if mode!="QUEUE"{
   if !core.store.claude_manual_ready(sid,&session.instance_id)?{return Err("CLAUDE_INPUT_PLUGIN_NOT_READY".into());}
   if !matches!(session.state.as_str(),"COMPLETE"|"FAILED"|"INTERRUPTED"|"EMPTY"|"LIMITED"){return Err("CLAUDE_BUSY_USE_EXPLICIT_QUEUE".into());}

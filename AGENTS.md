@@ -189,3 +189,20 @@ AGY terminal metadata uses existing deduplicated TURN_RESULT notice receipts;
 UNKNOWN never proves completion and never triggers a duplicate notification.
 
 Owner decision 2026-11-26: all new ordinary messages to Claude default to QUEUE, including desktop/PWA and reviewed MCP/CLI sends. Normalize new delegated payloads before review; preserve existing request payloads/receipts. Wait for the original turn without interrupt/steer; retain permission, generation, grant and UNKNOWN fences. No live Host/plugin maintenance is authorized by this policy change.
+
+# Owner request 2026-12-03: notifications wait; autonomous local update
+
+The owner authorized this maintenance request and an autonomous verified local
+update, followed by a completion report to claude_code:7fe551d9-650a-4821-8411-75b162997e19.
+Automatic execution-line metadata must wait while a Codex manager is running;
+never use STEER for that path. Human/reviewed correction STEER is unchanged.
+Member notification policy is owner-configured ALL/IMPORTANT/OFF. Important
+final-result markers are metadata classification, not dispatch authority.
+Claude QUEUE may journal an independent, bounded intent behind a prior uncertain
+send in the same exact target generation. UNKNOWN still unconditionally fences
+physical offers. Cross-generation uncertainty, native approvals, revocation,
+FIFO and immutable original attempts remain protected; never replay old failures.
+Use the current-user desktop Explorer to own a pinned updater outside this Host's
+job. Checkpoint active exact conversations first; compare after readiness and
+leave unknown or permission-blocked originals untouched. Send only the actual
+requested completion report, never test messages to real user conversations.

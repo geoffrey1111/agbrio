@@ -196,7 +196,7 @@ impl RouterStore {
         let second=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(second.request_id,rows[1].id);
         store.with_connection(|c|{c.execute("UPDATE claude_manual_commands SET offered_at=?2 WHERE request_id=?1",params![second.request_id,now()-31_000]).map_err(db_error)?;Ok(())}).unwrap();
         assert_eq!(store.expire_claude_manual_offers().unwrap(),1);assert_eq!(store.watch_reply(&rows[1].id).unwrap().unwrap().status,"UNKNOWN");assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());assert_eq!(store.watch_reply(&rows[2].id).unwrap().unwrap().status,"QUEUED");
-        let mut later=rows[2].clone();later.id=id();assert_eq!(store.prepare_watch_reply(&later).unwrap_err(),"REPLY_PREVIOUS_PENDING_CHECK_FIRST");assert_eq!(store.prepare_watch_reply(&rows[2]).unwrap().id,rows[2].id);
+        let mut later=rows[2].clone();later.id=id();let later=store.prepare_watch_reply(&later).unwrap();store.enqueue_claude_manual(&later,&start.instance_id).unwrap();assert_eq!(later.status,"QUEUED");assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());assert_eq!(store.prepare_watch_reply(&rows[2]).unwrap().id,rows[2].id);
         let receipt=ManualReceipt{request_id:second.request_id,session_id:start.session_id.clone(),instance_id:start.instance_id.clone(),cwd:start.cwd.clone(),status:"SENT".into(),message_id:Some(id()),text_sha256:second.text_sha256};
         store.accept_claude_manual_receipt(&pair.token,&receipt).unwrap();store.accept_claude_manual_receipt(&pair.token,&receipt).unwrap();
         let third=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(third.request_id,rows[2].id);assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());

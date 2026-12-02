@@ -113,7 +113,7 @@ impl MobileHttpConfig {
         let (_,authority)=crate::mobile_connection::validate(&crate::mobile_connection::ConnectionInput{method:"CUSTOM_HTTPS".into(),origin:self.allowed_origin.clone()})?;
         if authority!=self.allowed_host{return Err("MOBILE_HOST_ORIGIN_MISMATCH".into());}Ok(self)
     }
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions,test))]
     pub(crate) fn controlled_host_acceptance(static_dir: PathBuf) -> Self {
         Self {
             port: 47115,

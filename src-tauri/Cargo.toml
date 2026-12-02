@@ -54,5 +54,6 @@ windows = { version = "0.61.3", features = ["Data_Xml_Dom", "UI_Notifications", 
 windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_System_Ole", "Win32_UI_Notifications", "System"] }
 
 [dev-dependencies]
+router-core = { path = "../crates/router-core", features = ["test-support"] }
 tempfile = "3"
 minisign-verify = "=0.2.5"

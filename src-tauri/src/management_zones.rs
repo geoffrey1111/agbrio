@@ -146,6 +146,9 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
         }
         let preflight=if s.receiver_provider=="ANTIGRAVITY"{crate::antigravity::notice_preflight(&core,&s.binding.receiver_sid,false)}else{crate::watch_chat::resource_notice_preflight(&core,&s.binding.receiver_sid)};
         let Ok((watch,mode,turn))=preflight else{continue};
+        // Automatic task metadata waits in the durable notice journal. Only
+        // human/reviewed guidance may STEER a running Codex turn.
+        if s.receiver_provider=="CODEX"&&mode!="SEND"{continue;}
         if watch.cwd!=s.binding.receiver_cwd{continue;}
         let id=request_id(&n.id,*attempt);
         let options=serde_json::to_value(crate::watch_chat::ReplyOptions::default()).unwrap_or_default();
@@ -171,12 +174,14 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
         let zone=store.change_management_zone(&create).unwrap()["zoneId"].as_str().unwrap().to_string();
         store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":zone,"revision":1,"threadId":source,"generation":1})).unwrap()).unwrap();
         store.publish_management_event(&source,1,"source-turn","QUESTION","ACTION_REQUIRED",Some("request-a"),crate::local_safety::now()).unwrap();
-        let log=d.path().join("metadata.jsonl");
-        let script=r#"const fs=require('node:fs');const [cwd,log]=process.argv.slice(1);require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;let result={};if(q.method==='thread/read'||q.method==='thread/resume')result={thread:{id:q.params.threadId,cwd,status:{type:'idle'}}};else if(q.method==='thread/turns/list')result={data:[{id:'previous',status:'completed',itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[{turnId:'previous',item:{id:'final',type:'agentMessage',phase:'final_answer',text:'fixture previous'}}],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){fs.appendFileSync(log,JSON.stringify(q.params)+'\n');result={turn:{id:'accepted-metadata'}};}else if(q.method!=='initialize')throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});"#;
-        let mut command=std::process::Command::new("node");command.args(["-e",script,&root,log.to_str().unwrap()]);
+        let log=d.path().join("metadata.jsonl");let stage=d.path().join("active.json");std::fs::write(&stage,"true").unwrap();
+        let script=r#"const fs=require('node:fs');const [cwd,log,stage]=process.argv.slice(1);require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const active=JSON.parse(fs.readFileSync(stage));let result={};if(q.method==='thread/read'||q.method==='thread/resume')result={thread:{id:q.params.threadId,cwd,status:{type:active?'active':'idle'}}};else if(q.method==='thread/turns/list')result={data:[{id:'previous',status:active?'inProgress':'completed',itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[{turnId:'previous',item:{id:'final',type:'agentMessage',phase:'final_answer',text:'fixture previous'}}],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){fs.appendFileSync(log,JSON.stringify(q.params)+'\n');result={turn:{id:'accepted-metadata'}};}else if(q.method!=='initialize')throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});"#;
+        let mut command=std::process::Command::new("node");command.args(["-e",script,&root,log.to_str().unwrap(),stage.to_str().unwrap()]);
         let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();adapter.initialize().unwrap();
         let session=Arc::new(Mutex::new(Session{adapter:Some(adapter),..Default::default()}));
-        poll(&store,&session);
+        poll(&store,&session);assert!(!log.exists(),"automatic metadata must not STEER a running manager");
+        assert_eq!(store.management_codex_deliveries().unwrap()[0].0.status,"READY");
+        std::fs::write(&stage,"false").unwrap();poll(&store,&session);
         let reopened=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());
         poll(&reopened,&session);
         let sent=std::fs::read_to_string(&log).unwrap_or_default();

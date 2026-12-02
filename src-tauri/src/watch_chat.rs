@@ -353,6 +353,10 @@ pub(crate) fn management_notice_command(core:&RouterCore,id:&str)->Result<(),Str
  if r.status!="QUEUED"{return Ok(());}
  core.store.require_management_intent(id)?;
  if r.thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::submit_prepared(core,&r);}
+ // Retire only legacy, never-admitted STEER metadata. Its original notice
+ // can be re-prepared through the existing proven-prewrite retry path.
+ if r.mode!="SEND"{core.store.finish_watch_reply(id,"FAILED",None,Some("MANAGEMENT_NOTICE_WAIT_FOR_IDLE"))?;return Ok(());}
+ if resource_notice_preflight(core,&r.thread_id)?.1!="SEND"{return Ok(());}
  let w=watch(core,&r.thread_id)?;
  let outcome=(||{let mut s=core.session.lock().map_err(|_|"Router session unavailable")?;dispatch(core,&mut s,&w,&r,None,None)})();
  match outcome{Ok(_)=>Ok(()),Err(error)=>{

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -10,6 +10,9 @@ param(
  [long]$ExpectedRevision=0,
  [string]$ExecutorsJson='',
  [string]$ChangeJson='',
+ [string]$MemberThreadId='',
+ [long]$ExpectedGeneration=0,
+ [ValidateSet('OFF','IMPORTANT','ALL')][string]$SubscriptionReportingMode='ALL',
  [ValidateSet('ASK','FULL_ACCESS')][string]$PermissionMode='ASK',
  [bool]$ClaudeWakeEnabled=$false,
  [string]$CreationInputFile='',
@@ -161,6 +164,13 @@ try {
   'PatrolEnable' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_ENABLE' $owner.instanceId $RequestId}
   'PatrolDisable' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_DISABLE' $owner.instanceId $RequestId}
   'ListManagementZones' {Invoke-Control 'LIST_MANAGEMENT_ZONES' $ExpectedInstance $RequestId}
+  'SetMemberNotifications' {
+   if(!$ZoneId -or !$MemberThreadId -or $ExpectedRevision -lt 1 -or $ExpectedGeneration -lt 1 -or !$PSBoundParameters.ContainsKey('SubscriptionReportingMode')){throw 'MANAGEMENT_REQUEST_INVALID'}
+   $ChangeJson=@{requestId=$RequestId.ToString();action='MEMBER_REPORTING';zoneId=$ZoneId;revision=$ExpectedRevision;threadId=$MemberThreadId;generation=$ExpectedGeneration;reportMode=$SubscriptionReportingMode}|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance
+   $null=Exact-Owner $owner (Exact-Executable)
+   Invoke-Control 'CHANGE_MANAGEMENT_ZONE' $owner.instanceId $RequestId
+  }
   'ChangeManagementZone' {
    if(!$ChangeJson){throw 'MANAGEMENT_REQUEST_INVALID'}
    $owner=Invoke-Control 'STATUS' $ExpectedInstance

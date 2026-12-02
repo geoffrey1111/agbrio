@@ -67,7 +67,24 @@ pub(super) fn sync(c:&Connection)->Result<(),String>{
  }
  Ok(())
 }
+pub(super) fn member_final_important(text:&str)->bool {
+ let first=text.lines().find(|v|!v.trim().is_empty()).unwrap_or("").trim();
+ ["【交付】","【待审】","【卡住】","【阻塞】","【找总管理】","【停"].iter().any(|mark|first.starts_with(mark))
+}
+pub(super) fn member_allowed(c:&Connection,s:&Subscription,turn:&str,kind:&str,state:&str)->Result<bool,String>{
+ if s.management_revision==Some(0){return Ok(true)}
+ let mode:Option<String>=c.query_row("SELECT notification_mode FROM management_members WHERE thread_id=?1 AND zone_id=?2 AND generation=?3",params![s.binding.thread_id,s.management_zone_id,s.binding.generation],|r|r.get(0)).optional().map_err(db_error)?;
+ if mode.as_deref()==Some("OFF"){return Ok(false)}
+ if mode.as_deref()!=Some("IMPORTANT"){return Ok(true)}
+ if kind!="TURN_RESULT"||matches!(state,"failed"|"interrupted"|"FAILED"|"INTERRUPTED"|"UNKNOWN"|"INCOMPLETE"|"ACTION_REQUIRED"){return Ok(true)}
+ if let Some(id)=turn.strip_prefix("managed:acp-agent:"){
+  let text:Option<String>=c.query_row("SELECT m.text FROM managed_public_messages m JOIN watch_replies r ON r.id=?2 AND r.thread_id=m.thread_id AND r.generation=?3 AND r.status='SENT' WHERE m.thread_id=?1 AND m.id='acp-agent:'||r.id AND m.role='assistant'",params![s.binding.thread_id,id,s.binding.generation],|r|r.get(0)).optional().map_err(db_error)?;
+  return Ok(text.is_some_and(|v|member_final_important(&v)))
+ }
+ c.query_row("SELECT member_important FROM management_report_marks WHERE thread_id=?1 AND generation=?2 AND turn_id=?3",params![s.binding.thread_id,s.binding.generation,turn],|r|r.get(0)).optional().map_err(db_error).map(|v|v.unwrap_or(false))
+}
 pub(super) fn allowed(c:&Connection,s:&Subscription,turn:&str,kind:&str,state:&str,request:Option<&str>)->Result<bool,String>{
+ if !member_allowed(c,s,turn,kind,state)?{return Ok(false)}
  let mode=c.query_row("SELECT p.mode FROM management_reporting p JOIN management_report_routes r ON r.source_zone_id=p.zone_id WHERE r.subscription_id=?1",[&s.id],|r|r.get::<_,String>(0)).optional().map_err(db_error)?;
  if mode.is_some() {
   let attempted:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM claude_codex_notices n JOIN claude_codex_subscriptions old ON old.id=n.subscription_id JOIN management_report_routes r ON r.subscription_id=old.id WHERE old.thread_id=?1 AND old.generation=?2 AND n.turn_id=?3 AND n.kind=?4 AND n.request_id IS ?5 AND n.status IN ('READY','UNKNOWN','DELIVERED','BACKLOG'))",params![s.binding.thread_id,s.binding.generation,turn,kind,request],|r|r.get(0)).map_err(db_error)?;
@@ -85,10 +102,10 @@ pub(super) fn allowed(c:&Connection,s:&Subscription,turn:&str,kind:&str,state:&s
  c.query_row("SELECT important FROM management_report_marks WHERE thread_id=?1 AND generation=?2 AND turn_id=?3",params![s.binding.thread_id,s.binding.generation,turn],|r|r.get(0)).optional().map_err(db_error).map(|v|v.unwrap_or(false))
 }
 impl RouterStore {
- pub fn report_needs_final_marker(&self,thread:&str,generation:i64,turn:&str)->Result<bool,String>{self.with_connection(|c|c.query_row("SELECT EXISTS(SELECT 1 FROM management_report_routes r JOIN claude_codex_subscriptions s ON s.id=r.subscription_id JOIN management_reporting p ON p.zone_id=r.source_zone_id WHERE s.status='ACTIVE' AND s.thread_id=?1 AND s.generation=?2 AND p.mode='IMPORTANT') AND NOT EXISTS(SELECT 1 FROM management_report_marks WHERE thread_id=?1 AND generation=?2 AND turn_id=?3)",params![thread,generation,turn],|r|r.get(0)).map_err(db_error))}
+ pub fn report_needs_final_marker(&self,thread:&str,generation:i64,turn:&str)->Result<bool,String>{self.with_connection(|c|c.query_row("SELECT (EXISTS(SELECT 1 FROM management_report_routes r JOIN claude_codex_subscriptions s ON s.id=r.subscription_id JOIN management_reporting p ON p.zone_id=r.source_zone_id WHERE s.status='ACTIVE' AND s.thread_id=?1 AND s.generation=?2 AND p.mode='IMPORTANT') OR EXISTS(SELECT 1 FROM management_members m WHERE m.thread_id=?1 AND m.generation=?2 AND m.notification_mode='IMPORTANT')) AND NOT EXISTS(SELECT 1 FROM management_report_marks WHERE thread_id=?1 AND generation=?2 AND turn_id=?3)",params![thread,generation,turn],|r|r.get(0)).map_err(db_error))}
  pub fn record_report_final(&self,thread:&str,generation:i64,turn:&str,text:&str)->Result<(),String>{self.with_connection(|c|{
   let w=codex_watch::chat_context(c,thread)?;if !w.enabled||w.generation!=generation{return Err("MANAGEMENT_SOURCE_CHANGED_REFRESH".into())}
   let important=text.lines().next().unwrap_or("").trim().starts_with("【找总管理】");
-  c.execute("INSERT OR IGNORE INTO management_report_marks VALUES(?1,?2,?3,?4)",params![thread,generation,turn,important]).map_err(db_error)?;Ok(())
+  c.execute("INSERT OR IGNORE INTO management_report_marks(thread_id,generation,turn_id,important,member_important) VALUES(?1,?2,?3,?4,?5)",params![thread,generation,turn,important,member_final_important(text)]).map_err(db_error)?;Ok(())
  })}
 }

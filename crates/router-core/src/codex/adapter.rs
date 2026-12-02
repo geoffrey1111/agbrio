@@ -279,7 +279,7 @@ pub struct CodexAdapter {
     turns:Arc<Mutex<TurnRegistry>>,
     shared_scope:Option<Arc<Mutex<HashSet<String>>>>,
     shared_subscriptions:HashSet<String>,
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature="test-support"))]
     request_counts: HashMap<String, u64>,
 }
 
@@ -511,7 +511,7 @@ impl CodexAdapter {
             pending,
             closed,
             turns,shared_scope,shared_subscriptions:HashSet::new(),
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature="test-support"))]
             request_counts: HashMap::new(),
         })
     }
@@ -889,7 +889,7 @@ impl CodexAdapter {
         cleanup: bool,
         before_turn_write: Option<&mut dyn FnMut(u64, &Value) -> Result<(), String>>,
     ) -> Result<Value, String> {
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature="test-support"))]
         {
             *self.request_counts.entry(method.to_string()).or_default() += 1;
         }
@@ -1176,7 +1176,7 @@ impl CodexAdapter {
         }
     }
 
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature="test-support"))]
     pub fn request_counts(&self) -> HashMap<String, u64> {
         self.request_counts.clone()
     }

@@ -113,6 +113,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("claude-assistant-commands-v1", include_str!("../../migrations/normal/043_claude_assistant_commands.sql")),
     ("management-reporting-v1", include_str!("../../migrations/normal/044_management_reporting.sql")),
     ("notice-question-recovery-v1", include_str!("../../migrations/normal/045_notice_question_recovery.sql")),
+    ("member-notice-mode-v1", include_str!("../../migrations/normal/046_member_notice_mode.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -3941,7 +3942,7 @@ mod tests {
                         "claude_assistant_commands", "claude_bridge_commands", "claude_child_contexts",
                         "claude_codex_notice_claims", "claude_codex_notices", "claude_codex_subscriptions",
                         "claude_connection_policy", "claude_connections", "claude_control_leases",
-                        "claude_event_journal", "claude_journal_maintenance", "claude_manual_commands", "claude_owner_requests",
+                        "claude_event_journal", "claude_journal_maintenance", "claude_manager_wake_attempts", "claude_manager_wake_settings", "claude_manual_commands", "claude_owner_requests",
                         "claude_sessions",
                         "codex_feedback_drafts",
                         "codex_watch_events",

@@ -237,7 +237,7 @@ impl RouterStore {
         if !matches!(s.receiver_provider.as_str(),"CODEX"|"ANTIGRAVITY")||n.status!="READY"{return Ok(false);}validate_subscription(&tx,&s)?;super::management_reminders::validate_native_kind(&n.kind)?;
         let receiver=conversation(&tx,&s.binding.receiver_sid)?;
         if !receiver.available||now()-receiver.checked_at>30000{return Ok(false);}
-        if intent.thread_id!=s.binding.receiver_sid||intent.cwd!=receiver.cwd||intent.generation!=receiver.generation||intent.text!=n.text||!(if s.receiver_provider=="ANTIGRAVITY"{matches!(intent.mode.as_str(),"SEND"|"QUEUE")}else{matches!(intent.mode.as_str(),"SEND"|"STEER")})||intent.source_sequence.is_some(){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
+        if intent.thread_id!=s.binding.receiver_sid||intent.cwd!=receiver.cwd||intent.generation!=receiver.generation||intent.text!=n.text||!(if s.receiver_provider=="ANTIGRAVITY"{matches!(intent.mode.as_str(),"SEND"|"QUEUE")}else{intent.mode=="SEND"})||intent.source_sequence.is_some(){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
         super::watch_reply::prepare_watch_reply_queue_at(&tx,intent,s.receiver_provider=="ANTIGRAVITY"&&intent.mode=="QUEUE")?;
         if tx.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE id=?1 AND status='READY'",[id]).map_err(db_error)?!=1{return Ok(false);}
         tx.execute("INSERT INTO management_codex_attempts(notice_id,reply_id) VALUES(?1,?2) ON CONFLICT(notice_id) DO UPDATE SET reply_id=excluded.reply_id",params![id,intent.id]).map_err(db_error)?;
@@ -268,7 +268,7 @@ impl RouterStore {
         if row.as_deref()!=Some("QUEUED"){return Ok(None);}
         let n=tx.query_row("SELECT * FROM claude_codex_notices WHERE id=?1",[id],codex_notices::notice).map_err(db_error)?;
         let s=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],codex_notices::subscription).map_err(db_error)?;
-        if super::management_reminders::validate_native_kind(&n.kind).is_err(){
+        if super::management_reminders::validate_native_kind(&n.kind).is_err()||!super::management_reporting::member_allowed(&tx,&s,&n.turn_id,&n.kind,&n.source_state)?{
             tx.execute("UPDATE watch_replies SET status='CANCELLED',error_code='MANAGEMENT_REMINDER_NO_LONGER_DUE',updated_at=?2 WHERE id=?1 AND status='QUEUED'",params![reply,now()]).map_err(db_error)?;
             tx.execute("UPDATE claude_codex_notices SET status='OBSOLETE' WHERE id=?1 AND status='UNKNOWN'",[id]).map_err(db_error)?;
             tx.commit().map_err(db_error)?;return Ok(None);
@@ -336,8 +336,8 @@ impl RouterStore {
         for(id,name,manager_id,revision,updated_at)in zones{
             let mut members=c.prepare("SELECT thread_id,generation FROM management_members WHERE zone_id=?1 ORDER BY joined_at,thread_id").map_err(db_error)?;
             let members=members.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
-            let mut routes=c.prepare("SELECT thread_id,id,receiver_sid,receiver_provider FROM claude_codex_subscriptions WHERE management_zone_id=?1 AND status='ACTIVE' AND expires_at>?2 ORDER BY thread_id,id").map_err(db_error)?;
-            let routes=routes.query_map(params![&id,now()],|r|Ok((r.get::<_,String>(0)?,json!({"id":r.get::<_,String>(1)?,"receiverSid":r.get::<_,String>(2)?,"receiverProvider":r.get::<_,String>(3)?})))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+            let mut routes=c.prepare("SELECT s.thread_id,s.id,s.receiver_sid,s.receiver_provider,COALESCE((SELECT notification_mode FROM management_members m WHERE m.thread_id=s.thread_id AND m.zone_id=s.management_zone_id),'ALL') FROM claude_codex_subscriptions s WHERE management_zone_id=?1 AND status='ACTIVE' AND expires_at>?2 ORDER BY thread_id,id").map_err(db_error)?;
+            let routes=routes.query_map(params![&id,now()],|r|Ok((r.get::<_,String>(0)?,json!({"id":r.get::<_,String>(1)?,"receiverSid":r.get::<_,String>(2)?,"receiverProvider":r.get::<_,String>(3)?,"reportingMode":r.get::<_,String>(4)?})))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
             let mut by_thread=std::collections::HashMap::<String,Vec<Value>>::new();
             for (thread,route) in routes {by_thread.entry(thread).or_default().push(route);}
             let children:Vec<_>=members.into_iter().map(|(thread,generation)|{
@@ -430,6 +430,20 @@ impl RouterStore {
             revision(&tx,id,input.revision)?;
             match input.action.as_str(){
                 "REPORTING"=>super::management_reporting::configure(&tx,id,input.report_target_zone_id.as_deref(),input.report_mode.as_deref())?,
+                "MEMBER_REPORTING"=>{
+                    let thread=input.thread_id.as_deref().ok_or("MANAGEMENT_CONVERSATION_INVALID")?;
+                    let mode=input.report_mode.as_deref().filter(|v|matches!(*v,"OFF"|"IMPORTANT"|"ALL")).ok_or("MANAGEMENT_REPORT_INVALID")?;
+                    let generation=input.generation.ok_or("MANAGEMENT_SOURCE_CHANGED_REFRESH")?;
+                    if tx.execute("UPDATE management_members SET notification_mode=?4 WHERE thread_id=?1 AND zone_id=?2 AND generation=?3",params![thread,id,generation,mode]).map_err(db_error)?!=1{return Err("MANAGEMENT_SOURCE_CHANGED_REFRESH".into())}
+                    let mut q=tx.prepare("SELECT n.id FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.thread_id=?1 AND s.management_zone_id=?2 AND s.management_revision!=0 AND n.status='READY'").map_err(db_error)?;
+                    let pending=q.query_map(params![thread,id],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
+                    for notice_id in pending{
+                        let n=tx.query_row("SELECT * FROM claude_codex_notices WHERE id=?1",[&notice_id],codex_notices::notice).map_err(db_error)?;
+                        let sub=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],codex_notices::subscription).map_err(db_error)?;
+                        if !super::management_reporting::member_allowed(&tx,&sub,&n.turn_id,&n.kind,&n.source_state)?{tx.execute("UPDATE claude_codex_notices SET status='OBSOLETE' WHERE id=?1 AND status='READY'",[notice_id]).map_err(db_error)?;}
+                    }
+
+                },
                 "RENAME"=>{tx.execute("UPDATE management_zones SET name=?2 WHERE id=?1",params![id,name(input.name.as_deref())?]).map_err(db_error)?;},
                 "APPOINT"=>{let target=input.manager_id.as_deref().ok_or("MANAGEMENT_CONVERSATION_INVALID")?;manager(&tx,target)?;tx.execute("UPDATE management_zones SET manager_epoch=manager_epoch+CASE WHEN manager_id IS ?2 THEN 0 ELSE 1 END,manager_id=?2 WHERE id=?1",params![id,target]).map_err(db_error)?;},
                 "ADD"|"MOVE"=>{
@@ -477,6 +491,20 @@ impl RouterStore {
 }
 
 #[cfg(test)]mod tests{
+    #[test]fn member_important_filters_normal_results_and_preserves_questions_deliveries_errors(){
+        let(_d,s,_claude,manager,source)=fixture();let zone=create(&s,"Member policy",&manager);add(&s,&zone,&source,1).unwrap();
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":zone,"revision":2,"threadId":source,"generation":1,"reportMode":"IMPORTANT"})).unwrap();
+        assert!(s.report_needs_final_marker(&source,1,"routine").unwrap());
+        s.record_report_final(&source,1,"routine","普通状态检查完成，无新增交付").unwrap();s.publish_management_event(&source,1,"routine","TURN_RESULT","completed",None,now()).unwrap();assert!(s.management_codex_deliveries().unwrap().is_empty());
+        s.publish_management_event(&source,1,"question","QUESTION","ACTION_REQUIRED",Some("question-1"),now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),1);
+        s.record_report_final(&source,1,"delivery","【交付】fixture review artifact").unwrap();s.publish_management_event(&source,1,"delivery","TURN_RESULT","completed",None,now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),2);
+        s.publish_management_event(&source,1,"failed","TURN_RESULT","UNKNOWN",None,now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),3);
+        let view=s.management_zones().unwrap();assert_eq!(view["zones"][0]["members"][0]["subscriptions"][0]["reportingMode"],"IMPORTANT");
+        assert!(change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":zone,"revision":3,"threadId":source,"generation":2,"reportMode":"OFF"})).is_err());
+        change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":zone,"revision":3,"threadId":source,"generation":1,"reportMode":"OFF"})).unwrap();assert!(s.management_codex_deliveries().unwrap().is_empty());
+        s.publish_management_event(&source,1,"later-question","QUESTION","ACTION_REQUIRED",Some("question-2"),now()).unwrap();assert!(s.management_codex_deliveries().unwrap().is_empty());
+    }
+
     use super::*;
     pub(super) fn change(s:&RouterStore,value:Value)->Result<Value,String>{s.change_management_zone(&serde_json::from_value(value).unwrap())}
     pub(super) fn fixture()->(tempfile::TempDir,RouterStore,String,String,String){
