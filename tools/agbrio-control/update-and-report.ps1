@@ -59,14 +59,38 @@ New-Item -ItemType Directory -Path $ReceiptDirectory -Force|Out-Null
 if(Test-Path -LiteralPath (Join-Path $ReceiptDirectory 'state.json')){throw 'An update attempt already has a receipt here. Read it; never replay the job.'}
 $log=Join-Path $ReceiptDirectory 'independent-update.log'
 Start-Transcript -LiteralPath $log|Out-Null
+$installedReady=$false
 try{
  @{stage='STARTED';at=[datetime]::UtcNow.ToString('o');version=$Version}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'state.json') -Encoding utf8
  if($StartDelaySeconds -gt 0){Start-Sleep -Seconds ([Math]::Min(60,$StartDelaySeconds))}
+ # Refresh only candidate active identities immediately before stop. The first
+ # read is cached metadata, not a provider-wide transcript poll.
+ $watches=(Invoke-Mcp 'agbrio_read_app' @{view='WATCHES'}).watches
+ $ids=@(@($checkpoint.targets.threadId)+@($watches|Where-Object {$_.enabled -and $_.snapshot.state -eq 'RUNNING'}|ForEach-Object threadId))|Select-Object -Unique
+ $live=@()
+ foreach($thread in $ids){
+  try{
+   $read=Invoke-Mcp 'agbrio_read_chat' @{threadId=$thread};$state=$read.state
+   $live+=@{threadId=$thread;generation=$state.watch.generation;cwd=$state.watch.cwd;provider=$state.provider;observedAt=[datetime]::UtcNow.ToString('o');wasExecuting=[bool]($state.externalBusy -eq $true -or $state.ownedTurnId -or $state.controllableTurnId -or $state.progress.promptPending -eq $true);ownedTurnId=$state.ownedTurnId;controlTurnId=$state.controllableTurnId;replyId=$state.progress.replyId;snapshotTurnId=$state.watch.snapshot.turnId;lastNativeEventAt=$state.progress.lastNativeEventAt}
+  }catch{$live+=@{threadId=$thread;wasExecuting=$false;observation='READ_UNCONFIRMED';error=$_.Exception.Message}}
+ }
+ $checkpoint.targets=$live;$checkpoint.observedAt=[datetime]::UtcNow.ToString('o')
+ $checkpoint|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'pre-stop-live-checkpoint.json') -Encoding utf8
  & $UpdateWrapper
  if($LASTEXITCODE -ne 0){throw 'Update wrapper did not confirm readiness'}
  $control=Join-Path (Split-Path -Parent $UpdateWrapper) ('control-readback.ps1')
  $status=& $control -Command Status -Executable 'D:/apps/AI Work Router/ai-work-router.exe'|Out-String|ConvertFrom-Json
  if($status.state -ne 'RUNNING' -or $status.appVersion -cne $Version){throw 'Updated Host readiness is unconfirmed'}
+ $installedReady=$true
+ $metadataReady=$false
+ for($attempt=0;$attempt -lt 30;$attempt++){
+  try{$metadata=Invoke-RestMethod -Uri 'http://127.0.0.1:47114/.well-known/oauth-protected-resource/mcp' -TimeoutSec 2 -NoProxy;if($metadata.resource -eq 'http://127.0.0.1:47114/mcp'){$metadataReady=$true;break}}catch{}
+  Start-Sleep -Seconds 2
+ }
+ if(!$metadataReady){throw 'Host installed and running; its MCP listener is unconfirmed'}
+ $proxyReady=$false
+ for($attempt=0;$attempt -lt 7;$attempt++){try{$null=Invoke-Mcp 'agbrio_capabilities' @{};$proxyReady=$true;break}catch{if($attempt -lt 6){Start-Sleep -Seconds 10}}}
+ if(!$proxyReady){throw 'Host installed and running; proxy authorization/readiness is unconfirmed'}
  $results=@()
  foreach($target in $checkpoint.targets){
   if(!$target.wasExecuting){continue}
@@ -79,7 +103,7 @@ try{
    $completion=$state.watch.snapshot.state -in 'RESULT_READY','IDLE'
    if($busy){$outcome='ORIGINAL_STILL_RUNNING'}
    elseif($unconfirmed){$outcome='UNKNOWN_FENCE_RETAINED'}
-   elseif($state.requests.Count -gt 0){$outcome='OWNER_REQUEST_RETAINED'}
+   elseif($state.requests.Count -gt 0 -or @($state.asyncQuestions|Where-Object {$_.responseSent -ne $true}).Count -gt 0){$outcome='OWNER_REQUEST_RETAINED'}
    elseif($completion){$outcome='ORIGINAL_COMPLETED_OR_IDLE_NO_REPLAY'}
    elseif($generation -ne $target.generation -or !$state.watch.enabled){$outcome='TARGET_CHANGED_OR_PAUSED'}
    elseif($state.watch.snapshot.state -eq 'INTERRUPTED'){
@@ -104,6 +128,6 @@ try{
   try{$report=Invoke-Mcp 'agbrio_action_receipt' $reference;$report|ConvertTo-Json -Depth 35|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'completion-report-receipt.json') -Encoding utf8}catch{Write-Warning 'Completion report readback unavailable; retaining the original identity.'}
  }
 }catch{
- @{stage='UNCONFIRMED_RETAIN_RECEIPTS_NO_REPLAY';version=$Version;error=$_.Exception.Message;at=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'state.json') -Encoding utf8
+ @{stage=if($installedReady){'INSTALLED_REPORT_OR_READBACK_UNCONFIRMED'}else{'UNCONFIRMED_RETAIN_RECEIPTS_NO_REPLAY'};version=$Version;error=$_.Exception.Message;at=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'state.json') -Encoding utf8
  throw
 }finally{Stop-Transcript|Out-Null}
