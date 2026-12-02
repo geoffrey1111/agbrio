@@ -150,7 +150,7 @@ pub(crate) fn models() -> Result<Value, String> {
         .map_err(|_| "ANTIGRAVITY_MODEL_CATALOG_UNAVAILABLE")?;
     if let Some((at, v)) = cache.as_ref() {
         if at.elapsed() < Duration::from_secs(60) {
-            return Ok(v.clone());
+            let mut result=v.clone();result["creationDefaults"]=defaults::discovery()?;return Ok(result);
         }
     }
     let mut cmd = Command::new(executable()?);
@@ -218,7 +218,7 @@ pub(crate) fn models() -> Result<Value, String> {
     }
     let v = json!({"models":rows,"selection":"NATIVE_MODEL_VARIANT","startsModelTurn":false});
     *cache = Some((Instant::now(), v.clone()));
-    Ok(v)
+    let mut result=v;result["creationDefaults"]=defaults::discovery()?;Ok(result)
 }
 pub(crate) fn preflight(model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
     let catalog = models()?;

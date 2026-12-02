@@ -48,7 +48,7 @@ pub(crate) fn command(core: &RouterCore, input: Command) -> Result<Value, String
             let claude:Result<Value,String> = Err("CLAUDE_DESKTOP_NATIVE_CREATION_PENDING".into());
             let antigravity = crate::antigravity::models();
             Ok(
-                json!({"providers":[{"id":"CODEX","label":"Codex","available":models.is_ok(),"reason":models.as_ref().err(),"models":models.as_ref().ok().map(|v|&v["models"])},{"id":"CLAUDE_CODE","label":"Claude Code","available":claude.is_ok(),"reason":claude.as_ref().err(),"models":claude.as_ref().ok().map(|v|&v["models"])},{"id":"ANTIGRAVITY","label":"Antigravity","available":antigravity.is_ok(),"reason":antigravity.as_ref().err(),"models":antigravity.as_ref().ok().map(|v|&v["models"])}],"projects":projects,"models":models.as_ref().ok().map(|v|&v["models"]).unwrap_or(&Value::Null)}),
+                json!({"providers":[{"id":"CODEX","label":"Codex","available":models.is_ok(),"reason":models.as_ref().err(),"models":models.as_ref().ok().map(|v|&v["models"])},{"id":"CLAUDE_CODE","label":"Claude Code","available":claude.is_ok(),"reason":claude.as_ref().err(),"models":claude.as_ref().ok().map(|v|&v["models"])},{"id":"ANTIGRAVITY","label":"Antigravity","available":antigravity.is_ok(),"reason":antigravity.as_ref().err(),"models":antigravity.as_ref().ok().map(|v|&v["models"]),"creationDefaults":antigravity.as_ref().ok().map(|v|&v["creationDefaults"])}],"projects":projects,"models":models.as_ref().ok().map(|v|&v["models"]).unwrap_or(&Value::Null)}),
             )
         }
         Command::Receipt { request_id } => {

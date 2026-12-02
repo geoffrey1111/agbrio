@@ -5,6 +5,10 @@ model gemini-pro-orchestrator-neon; orchestrator.planner gemini-4-neon-high;
 orchestrator.executor gemini-4-hydrogen-high. Existing sessions retain their
 verified model unless owner explicitly requests a change; do not interrupt them.
 Do not confuse this model orchestration with permission mode or native STEER.
+Manager-facing MCP model discovery and owner CLI ConversationOptions must expose
+this default and the explicit override: judgment-only work may select ordinary
+Neon High without orchestration; multi-stage planning/execution may use the
+orchestrator. Omission means the owner default, never a mandatory mode.
 
 # Owner supplement 2026-12-02: keep Agbrio-owned bytes off C
 

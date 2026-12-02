@@ -1,4 +1,4 @@
-﻿//! Application commands shared by authenticated HTTP, MCP and local maintenance.
+//! Application commands shared by authenticated HTTP, MCP and local maintenance.
 //! This surface never calls a provider, changes approval policy or returns chat data.
 use crate::{host_application::RouterCore, HostRuntime};
 use serde_json::{json, Value};
@@ -21,7 +21,7 @@ pub(crate) fn capabilities(scope: &str) -> Value {
         "applicationReads":instance,
         "http":if scope=="OWNER" {json!({"capabilities":"GET /v1/mobile/app/capabilities","diagnostics":"GET /v1/mobile/app/diagnostics","authentication":"existing owner authentication"})}else{Value::Null},
         "providers":{
-            "ANTIGRAVITY":{"read":true,"mcpWrite":instance,"createChat":"REVIEWED_CREATE_CHAT","transport":"NATIVE_ACP","identity":"antigravity:<nativeSessionId>","queueRequiresExplicitRequest":true,"steer":false,"nativePermissionBypass":false,"deliveryReceipt":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"runtimeVerificationRequired":true},
+            "ANTIGRAVITY":{"read":true,"mcpWrite":instance,"createChat":"REVIEWED_CREATE_CHAT","createChatSettings":{"modelsTool":"agbrio_list_agent_models","defaultsField":"creationDefaults","ownerCliDefaultsField":"providers[].creationDefaults","explicitModelOverridesDefault":true,"directJudgmentExample":"gemini-4-neon-high","scope":"NEW_THREAD_ONLY"},"transport":"NATIVE_ACP","identity":"antigravity:<nativeSessionId>","queueRequiresExplicitRequest":true,"steer":false,"nativePermissionBypass":false,"deliveryReceipt":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"runtimeVerificationRequired":true},
             "PI":{"read":true,"mcpWrite":instance,"createChat":"REVIEWED_CREATE_CHAT","modelsTool":"agbrio_list_pi_models","identity":"pi:<nativeSessionId>","parentRelation":"REVIEWED_AGBRIO_DELEGATION","nativeCallerAttested":false,"directoryPermission":"OWNER_WORKSPACE_CEILING_MANAGER_TASK_SUBSET","modelSelection":["modelProvider","model","thinking"],"automaticRouting":"NOT_INSTALLED","defaultFollowUp":"NATIVE_STEER_WHEN_ACTIVE_SEND_WHEN_IDLE","implicitQueue":false,"terminal":"OWNER_AUTHORIZED_TASK_POLICY","administrator":"VERIFIED_WINDOWS_TOKEN_AND_UAC","resourceInheritance":"NATIVE_CONTEXT_AND_EXPLICIT_SKILL_ROOTS","taskScopeFields":["accessRoots","writable"],"directShellApi":false,"nativeTaskRestore":"EXACT_ORIGINAL_FILE_REVIEWED_ENABLE_WATCH","runtimeVerificationRequired":true},
             "CODEX":{"read":true,"createChat":"REVIEWED_CREATE_CHAT","createChatSettings":{"modelsTool":"agbrio_list_codex_models","fields":["model","effort","serviceTier"],"scope":"NEW_THREAD_ONLY","standardSpeed":"default","globalConfigWrite":false},"defaultFollowUp":"STEER_WHEN_ACTIVE_SEND_WHEN_IDLE","implicitQueue":false,"writes":"EXISTING_REVIEWED_ACTIONS","runtimeVerificationRequired":true},
             "CHATGPT":{"read":true,"writes":"EXISTING_REVIEWED_HANDOFF","accountSecurityStop":true},
