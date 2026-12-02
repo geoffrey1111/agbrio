@@ -45,7 +45,7 @@ impl Elevated {
  pub fn stop(&self){let _=self.socket.shutdown(Shutdown::Both);}
 }
 impl Drop for Elevated{
- fn drop(&mut self){self.stop();self.locks.clear();if self.closed(){let base=PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("AIWorkRouter/data/pi-elevation");if self.directory.parent()==Some(base.as_path())&&uuid::Uuid::parse_str(self.directory.file_name().unwrap_or_default().to_str().unwrap_or("")).is_ok(){let _=fs::remove_dir_all(&self.directory);}}}
+ fn drop(&mut self){self.stop();self.locks.clear();if self.closed(){let base=crate::storage_layout::app_root().unwrap_or_default().join("data/pi-elevation");if self.directory.parent()==Some(base.as_path())&&uuid::Uuid::parse_str(self.directory.file_name().unwrap_or_default().to_str().unwrap_or("")).is_ok(){let _=fs::remove_dir_all(&self.directory);}}}
 }
 pub(super) fn script()->Result<PathBuf,String>{
  let exe=std::env::current_exe().map_err(|_|"PI_ELEVATION_HELPER_UNAVAILABLE")?;
@@ -60,7 +60,7 @@ pub(super) fn start(command:&Command,argv:&[String],cwd:&Path)->Result<(Elevated
  use std::os::windows::fs::OpenOptionsExt;
  super::cohort::require_ready()?;
  let owner=identity(None)?;
- let directory=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("PI_OWNER_UNAVAILABLE")?).join("AIWorkRouter/data/pi-elevation").join(uuid::Uuid::new_v4().to_string());
+ let directory=crate::storage_layout::app_root()?.join("data/pi-elevation").join(uuid::Uuid::new_v4().to_string());
  fs::create_dir_all(directory.parent().unwrap()).map_err(|_|"PI_ELEVATION_STORAGE_UNAVAILABLE")?;
  super::permissions::canonical_directory(&super::session::plain(directory.parent().unwrap()))?;
  fs::create_dir(&directory).map_err(|_|"PI_ELEVATION_STORAGE_UNAVAILABLE")?;

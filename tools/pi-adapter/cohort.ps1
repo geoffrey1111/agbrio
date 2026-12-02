@@ -5,7 +5,9 @@ try {
  $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
  if (!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'PI_ADMINISTRATOR_REQUIRED' }
  $resolved=[IO.Path]::GetFullPath($Request)
- $base=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data/pi-elevation'))
+ $appRoot=Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'AIWorkRouter') -Force
+ $physicalAppRoot=if($appRoot.LinkType -eq 'Junction'){[IO.Path]::GetFullPath([string]@($appRoot.Target)[0])}else{$appRoot.FullName}
+ $base=[IO.Path]::GetFullPath((Join-Path $physicalAppRoot 'data/pi-elevation'))
  if (!$resolved.StartsWith($base+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($resolved) -ne 'request.json') { throw 'PI_ELEVATION_REQUEST_INVALID' }
  $directory=Split-Path -Parent $resolved
  if ((Split-Path -Leaf $directory) -notmatch '^[a-f0-9-]{36}$') { throw 'PI_ELEVATION_REQUEST_INVALID' }

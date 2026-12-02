@@ -308,10 +308,13 @@ impl RouterStore {
             if !path.is_absolute() {
                 return Err("PI_PERSISTENT_STORAGE_REQUIRED".into());
             }
-            Ok(path
-                .parent()
-                .ok_or("PI_PERSISTENT_STORAGE_REQUIRED")?
-                .join("pi-executor"))
+            // Persistence is an owner-selected, already opened database. Resolve
+            // its physical directory before the native executor's stricter
+            // no-junction checks; do not relax checks on granted projects.
+            let parent=std::fs::canonicalize(path.parent().ok_or("PI_PERSISTENT_STORAGE_REQUIRED")?)
+                .map_err(|_|"PI_PERSISTENT_STORAGE_REQUIRED")?;
+            let value=parent.to_string_lossy();
+            Ok(PathBuf::from(value.strip_prefix(r"\\?\").unwrap_or(&value)).join("pi-executor"))
         })
     }
     pub fn pi_store_public_history(

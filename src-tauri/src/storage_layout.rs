@@ -71,3 +71,26 @@ mod tests {
         println!("OFF_SYSTEM_DRIVE_STORAGE_BOOTSTRAP_PASS provider_homes_unchanged=true repeat_ready=true");
     }
 }
+
+/// Physical path for native services which deliberately reject reparse ancestors.
+/// The compatibility spelling remains available only to old stored references.
+pub(crate) fn app_root() -> Result<std::path::PathBuf,String> {
+    let legacy=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA_UNAVAILABLE")?).join("AIWorkRouter");
+    let actual=std::fs::canonicalize(legacy).map_err(|_|"AGBRIO_STORAGE_NOT_READY")?;
+    let text=actual.to_string_lossy();
+    Ok(std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text)))
+}
+pub(crate) fn protected_roots() -> Vec<std::path::PathBuf> {
+    let mut paths=Vec::new();
+    if let Ok(root)=app_root(){if let Some(home)=root.parent(){paths.push(home.to_path_buf());}}
+    let historical=std::path::PathBuf::from("E:/AgbrioBackups");
+    if historical.is_dir(){paths.push(historical);}
+    paths
+}
+
+/// Translate only the fixed old app-owned prefix, retaining stored identities.
+/// Generic project paths still pass the existing strict no-link validator.
+pub(crate) fn physical_owned_path(path:&std::path::Path) -> Result<std::path::PathBuf,String> {
+    let legacy=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA_UNAVAILABLE")?).join("AIWorkRouter");
+    match path.strip_prefix(&legacy) {Ok(suffix)=>Ok(app_root()?.join(suffix)),Err(_)=>Ok(path.to_path_buf())}
+}
