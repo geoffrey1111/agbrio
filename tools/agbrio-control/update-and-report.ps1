@@ -66,12 +66,13 @@ try{
  # Refresh only candidate active identities immediately before stop. The first
  # read is cached metadata, not a provider-wide transcript poll.
  $watches=(Invoke-Mcp 'agbrio_read_app' @{view='WATCHES'}).watches
- $ids=@(@($checkpoint.targets.threadId)+@($watches|Where-Object {$_.enabled -and $_.snapshot.state -eq 'RUNNING'}|ForEach-Object threadId))|Select-Object -Unique
+ $ids=@(@($checkpoint.targets.threadId)+@($watches|Where-Object {$_.enabled -and ($_.state -eq 'RUNNING' -or $_.snapshot.state -eq 'RUNNING')}|ForEach-Object threadId))|Select-Object -Unique
  $live=@()
  foreach($thread in $ids){
   try{
    $read=Invoke-Mcp 'agbrio_read_chat' @{threadId=$thread};$state=$read.state
-   $live+=@{threadId=$thread;generation=$state.watch.generation;cwd=$state.watch.cwd;provider=$state.provider;observedAt=[datetime]::UtcNow.ToString('o');wasExecuting=[bool]($state.externalBusy -eq $true -or $state.ownedTurnId -or $state.controllableTurnId -or $state.progress.promptPending -eq $true);ownedTurnId=$state.ownedTurnId;controlTurnId=$state.controllableTurnId;replyId=$state.progress.replyId;snapshotTurnId=$state.watch.snapshot.turnId;lastNativeEventAt=$state.progress.lastNativeEventAt}
+   $provider=if($state.provider){$state.provider}elseif($thread.Contains(':')){$thread.Split(':')[0].ToUpperInvariant()}else{'CODEX'}
+   $live+=@{threadId=$thread;nativeId=if($thread.Contains(':')){$thread.Split(':',2)[1]}else{$thread};generation=$state.watch.generation;cwd=$state.watch.cwd;provider=$provider;observedAt=[datetime]::UtcNow.ToString('o');wasExecuting=[bool]($state.externalBusy -eq $true -or $state.ownedTurnId -or $state.controllableTurnId -or $state.progress.promptPending -eq $true);ownedTurnId=$state.ownedTurnId;controlTurnId=$state.controllableTurnId;replyId=$state.progress.replyId;snapshotTurnId=$state.watch.snapshot.turnId;lastNativeEventAt=$state.progress.lastNativeEventAt}
   }catch{$live+=@{threadId=$thread;wasExecuting=$false;observation='READ_UNCONFIRMED';error=$_.Exception.Message}}
  }
  $checkpoint.targets=$live;$checkpoint.observedAt=[datetime]::UtcNow.ToString('o')
@@ -114,6 +115,7 @@ try{
   }catch{$results+=@{threadId=$target.threadId;result='READ_UNCONFIRMED_NO_SEND';error=$_.Exception.Message}}
  }
  $results|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'original-target-readback.json') -Encoding utf8
+ $reportText+="`n`n更新前活跃原对话核对（不是业务完成证明）：`n"+($results|ForEach-Object {"- $($_.threadId)：$($_.result)"}|Out-String)
  $target=Invoke-Mcp 'agbrio_read_chat' @{threadId=$ReportThreadId}
  $report=Send-Reviewed $ReportThreadId $target.state.watch.generation $reportText ('update-'+$Version+'-completion-report') $true
  $report|ConvertTo-Json -Depth 35|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'completion-report-receipt.json') -Encoding utf8
