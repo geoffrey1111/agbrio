@@ -76,6 +76,7 @@ try{
   Write-Host "Agbrio $Version is already installed and running."
   return
  }
+ try{[Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'}catch{Write-Warning 'Could not lower updater priority'}
  Write-Host "Updating Agbrio $installed -> $Version. Please keep this window open."
  if((Matching-Processes).Count){
   $old=Read-Control 'Status'
@@ -94,6 +95,7 @@ try{
  $backup=Join-Path $updateRoot ('backups/'+$installed+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N'))
  New-Item -ItemType Directory -Path $backup | Out-Null
  if($ConversationCheckpoint){Copy-Item -LiteralPath $ConversationCheckpoint -Destination (Join-Path $backup 'conversations-before.json')}
+ Write-Host "Backing up installation and profile to $backup"
  Copy-Item -LiteralPath $installRoot -Destination (Join-Path $backup 'installation') -Recurse
  if(Test-Path -LiteralPath $profile){Copy-Item -LiteralPath $profile -Destination (Join-Path $backup 'data') -Recurse}
  if((Matching-Processes).Count){throw 'Agbrio restarted during backup; installation cancelled'}
@@ -103,7 +105,7 @@ try{
   if([datetime]::UtcNow -ge $webviewDeadline){throw 'Agbrio WebView still running; no migration or installation attempted'}
   Start-Sleep -Milliseconds 250
  }
- & $StorageLayoutScript -StorageRoot $StorageRoot -Executable $exe -Migrate | Tee-Object -FilePath (Join-Path $backup 'storage-migration.txt')
+ & $StorageLayoutScript -StorageRoot $StorageRoot -Executable $exe -Migrate -ProgressFile (Join-Path $backup 'migration-progress.json') | Tee-Object -FilePath (Join-Path $backup 'storage-migration.txt')
  if((Matching-Processes).Count){throw 'Agbrio restarted during migration; installation cancelled'}
  Assert-Hash $package $InstallerSha256
  # NSIS /D must be last and unquoted: all remaining characters are the path.

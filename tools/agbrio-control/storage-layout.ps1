@@ -4,6 +4,7 @@ param(
  [string]$StorageRoot='',
  [string]$LocalDataRoot=$env:LOCALAPPDATA,
  [string]$Executable='',
+ [string]$ProgressFile='',
  [switch]$Migrate,
  [switch]$ValidateOnly,
  [switch]$FunctionsOnly,
@@ -66,13 +67,34 @@ function Initialize-AgbrioPrivateRoot {
   if($rule.AccessControlType -eq 'Allow' -and $ruleSid -notin $allowed){throw 'Unexpected reader on private Agbrio storage'}
  }
 }
+function Assert-AgbrioStorageHostStopped {
+ param([string]$StoppedExecutable)
+ if(!$StoppedExecutable){return}
+ $exact=[IO.Path]::GetFullPath($StoppedExecutable)
+ $name=[IO.Path]::GetFileName($exact).Replace("'","''")
+ $running=@(Get-CimInstance Win32_Process -Filter "Name='$name'" | Where-Object {!$_.ExecutablePath -or $_.ExecutablePath -ieq $exact})
+ if($running.Count){throw 'Host still running or restarted during migration; no further storage switch allowed'}
+}
+function Write-AgbrioMigrationProgress {
+ param([string]$Stage,[long]$Verified=0,[long]$Total=0,[long]$Bytes=0)
+ $status=[ordered]@{stage=$Stage;verifiedFiles=$Verified;totalFiles=$Total;verifiedBytes=$Bytes;observedAt=[datetime]::UtcNow.ToString('o')}
+ Write-Host ("Storage {0}: {1}/{2} files verified ({3:N1} MiB)." -f $Stage,$Verified,$Total,($Bytes/1MB))
+ if($ProgressFile){[IO.File]::WriteAllText($ProgressFile,($status|ConvertTo-Json -Compress))}
+}
+function Get-AgbrioStreamHash {
+ param([string]$Path)
+ $stream=[IO.File]::OpenRead($Path)
+ try{return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream))}finally{$stream.Dispose()}
+}
 function Move-AgbrioLayoutDirectory {
- param([string]$Source,[string]$Target,[string]$RetirementRoot)
+ param([string]$Source,[string]$Target,[string]$RetirementRoot,[string]$StoppedExecutable)
+ Assert-AgbrioStorageHostStopped $StoppedExecutable
  if(Test-AgbrioLayoutLink $Source $Target){return}
  $sourceFull=[IO.Path]::GetFullPath($Source);$targetFull=[IO.Path]::GetFullPath($Target)
  if($targetFull.StartsWith($sourceFull+'\',[StringComparison]::OrdinalIgnoreCase) -or $sourceFull.StartsWith($targetFull+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Storage migration paths overlap'}
  if(!(Test-Path -LiteralPath $Source)){
   New-Item -ItemType Directory -Path $Target -Force | Out-Null
+  Assert-AgbrioStorageHostStopped $StoppedExecutable
   New-Item -ItemType Junction -Path $Source -Target $Target | Out-Null
   return
  }
@@ -81,22 +103,38 @@ function Move-AgbrioLayoutDirectory {
  # database paths, request identities, hashes, OAuth or UNKNOWN receipts.
  $entries=@(Get-ChildItem -LiteralPath $Source -Recurse -Force -ErrorAction Stop)
  if($entries | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw "Nested links require separate review: $Source"}
- Copy-Item -LiteralPath $Source -Destination $Target -Recurse -Force
  $files=@($entries | Where-Object {!$_.PSIsContainer})
+ Write-AgbrioMigrationProgress 'COPYING' 0 $files.Count
+ $savedProgress=$ProgressPreference
+ try{$ProgressPreference='SilentlyContinue';Copy-Item -LiteralPath $Source -Destination $Target -Recurse -Force}finally{$ProgressPreference=$savedProgress}
+ Assert-AgbrioStorageHostStopped $StoppedExecutable
+ Write-AgbrioMigrationProgress 'VERIFYING' 0 $files.Count
+ $verified=[long]0;$verifiedBytes=[long]0;$timer=[Diagnostics.Stopwatch]::StartNew()
  foreach($file in $files){
-  $copy=Join-Path $Target ([IO.Path]::GetRelativePath($Source,$file.FullName))
-  if(!(Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-Item -LiteralPath $copy -Force).Length -ne $file.Length -or (Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Migration copy verification failed: $($file.FullName)"}
+  $copy=[IO.Path]::Combine($Target,[IO.Path]::GetRelativePath($Source,$file.FullName))
+  $copyInfo=[IO.FileInfo]::new($copy)
+  if(!$copyInfo.Exists -or $copyInfo.Length -ne $file.Length -or (Get-AgbrioStreamHash $copy) -cne (Get-AgbrioStreamHash $file.FullName)){throw "Migration copy verification failed: $($file.FullName)"}
+  $verified++;$verifiedBytes+=$file.Length
+  if($timer.ElapsedMilliseconds -ge 2000){
+   Assert-AgbrioStorageHostStopped $StoppedExecutable
+   Write-AgbrioMigrationProgress 'VERIFYING' $verified $files.Count $verifiedBytes
+   $timer.Restart()
+  }
  }
  if(@(Get-ChildItem -LiteralPath $Source -Recurse -File -Force).Count -ne $files.Count){throw 'Migration source changed during verification'}
+ Assert-AgbrioStorageHostStopped $StoppedExecutable
+ Write-AgbrioMigrationProgress 'SWITCHING' $verified $files.Count $verifiedBytes
  $parked=$Source+'.agbrio-relocated-'+[guid]::NewGuid().ToString('N')
  # Same-directory rename is atomic. If junction creation fails, restore the
  # original path before any Host is allowed to restart.
+ Assert-AgbrioStorageHostStopped $StoppedExecutable
  Move-Item -LiteralPath $Source -Destination $parked -Force
  try{New-Item -ItemType Junction -Path $Source -Target $Target | Out-Null}catch{Move-Item -LiteralPath $parked -Destination $Source -Force;throw}
  New-Item -ItemType Directory -Path $RetirementRoot -Force | Out-Null
  $retired=Join-Path $RetirementRoot ([IO.Path]::GetFileName($parked))
  # Preserve the old complete tree using the owner's exact Move-only policy.
  Move-Item -LiteralPath $parked -Destination $retired -Force
+ Write-AgbrioMigrationProgress 'COMPLETE' $verified $files.Count $verifiedBytes
  [pscustomobject]@{source=$Source;target=$Target;verifiedFiles=$files.Count;originalMovedTo=$retired}
 }
 if($FunctionsOnly){return}
@@ -106,10 +144,10 @@ $plan=Get-AgbrioStoragePlan $StorageRoot $LocalDataRoot
 if($ValidateOnly){$plan|ConvertTo-Json;return}
 if(!$Migrate -and $plan.legacyBytes -gt 0){throw 'AGBRIO_STORAGE_MIGRATION_REQUIRED: run the pinned independent updater before launching this version'}
 if($Migrate -and !$Executable){throw 'Exact installed executable required for stopped-Host migration'}
-if($Migrate -and @(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'" | Where-Object {$_.ExecutablePath -ieq [IO.Path]::GetFullPath($Executable)}).Count){throw 'Host still running; no storage migration attempted'}
+if($Migrate){Assert-AgbrioStorageHostStopped $Executable}
 if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($StorageRoot)).AvailableFreeSpace -lt $plan.migrationRequiredBytes){throw 'Insufficient storage migration space; no live paths changed'}
 Initialize-AgbrioPrivateRoot $StorageRoot
 $retirement=Join-Path 'D:/desktop/临时处理/_trash' ([datetime]::Now.ToString('yyyyMMdd')+'/01a22f5c/storage-relocation-'+[guid]::NewGuid().ToString('N'))
-foreach($row in (Get-AgbrioLayout $StorageRoot $LocalDataRoot)){Move-AgbrioLayoutDirectory $row.source $row.target $retirement}
+foreach($row in (Get-AgbrioLayout $StorageRoot $LocalDataRoot)){Move-AgbrioLayoutDirectory $row.source $row.target $retirement -StoppedExecutable $Executable}
 New-Item -ItemType Directory -Path (Join-Path $StorageRoot 'temp') -Force | Out-Null
 [pscustomobject]@{state='STORAGE_READY';root=$StorageRoot;data=(Join-Path $StorageRoot 'AIWorkRouter/data');webview=(Join-Path $StorageRoot 'WebView');temp=(Join-Path $StorageRoot 'temp');legacyPathsAreCompatibilityJunctions=$true}|ConvertTo-Json

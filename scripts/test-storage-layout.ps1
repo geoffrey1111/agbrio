@@ -17,7 +17,7 @@ try{
  if(!$invisible){throw 'Original hidden-file lookup failure not reproduced'}
  $expected=@{}
  Get-ChildItem -LiteralPath $source -Recurse -File -Force|ForEach-Object {$expected[[IO.Path]::GetRelativePath($source,$_.FullName)]=(Get-FileHash -LiteralPath $_.FullName).Hash}
- & $layout -LocalDataRoot "$fixture/local" -StorageRoot "$fixture/root" -Executable "$fixture/never-run.exe" -Migrate|Out-Null
+ & $layout -LocalDataRoot "$fixture/local" -StorageRoot "$fixture/root" -Executable "$fixture/never-run.exe" -Migrate -ProgressFile "$fixture/progress.json"|Out-Null
  foreach($relative in $expected.Keys){
   if((Get-FileHash -LiteralPath (Join-Path $target $relative)).Hash -cne $expected[$relative]){throw 'Hidden file content changed'}
   if((Get-FileHash -LiteralPath (Join-Path $source $relative)).Hash -cne $expected[$relative]){throw 'Legacy compatibility read changed'}
@@ -25,7 +25,32 @@ try{
  if(((Get-Item -LiteralPath "$target/.hidden-dir/system.dat" -Force).Attributes -band $flags) -ne $flags){throw 'File attributes lost'}
  if(!(Test-Path -LiteralPath "$target/empty" -PathType Container)){throw 'Empty directory lost'}
  & $layout -LocalDataRoot "$fixture/local" -StorageRoot "$fixture/root"|Out-Null
- Write-Output 'STORAGE_HIDDEN_SYSTEM_READONLY_EMPTY_AND_LEGACY_PATHS_PASS'
+ $progress=Get-Content -LiteralPath "$fixture/progress.json" -Raw|ConvertFrom-Json
+ if($progress.stage -ne 'COMPLETE' -or $progress.verifiedFiles -ne 2){throw 'Final progress receipt incorrect'}
+ . $layout -FunctionsOnly
+ $guardSource=Join-Path $fixture 'guard-source';$guardTarget=Join-Path $fixture 'guard-target'
+ New-Item -ItemType Directory -Path $guardSource|Out-Null
+ [IO.File]::WriteAllText("$guardSource/receipt.dat",'must remain in original tree')
+ $runningExe=(Get-Process -Id $PID).Path
+ $blocked=$false
+ try{Move-AgbrioLayoutDirectory $guardSource $guardTarget "$fixture/retired" -StoppedExecutable $runningExe|Out-Null}catch{
+  if($_.Exception.Message -notlike 'Host still running*'){throw};$blocked=$true
+ }
+ if(!$blocked -or (Test-Path -LiteralPath $guardTarget)){throw 'Running-process guard did not reject before copy'}
+ $originalGuard=(Get-Command Assert-AgbrioStorageHostStopped).ScriptBlock
+ $script:guardCalls=0
+ function Assert-AgbrioStorageHostStopped {
+  param([string]$StoppedExecutable)
+  $script:guardCalls++
+  if($script:guardCalls -ge 3){throw 'Host still running or restarted during migration; simulated restart'}
+ }
+ $blocked=$false
+ try{Move-AgbrioLayoutDirectory $guardSource $guardTarget "$fixture/retired" -StoppedExecutable "$fixture/never-run.exe"|Out-Null}catch{
+  if($_.Exception.Message -notlike 'Host still running*'){throw};$blocked=$true
+ }finally{Set-Item Function:Assert-AgbrioStorageHostStopped $originalGuard}
+ if(!$blocked -or ((Get-Item -LiteralPath $guardSource).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Late restart allowed a path switch'}
+ if((Get-Content -LiteralPath "$guardSource/receipt.dat" -Raw) -cne 'must remain in original tree'){throw 'Original receipt changed on abort'}
+ Write-Output 'STORAGE_HIDDEN_SYSTEM_READONLY_EMPTY_LEGACY_PROGRESS_AND_RESTART_GUARDS_PASS'
 }finally{
  if(Test-Path -LiteralPath $fixture){
   $full=[IO.Path]::GetFullPath($fixture)
