@@ -13,11 +13,13 @@ $session=([Diagnostics.Process]::GetCurrentProcess()).SessionId
 $explorers=@(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'"|Where-Object {$_.SessionId -eq $session})
 if(!$explorers.Count){throw 'Desktop owner is unavailable'}
 foreach($explorer in $explorers){if((Invoke-CimMethod -InputObject $explorer -MethodName GetOwnerSid).Sid -ne $ownerSid){throw 'Desktop owner differs from the current user'}}
-$payload=@{script=$scriptPath;scriptHash=$ScriptSha256;arguments=$argumentsPath;argumentsHash=$ArgumentsSha256;receipt=[IO.Path]::GetFullPath($BootstrapReceipt)}|ConvertTo-Json -Compress
+$payload=@{script=$scriptPath;scriptHash=$ScriptSha256;arguments=$argumentsPath;argumentsHash=$ArgumentsSha256;receipt=[IO.Path]::GetFullPath($BootstrapReceipt);storageRoot="D:/apps/AgbrioData/$ownerSid"}|ConvertTo-Json -Compress
 $encodedPayload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
 $bootstrap=@'
 $ErrorActionPreference='Stop'
 $job=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@PAYLOAD@@'))|ConvertFrom-Json
+$env:AGBRIO_STORAGE_ROOT=$job.storageRoot
+$env:TEMP=Join-Path $job.storageRoot 'temp';$env:TMP=$env:TEMP
 try{
  $process=Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
  @{state='STARTED';pid=$PID;parentPid=$process.ParentProcessId;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath $job.receipt -Encoding utf8
@@ -26,7 +28,7 @@ try{
  $global:LASTEXITCODE=0
  & $job.script @parameters
  if($LASTEXITCODE -ne 0){throw "Independent job exited with code $LASTEXITCODE"}
- @{state='COMPLETED';pid=$PID;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath $job.receipt -Encoding utf8
+ @{state='COMPLETED';pid=$PID;parentPid=$process.ParentProcessId;temp=$env:TEMP;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath $job.receipt -Encoding utf8
 }catch{
  @{state='FAILED_UNCONFIRMED_NO_REPLAY';pid=$PID;error=$_.Exception.Message;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath $job.receipt -Encoding utf8
 }

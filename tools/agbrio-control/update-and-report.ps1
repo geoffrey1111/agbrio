@@ -90,8 +90,10 @@ try{
  }
  if(!$metadataReady){throw 'Host installed and running; its MCP listener is unconfirmed'}
  $proxyReady=$false
- for($attempt=0;$attempt -lt 7;$attempt++){try{$null=Invoke-Mcp 'agbrio_capabilities' @{};$proxyReady=$true;break}catch{if($attempt -lt 6){Start-Sleep -Seconds 10}}}
+ for($attempt=0;$attempt -lt 7;$attempt++){try{$capabilities=Invoke-Mcp 'agbrio_capabilities' @{};$proxyReady=$true;break}catch{if($attempt -lt 6){Start-Sleep -Seconds 10}}}
  if(!$proxyReady){throw 'Host installed and running; proxy authorization/readiness is unconfirmed'}
+ if($capabilities.appVersion -cne $Version -or $capabilities.management.automaticCodexNoticeDelivery -cne 'WAIT_FOR_IDLE_NEVER_STEER' -or $capabilities.management.memberNotifications.cliCommand -cne 'SetMemberNotifications'){throw 'Host is installed; notification feature discovery does not match the verified version'}
+ @{appVersion=$capabilities.appVersion;management=$capabilities.management;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'feature-readback.json') -Encoding utf8
  $results=@()
  foreach($target in $checkpoint.targets){
   if(!$target.wasExecuting){continue}
