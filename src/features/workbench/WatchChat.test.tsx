@@ -506,12 +506,13 @@ it('AGY renders pending native echo and cached snapshot once and displays the na
  const user={id:'acp-user:'+request,turnId:'managed:acp-user:'+request,role:'user' as const,text:'only one instruction',order:1,clientId:request};
  const answer={id:'acp-agent:'+request,turnId:'managed:acp-agent:'+request,role:'assistant' as const,text:'only one progress update',order:2};
  const watch={...state.watch,threadId:key,checkedAt:Date.now(),snapshot:{state:'RUNNING',turnId:'old-control-turn',itemId:answer.id,text:answer.text}};
- const s:WatchChatState={...state,provider:'ANTIGRAVITY',progress:{replyId:request,processingObservedAt:Date.now(),phase:'TOOL',activeTools:2,promptPending:true,transportConnected:true},watch,ownedTurnId:'control-turn',externalBusy:true,publicMessages:[user,answer],historyRevision:'epoch',runtime:{model:'gemini-native',effort:'high',source:'NATIVE'},replies:[{...response(request,'SENDING'),threadId:key,turnId:null,text:user.text}]};
+ const s:WatchChatState={...state,provider:'ANTIGRAVITY',progress:{replyId:request,processingObservedAt:Date.now(),phase:'TOOL',publicPlan:[{content:'Native public plan step',status:'in_progress'}],activeTools:2,promptPending:true,transportConnected:true},watch,ownedTurnId:'control-turn',externalBusy:true,publicMessages:[user,answer],historyRevision:'epoch',runtime:{model:'gemini-native',effort:'high',source:'NATIVE'},replies:[{...response(request,'SENDING'),threadId:key,turnId:null,text:user.text}]};
  sessionStorage.setItem(`aiwr-watch-public-v3:${key}`,JSON.stringify([{...answer,turnId:'old-control-turn',seenAt:1}]));
  const command=vi.fn(async(_c:Record<string,unknown>)=>({messages:[user,answer],nextCursor:null,order:'OLDEST_FIRST'}));
  render(<WatchChat original={watch} api={{state:async()=>s,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
  await screen.findByText('only one instruction');
  await waitFor(()=>expect(screen.getAllByText('only one progress update')).toHaveLength(1));
+ expect(screen.getByRole('region',{name:'当前执行计划'})).toHaveTextContent('Native public plan step');
  expect(screen.getAllByText('only one instruction')).toHaveLength(1);
  expect(screen.getByText('gemini-native · high')).toBeVisible();
  expect(screen.getByLabelText('AGY 已开始处理，等待本轮结果')).toBeVisible();

@@ -53,6 +53,7 @@ export function watchTone(w:CodexWatch,now=Date.now()):[Tone,string]{
   return['run',uiText(w.enabled?'执行中':'执行中 · 监听已暂停')];
  }
  if(!w.enabled&&!w.threadId.startsWith("pi:"))return["done",uiText("监听已暂停")];
+ if(w.threadId.startsWith('antigravity:')&&w.progress&&!w.progress.promptPending&&w.snapshot.state==='RUNNING')return['done',uiText('本轮状态待确认')];
  // A classified upstream account problem (balance, quota, auth) is the owner's to fix, not a read failure.
  if(w.threadId.startsWith("pi:")&&providerOwnerAttention(w.errorCode))return["wait",uiText("需要你处理")];
  if(w.threadId.startsWith("pi:")&&w.snapshot.state==="FAILED")return["wait",uiText("执行失败")];

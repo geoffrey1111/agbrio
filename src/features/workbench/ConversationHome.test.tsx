@@ -166,3 +166,8 @@ it('distinguishes a quiet active turn from an expired status and recovers from a
  expect(await screen.findByText('结果已到达')).toBeVisible();
  expect(a.api.enable).not.toHaveBeenCalled();
 });
+
+it('does not present a cached AGY RUNNING snapshot as live execution after restart',()=>{
+ const row={...watch('antigravity:exact',Date.now(),'RUNNING'),progress:{activeTools:0,promptPending:false,transportConnected:true}};
+ expect(watchTone(row)).toEqual(['done','本轮状态待确认']);
+});

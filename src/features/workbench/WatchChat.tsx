@@ -160,8 +160,10 @@ export function WatchChat({ original, api, onBack,backLabel=uiText("最近通知
  const isDismissed=useDismissedAttention();
  const pending = state?.replies.find(r => !isDismissed(replyAttentionKey(original.threadId,r.id))&&((r.status==="UNKNOWN"||(r.status==="SENDING"&&!antigravity))||(r.status==="QUEUED"&&(claude||pi||r.mode!=="QUEUE"))));
  // Running follow-ups default to steering. Queueing always needs an explicit choice.
- const statusUnconfirmed=Boolean(stateReadError||historyReadError?.disconnected||state?.watch.errorCode);
- const active = (!listIsNewer&&Boolean(state?.ownedTurnId||state?.externalBusy)) || (listIsNewer?original.snapshot:state?.watch.snapshot??original.snapshot).state === "RUNNING";
+ const agyLive=antigravity?state?.progress:undefined;
+ const agyStaleRunning=Boolean(agyLive&&!agyLive.promptPending&&!state?.ownedTurnId&&!state?.externalBusy&&state?.watch.snapshot.state==='RUNNING');
+ const statusUnconfirmed=Boolean(stateReadError||historyReadError?.disconnected||state?.watch.errorCode||agyStaleRunning);
+ const active = agyLive?Boolean(agyLive.promptPending||state?.ownedTurnId||state?.externalBusy):(!listIsNewer&&Boolean(state?.ownedTurnId||state?.externalBusy)) || (listIsNewer?original.snapshot:state?.watch.snapshot??original.snapshot).state === "RUNNING";
  // A completed native turn may have commentary only. It needs a new SEND,
  // never steering; the Host still acquires and rechecks the exact idle writer.
  const completedWithoutFinal=!claude&&!pi&&!antigravity&&!listIsNewer&&!active&&state?.watch.snapshot.state==="RESULT_PENDING"&&state.latestTurn?.threadId===original.threadId&&state.latestTurn.turnId===state.watch.snapshot.turnId&&state.latestTurn.status==="completed"&&state.latestTurn.willRetry===false;
@@ -358,6 +360,7 @@ export function WatchChat({ original, api, onBack,backLabel=uiText("最近通知
 
   </div>
   <div className="v4-chat-dock">
+   {antigravity&&active&&Boolean(state?.progress?.publicPlan?.length)&&<section className="v4-chat-feedback agbrio-native-plan" aria-label={uiText('当前执行计划')}><ol>{state!.progress!.publicPlan!.map((entry,index)=><li key={index}><span>{uiText(entry.status==='completed'?'已完成':entry.status==='in_progress'?'进行中':'待执行')}</span> · {entry.content}</li>)}</ol></section>}
    {antigravity&&active&&state?.progress?.promptPending&&<p className="v4-chat-feedback agbrio-native-progress" role="status">{!state.progress.transportConnected?uiText('AGY 连接中断，投递结果待核实'):!state.progress.processingObservedAt?uiText('正在等待 AGY 接收确认…'):state.progress.phase==='THINKING'?uiText('AGY 正在思考；公开进展会自动同步。'):state.progress.activeTools>0?uiText('AGY 正在使用工具 · {0} 项进行中',state.progress.activeTools):state.progress.phase==='TOOL'?uiText('AGY 工具阶段已更新，等待下一步。'):uiText('AGY 已开始处理，等待公开进展或本轮结果。')}{state.progress.lastNativeEventAt&&<span> · {uiText('最近活动')} {new Date(state.progress.lastNativeEventAt).toLocaleTimeString(getLanguage(),{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</span>}</p>}
    {(newMessages||awayFromLatest)&&<button type="button" className="v4-chat-new-messages" onClick={()=>{scrollIntent.current='down';followLatest.current=true;setNewMessages(false);setAwayFromLatest(false);reader.current?.scrollTo({top:reader.current.scrollHeight,behavior:"instant"});}}>{uiText("回到最新消息")}</button>}
    {notice&&!error&&!pending&&!unconfirmed&&<p role="status" className="v4-chat-feedback">{uiText(notice)}</p>}
