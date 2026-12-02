@@ -78,3 +78,22 @@ The generator verifies the recorded installer/native hashes, requires signature
 and native-byte proof flags, copies maintained helpers, pins their fresh hashes,
 and parses the generated wrapper. Then run that wrapper with -ValidateOnly.
 The generator is not the signature verifier and does not install or start Host.
+
+## AGY independent broker handoff
+
+For the owner-selected AGY OAuth proxy, build its locked standalone crate first
+and pass its exact executable through -AgyMcpProxyExecutable together with the
+frontend snapshot. The signed NSIS must contain that resource. Extract it and
+compare SHA256 as well as the main native proof; a build-directory hash alone is
+not bundled-resource evidence. Run proxy regressions, unauthorized real pipe/
+stdio smoke, and repeat Prepare on the already-protected directory. Preparation
+must write only the current-user DACL, never require audit-policy privilege.
+
+Generate the consent-first combined command with
+tools/agy-mcp-proxy/New-ProxyHandoff.ps1, using verification evidence including
+proxyBundleProofPassed/proxySha256. Run its complete -ValidateOnly, which must
+not start OAuth, switch native configuration or stop Host. Actual owner execution
+performs consent plus read-only MCP discovery, rechecks update preflight, activates
+the pinned bridge and invokes the independent updater. Installation/readiness and
+proxy authorization/discovery remain distinct. OAuth/tool uncertainties are never
+replayed. The real AGY model consumer still needs post-consent acceptance.

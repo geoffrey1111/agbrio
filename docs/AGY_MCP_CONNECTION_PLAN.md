@@ -1,6 +1,6 @@
 # AGY MCP connection: diagnosis and proposed isolated proxy
 
-Status: independent proxy implemented; package validation and real owner consent pending. Native OAuth behavior is unchanged until owner activation.
+Status: independent proxy implemented and rc199 signed package verified; real owner consent, installation and AGY-native acceptance are pending. Native OAuth behavior is unchanged until owner activation.
 
 ## Evidence and current limit
 
