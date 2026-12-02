@@ -104,6 +104,13 @@ Var AgbrioPreviousDirectory
   ReadRegStr $AgbrioLegacyDirectory SHCTX "${AGBRIO_LEGACY_PRODUCT}" ""
   ReadRegStr $R0 SHCTX "${MANUPRODUCTKEY}" ""
   StrCpy $AgbrioPreviousDirectory $R0
+  ; Fresh default installations keep application bytes off the system drive.
+  ; Preserve every registered or explicitly selected installation directory.
+  ${If} $R0 == ""
+  ${AndIf} $AgbrioLegacyDirectory == ""
+  ${AndIf} $INSTDIR == "$LOCALAPPDATA\${PRODUCTNAME}"
+    StrCpy $INSTDIR "D:\apps\Agbrio"
+  ${EndIf}
   ${If} $R0 == ""
   ${AndIf} $AgbrioLegacyDirectory != ""
     IfFileExists "$AgbrioLegacyDirectory\${MAINBINARYNAME}.exe" 0 agbrio_pre_done

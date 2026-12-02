@@ -115,3 +115,25 @@ messages Claude or calls Claude APIs.
 - **Feedback:** include Agbrio/Codex/Windows versions, entry, connection type, failing step, exact error/time and active-work status. Redact private text, username paths, full callback URLs, tokens, codes and keys. [Report a bug](https://github.com/geoffrey1111/agbrio/issues/new?template=bug_report.yml).
 
 Bounded Windows/package/native/live-connection checks do not certify every history, Desktop Code Mode, future update, crash case or physical-phone experience. macOS is not an accepted release target. [FAQ](FAQ.md) · [Release evidence](RELEASE_0.1.35-rc.57.md) · [Build](BUILD.md).
+
+## Windows storage (owner policy, 2026-12-02)
+
+Agbrio defaults to `D:/apps/AgbrioData/<Windows user SID>` for its own data,
+WebView, caches, logs, updates and temporary files. `AGBRIO_STORAGE_ROOT` may
+explicitly choose another absolute non-system-drive directory. The normal
+Windows/provider AppData and native account homes are not globally changed.
+PowerShell 7 is required for first-launch storage preparation and local updates.
+Existing C profile paths become exact compatibility junctions to verified D
+contents, keeping existing plugin, attachment and receipt paths valid without
+changing their identities. Junctions retain only filesystem redirection metadata
+on C; their file payload lives on D. Fresh default program installation is
+`D:/apps/Agbrio`; registered or explicitly chosen install directories are kept.
+
+For an existing real C profile, use the independently launched pinned updater.
+It estimates backup plus migration capacity before stopping the exact Host,
+backs up on D, waits for its WebView to exit, verifies the complete copied tree,
+then switches legacy paths. Original trees move into the user's `_trash`;
+installation temporary files use D. A partial destination or unexpected link
+stops migration rather than overwriting an original. Starting the new binary
+against an unmigrated real C profile fails closed. Normal startup checks only
+the links; it does not re-enumerate or copy profile contents.

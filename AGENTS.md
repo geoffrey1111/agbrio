@@ -1,3 +1,18 @@
+# Owner supplement 2026-12-02: keep Agbrio-owned bytes off C
+
+Owner: "之前有在C盘写入什么吗 有的话也清理掉 agbrio全部默认不写C盘".
+Default storage is D:/apps/AgbrioData/<current Windows SID>: runtime data,
+WebView, logs, caches, update backups and installer/child-process temporary files.
+Do not globally redirect LOCALAPPDATA, USERPROFILE or other native providers'
+authentication homes. Preserve legacy absolute references through exact junctions
+whose payload is on D; never rewrite message/receipt/OAuth/UNKNOWN records for a
+filesystem migration. Existing active data moves only with Host and its WebView
+closed by the independent pinned owner updater. Verify copied bytes before the
+path switch, retain originals via exact Move, and check per-volume capacity
+before requesting Host exit. Historical C update backups were about 42.8 GB;
+the current task retains them as an E:/AgbrioBackups/geo recovery archive rather
+than dropping unique recovery copies. Public release remains separately gated.
+
 # Owner supplement 2026-12-01: Claude journal maintenance
 
 Owner requires Claude event journal cleanup at most once per 24 hours, outside

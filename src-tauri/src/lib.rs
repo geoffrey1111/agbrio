@@ -1,3 +1,4 @@
+pub mod storage_layout;
 mod claude_manager_wake;
 #[tauri::command]
 async fn claude_manager_wake_settings(state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{state.store.claude_manager_wake_settings()}

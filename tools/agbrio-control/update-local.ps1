@@ -7,6 +7,8 @@ param(
  [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$NativeSha256,
  [string]$Executable=(Join-Path $PSScriptRoot '../ai-work-router.exe'),
  [string]$ConversationCheckpoint='',
+ [string]$StorageRoot='',
+ [string]$StorageLayoutScript=(Join-Path $PSScriptRoot 'storage-layout.ps1'),
  [switch]$ValidateOnly
 )
 $ErrorActionPreference='Stop'
@@ -42,9 +44,26 @@ $installed=[semver](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if($installed -gt $desired){throw 'A newer Agbrio is installed; refusing downgrade'}
 if($package.StartsWith($installRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Keep the update package outside the installation directory'}
 Assert-Hash $package $InstallerSha256
-if($ValidateOnly){if($ConversationCheckpoint){Assert-ConversationCheckpoint (Read-Control 'Status')};[pscustomobject]@{state='VALIDATED_ONLY';installedVersion="$installed";targetVersion=$Version;installer=$package;stopped=$false;installed=$false}|ConvertTo-Json;return}
+# All capacity and migration checks run before asking the live Host to exit.
+if(!(Test-Path -LiteralPath $StorageLayoutScript -PathType Leaf)){throw 'Storage layout helper missing; no shutdown requested'}
+$legacyLock=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/updates/local-update.lock'
+if(Test-Path -LiteralPath $legacyLock){
+ try{$legacyProbe=[IO.File]::Open($legacyLock,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$legacyProbe.Dispose()}
+ catch{throw 'Another legacy updater or backup relocation is active. No shutdown requested.'}
+}
+$storagePlan=(& $StorageLayoutScript -StorageRoot $StorageRoot -ValidateOnly | Out-String | ConvertFrom-Json)
+$StorageRoot=[string]$storagePlan.root
+$profile=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data'
+$installationBytes=[long]((Get-ChildItem -LiteralPath $installRoot -Recurse -File -Force | Measure-Object Length -Sum).Sum)
+$profileBytes=if(Test-Path -LiteralPath $profile){[long]((Get-ChildItem -LiteralPath $profile -Recurse -File -Force | Measure-Object Length -Sum).Sum)}else{0}
+$requiredBytes=$installationBytes*2+$profileBytes+$storagePlan.migrationRequiredBytes+(Get-Item -LiteralPath $package).Length*3
+$availableBytes=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($StorageRoot)).AvailableFreeSpace
+if($availableBytes -lt $requiredBytes){throw "Insufficient non-system-drive space: need $requiredBytes bytes, available $availableBytes. No shutdown requested."}
+if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:SystemRoot)).AvailableFreeSpace -lt 512MB){throw 'Windows system drive has less than 512 MiB free; no shutdown requested'}
+if($ValidateOnly){if($ConversationCheckpoint){Assert-ConversationCheckpoint (Read-Control 'Status')};[pscustomobject]@{state='VALIDATED_ONLY';installedVersion="$installed";targetVersion=$Version;installer=$package;storageRoot=$StorageRoot;backupRoot=(Join-Path $StorageRoot 'updates/backups');requiredBytes=$requiredBytes;availableBytes=$availableBytes;stopped=$false;installed=$false}|ConvertTo-Json;return}
 
-$updateRoot=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/updates'
+& $StorageLayoutScript -StorageRoot $StorageRoot -InitializeRootOnly
+$updateRoot=Join-Path $StorageRoot 'updates'
 New-Item -ItemType Directory -Path $updateRoot -Force | Out-Null
 # An exclusive local file lock prevents two copies from stopping/installing together.
 $lock=[IO.File]::Open((Join-Path $updateRoot 'local-update.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
@@ -76,18 +95,31 @@ try{
  New-Item -ItemType Directory -Path $backup | Out-Null
  if($ConversationCheckpoint){Copy-Item -LiteralPath $ConversationCheckpoint -Destination (Join-Path $backup 'conversations-before.json')}
  Copy-Item -LiteralPath $installRoot -Destination (Join-Path $backup 'installation') -Recurse
- $profile=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data'
  if(Test-Path -LiteralPath $profile){Copy-Item -LiteralPath $profile -Destination (Join-Path $backup 'data') -Recurse}
  if((Matching-Processes).Count){throw 'Agbrio restarted during backup; installation cancelled'}
+ $webviewDeadline=[datetime]::UtcNow.AddSeconds(30)
+ $legacyWebview=Join-Path $env:LOCALAPPDATA 'com.geoffrey.aiworkrouter'
+ while(@(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object {$_.CommandLine -and $_.CommandLine.Contains($legacyWebview,[StringComparison]::OrdinalIgnoreCase)}).Count){
+  if([datetime]::UtcNow -ge $webviewDeadline){throw 'Agbrio WebView still running; no migration or installation attempted'}
+  Start-Sleep -Milliseconds 250
+ }
+ & $StorageLayoutScript -StorageRoot $StorageRoot -Executable $exe -Migrate | Tee-Object -FilePath (Join-Path $backup 'storage-migration.txt')
+ if((Matching-Processes).Count){throw 'Agbrio restarted during migration; installation cancelled'}
  Assert-Hash $package $InstallerSha256
  # NSIS /D must be last and unquoted: all remaining characters are the path.
- $setup=Start-Process -FilePath $package -ArgumentList "/S /UPDATE /D=$installRoot" -WindowStyle Hidden -Wait -PassThru
+ $installerTemp=Join-Path $StorageRoot ('temp/install-'+[guid]::NewGuid().ToString('N'))
+ New-Item -ItemType Directory -Path $installerTemp -Force | Out-Null
+ $priorTemp=$env:TEMP;$priorTmp=$env:TMP
+ try{
+  $env:TEMP=$installerTemp;$env:TMP=$installerTemp
+  $setup=Start-Process -FilePath $package -ArgumentList "/S /UPDATE /D=$installRoot" -WindowStyle Hidden -Wait -PassThru
+ }finally{$env:TEMP=$priorTemp;$env:TMP=$priorTmp}
  if($setup.ExitCode -ne 0){throw "Installer exited with code $($setup.ExitCode)"}
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed executable version differs'}
  $new=Read-Control 'Start'
  if($new.state -ne 'RUNNING' -or $new.appVersion -cne $Version){throw 'New Host readiness is unconfirmed'}
- $receipt=[ordered]@{state='INSTALLED_AND_RUNNING';version=$Version;installedAt=[DateTime]::UtcNow.ToString('o');installerSha256=$InstallerSha256;nativeSha256=$NativeSha256;instanceId=$new.instanceId;pid=$new.pid;backup=$backup;taskContinuationVerified=$false;conversationCheckpoint=if($ConversationCheckpoint){Join-Path $backup 'conversations-before.json'}else{$null}}
+ $receipt=[ordered]@{state='INSTALLED_AND_RUNNING';version=$Version;installedAt=[DateTime]::UtcNow.ToString('o');installerSha256=$InstallerSha256;nativeSha256=$NativeSha256;instanceId=$new.instanceId;pid=$new.pid;backup=$backup;storageRoot=$StorageRoot;installerTemp=$installerTemp;taskContinuationVerified=$false;conversationCheckpoint=if($ConversationCheckpoint){Join-Path $backup 'conversations-before.json'}else{$null}}
  $receipt|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $backup 'receipt.json') -Encoding utf8
  $receipt|ConvertTo-Json
 }catch{
