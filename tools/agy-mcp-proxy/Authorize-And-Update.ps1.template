@@ -1,0 +1,33 @@
+#Requires -Version 7.2
+[CmdletBinding()]param([switch]$ValidateOnly)
+$ErrorActionPreference='Stop'
+$setup=Join-Path $PSScriptRoot 'Setup-Agbrio-AgyProxy-@@SHORT@@.ps1'
+$update=Join-Path $PSScriptRoot 'Update-Agbrio-@@SHORT@@.ps1'
+$proxy='@@PROXY@@'
+if((Get-FileHash -LiteralPath $setup).Hash -ine '@@SETUP_HASH@@'){throw 'Proxy setup bytes changed'}
+if((Get-FileHash -LiteralPath $update).Hash -ine '@@UPDATE_HASH@@'){throw 'Pinned update wrapper bytes changed'}
+if((Get-FileHash -LiteralPath $proxy).Hash -ine '@@PROXY_HASH@@'){throw 'Signed installer proxy payload bytes changed'}
+& $update -ValidateOnly
+if($LASTEXITCODE -ne 0){throw 'Update preflight failed; no authorization or configuration changed'}
+if($ValidateOnly){Write-Host 'PROXY_AND_UPDATE_VALIDATED_ONLY; no OAuth, native config or running process changes';return}
+Write-Host 'First complete OAuth consent. Then this window activates the proxy and updates Agbrio. Updating restarts Host and may interrupt active tasks; no task replay.'
+& $setup -Phase Prepare -Executable $proxy -ExpectedSha256 '@@PROXY_HASH@@'
+& $setup -Phase Authorize -Executable $proxy -ExpectedSha256 '@@PROXY_HASH@@'
+& $update -ValidateOnly
+if($LASTEXITCODE -ne 0){throw 'Post-consent update preflight failed; native configuration was not switched'}
+# Switch only after actual consent and read-only MCP discovery succeed. The
+# following independent updater immediately supplies the matching adapter.
+& $setup -Phase Activate -Executable $proxy -ExpectedSha256 '@@PROXY_HASH@@'
+try{
+ & $update
+ if($LASTEXITCODE -ne 0){throw 'Pinned update did not complete'}
+}catch{
+ Write-Warning 'Proxy consent/configuration were retained. Host update is not confirmed; inspect its durable receipt before any retry. No task was replayed.'
+ throw
+}
+& $setup -Phase Status -Executable $proxy -ExpectedSha256 '@@PROXY_HASH@@'
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$live=Join-Path "D:/apps/AgbrioData/$sid/mcp-proxy/versions/@@PROXY_HASH@@" 'agy-mcp-proxy.exe'
+$check=(& $live check|Out-String|ConvertFrom-Json)
+if($LASTEXITCODE -ne 0 -or !$check.ok){throw 'Host is updated; proxy MCP discovery is not confirmed. No task was replayed'}
+Write-Host 'UPDATED_AND_PROXY_CONNECTED. Existing native identities retained; no business messages sent or replayed.'

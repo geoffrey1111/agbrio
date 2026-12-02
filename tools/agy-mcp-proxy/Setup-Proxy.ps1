@@ -84,7 +84,7 @@ if($Phase -eq 'Activate'){
  # OS-owned autostart registration only; all Agbrio files remain on D.
  $run='HKCU:/Software/Microsoft/Windows/CurrentVersion/Run'
  $pwsh=(Get-Command pwsh).Source;$launcher=Join-Path $root 'Start-Proxy.ps1'
- New-Item -Path $run -Force|Out-Null
+ if(!(Test-Path -LiteralPath $run)){New-Item -Path $run|Out-Null}
  New-ItemProperty -Path $run -Name 'AgbrioAgyMcpProxy' -Value ('"'+$pwsh+'" -NoProfile -WindowStyle Hidden -File "'+$launcher+'"') -PropertyType String -Force|Out-Null
  @{state='ACTIVATED_FOR_NEXT_NATIVE_CONNECTION';nativeConfigBackup=$backup;restartActiveAgents=$false;automaticWriteRetry=$false}|ConvertTo-Json
 }
