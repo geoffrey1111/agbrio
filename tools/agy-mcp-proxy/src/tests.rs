@@ -30,7 +30,7 @@ fn fixture_at(
     let count = Arc::new(AtomicUsize::new(0));
     let hits = count.clone();
     let task = std::thread::spawn(move || {
-        for (status, v) in replies {
+        for (status, mut v) in replies {
             let start = std::time::Instant::now();
             let (mut stream, _) = loop {
                 match listener.accept() {
@@ -65,6 +65,14 @@ fn fixture_at(
                         break;
                     }
                 }
+            }
+            if let Some(expected) = v
+                .as_object_mut()
+                .and_then(|v| v.remove("__expectedProtocol"))
+            {
+                let request = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+                assert!(request.lines().any(|line| line.trim_end()
+                    == format!("mcp-protocol-version: {}", expected.as_str().unwrap())));
             }
             hits.fetch_add(1, Ordering::SeqCst);
             let body = v.to_string();
@@ -295,4 +303,31 @@ fn standard_oauth_registration_pkce_callback_and_exchange_persist_one_pair() {
         "new-fixture-client"
     );
     assert_eq!(b.token().unwrap(), "fixture-access-new");
+}
+
+#[test]
+fn negotiated_modern_protocol_can_forward_events_without_replay() {
+    let (base, count, server) = fixture(vec![(
+        200,
+        json!({"jsonrpc":"2.0","id":8,"result":{"accepted":true},"__expectedProtocol":"2026-07-28"}),
+    )]);
+    let b = seeded(base);
+    b.credentials.lock().unwrap().expires_at = broker::now() + 3600;
+    let result = b
+        .rpc_with_protocol(
+            json!({"jsonrpc":"2.0","id":8,"method":"events/subscribe","params":{}}),
+            "2026-07-28",
+        )
+        .unwrap();
+    assert_eq!(result["result"]["accepted"], true);
+    server.join().unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        b.rpc_with_protocol(
+            json!({"jsonrpc":"2.0","id":9,"method":"tools/list"}),
+            "bad\r\nheader"
+        )
+        .unwrap_err(),
+        "UNSUPPORTED_MCP_PROTOCOL_NOT_SENT"
+    );
 }

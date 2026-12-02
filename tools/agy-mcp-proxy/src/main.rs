@@ -106,7 +106,7 @@ async fn serve() -> Result<(), String> {
  if initialized.get("error").is_some(){return Err("INITIALIZE_FAILED".into())}
  let tools=b.rpc(json!({"jsonrpc":"2.0","id":"proxy-check-tools","method":"tools/list","params":{}}))?;
  let count=tools.pointer("/result/tools").and_then(Value::as_array).filter(|v|!v.is_empty()).ok_or("TOOLS_DISCOVERY_FAILED")?.len();Ok(json!({"state":"CONNECTED","toolCount":count,"businessMessagesSent":0,"automaticWriteRetry":false}))
- })(),Some("rpc")=>b.rpc(request["message"].clone()),_=>Err("INVALID_OPERATION".into())};match result{Ok(v)=>json!({"ok":true,"value":v}),Err(e)=>json!({"ok":false,"error":e,"automaticWriteRetry":false})}}).await;
+ })(),Some("rpc")=>b.rpc_with_protocol(request["message"].clone(),request["protocolVersion"].as_str().unwrap_or("2025-03-26")),_=>Err("INVALID_OPERATION".into())};match result{Ok(v)=>json!({"ok":true,"value":v}),Err(e)=>json!({"ok":false,"error":e,"automaticWriteRetry":false})}}).await;
             if let Ok(value) = response {
                 if let Ok(mut bytes) = serde_json::to_vec(&value) {
                     if bytes.len() <= LIMIT as usize {
@@ -142,6 +142,7 @@ async fn main() {
             tokio::task::spawn_blocking(move || {
                 let stdin = std::io::stdin();
                 let mut input = std::io::BufReader::new(stdin.lock());
+                let mut protocol = String::from("2025-03-26");
                 loop {
                     let mut line = Vec::new();
                     use std::io::Read;
@@ -156,10 +157,22 @@ async fn main() {
                         return Err("REQUEST_TOO_LARGE_NOT_SENT".into());
                     }
                     let v: Value = serde_json::from_slice(&line).map_err(|_| "INVALID_JSON_RPC")?;
+                    let proposed = if v["method"] == "server/discover" {
+                        "2026-07-28".to_owned()
+                    } else if v["method"] == "initialize" {
+                        v.pointer("/params/protocolVersion")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&protocol)
+                            .to_owned()
+                    } else {
+                        protocol.clone()
+                    };
                     let result = runtime.block_on(async {
                         tokio::time::timeout(
                             Duration::from_secs(95),
-                            exchange(json!({"operation":"rpc","message":v})),
+                            exchange(
+                                json!({"operation":"rpc","message":v,"protocolVersion":proposed}),
+                            ),
                         )
                         .await
                     });
@@ -169,6 +182,15 @@ async fn main() {
                             Ok(Ok(r)) => error(&v, r["error"].as_str().unwrap_or("PROXY_ERROR")),
                             _ => error(&v, "PROXY_RESULT_UNCONFIRMED_NO_REPLAY"),
                         };
+                        if matches!(v["method"].as_str(), Some("initialize" | "server/discover"))
+                            && output.get("error").is_none()
+                        {
+                            protocol = output
+                                .pointer("/result/protocolVersion")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&proposed)
+                                .to_owned();
+                        }
                         let mut stdout = std::io::stdout().lock();
                         writeln!(stdout, "{output}")
                             .and_then(|_| stdout.flush())

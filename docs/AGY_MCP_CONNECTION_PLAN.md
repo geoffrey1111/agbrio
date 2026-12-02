@@ -82,7 +82,7 @@ configuration and runs the verified Host update; that update must complete befor
 new Agbrio AGY connections use the stdio entry. Existing active prompts are not
 silently reloaded, cloned, interrupted or resent.
 
-Acceptance so far: sixteen tests cover concurrent rotation, persisted restart,
+Acceptance so far: seventeen tests cover concurrent rotation, persisted restart,
 crash fencing, offline Host, grant rejection, service backoff, no tool replay,
 response IDs, DPAPI tamper, lease exclusion, owner pinning and OAuth/PKCE callback
 flow against local fixtures. A real unauthorized broker/stdio process round trip
@@ -94,3 +94,5 @@ remain acceptance gates; fixture success is not deployed connection success.
 
 Primary transport references: https://agentclientprotocol.github.io/typescript-sdk/types/McpServerStdio.html
 and https://antigravity.google/docs/mcp/ . Native AGY remains the model/runtime owner.
+
+The stdio bridge retains its negotiated MCP protocol per client, including 2026-07-28 Events, instead of pinning all upstream requests to a legacy protocol. Unsupported protocol/header injection is rejected before dispatch. This header behavior has an actual HTTP request assertion in the local fixture.

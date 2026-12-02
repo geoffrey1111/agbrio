@@ -149,6 +149,15 @@ impl Broker {
         json!({"state":if c.inflight{"REFRESH_UNCONFIRMED"}else if c.refresh_token.is_empty(){"OWNER_AUTHORIZATION_REQUIRED"}else{"AUTHORIZED"},"expiresAt":c.expires_at,"scope":c.scope,"upstream":self.base,"automaticWriteRetry":false})
     }
     pub fn rpc(&self, input: Value) -> Result<Value, String> {
+        self.rpc_with_protocol(input, "2025-03-26")
+    }
+    pub fn rpc_with_protocol(&self, input: Value, protocol: &str) -> Result<Value, String> {
+        if !matches!(
+            protocol,
+            "2025-03-26" | "2025-06-18" | "2025-11-25" | "2026-07-28"
+        ) {
+            return Err("UNSUPPORTED_MCP_PROTOCOL_NOT_SENT".into());
+        }
         if input["jsonrpc"] != "2.0" || !input["method"].is_string() {
             return Err("INVALID_JSON_RPC".into());
         }
@@ -162,7 +171,7 @@ impl Broker {
             .post(format!("{}/mcp", self.base))
             .bearer_auth(token)
             .header("Accept", "application/json, text/event-stream")
-            .header("mcp-protocol-version", "2025-03-26")
+            .header("mcp-protocol-version", protocol)
             .json(&input)
             .send()
             .map_err(|_| "MCP_RESULT_UNCONFIRMED_READ_ORIGINAL_RECEIPT")?;
