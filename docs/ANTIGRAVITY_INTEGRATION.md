@@ -212,3 +212,14 @@ for exact commands. Native full access does not grant extra Agbrio MCP scopes.
 Native confirmed terminal results also reach standalone `codex_wait` TASK/TURN
 subscriptions. Recovery uses the original SENT receipt with exact generation,
 project and current subscription; no UNKNOWN is declared completed or replayed.
+
+## Independent MCP broker (owner choice 2026-12-02)
+
+The owner opted into `tools/agy-mcp-proxy`, a separate standard OAuth client,
+not a model proxy or extraction of native credentials. See
+[AGY_MCP_CONNECTION_PLAN.md](AGY_MCP_CONNECTION_PLAN.md). After real owner consent,
+the exact hash-pinned stdio bridge may replace only the enabled Agbrio entry.
+Native ACP per-session workers, identities, permissions and task receipts remain.
+Other MCP servers and native provider authentication are unchanged. Existing
+active prompts are not silently migrated or replayed. Host updates leave the
+independent broker and its D-drive DPAPI credentials running.

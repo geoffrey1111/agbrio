@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$')][string]$Version,[string]$NotesFile='',[ValidateSet('lzma','zlib')][string]$Compression='lzma',[string]$HostedControlOrigin=$env:AGBRIO_HOSTED_CONTROL_ORIGIN,[switch]$SelfHostedOnly,[string]$SigningCredentialsDirectory='',[switch]$BundleOnly,[ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedExecutableSha256,[string]$FrontendSnapshotDirectory='')
+param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$')][string]$Version,[string]$NotesFile='',[ValidateSet('lzma','zlib')][string]$Compression='lzma',[string]$HostedControlOrigin=$env:AGBRIO_HOSTED_CONTROL_ORIGIN,[switch]$SelfHostedOnly,[string]$SigningCredentialsDirectory='',[switch]$BundleOnly,[ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedExecutableSha256,[string]$FrontendSnapshotDirectory='',[string]$AgyMcpProxyExecutable='')
 $ErrorActionPreference='Stop'
 function Get-SnapshotFrontendDirectory([string]$RepoRoot,[string]$Snapshot) {
  $relative=[IO.Path]::GetRelativePath((Join-Path $RepoRoot 'src-tauri'),$Snapshot).Replace('\','/')
@@ -51,6 +51,11 @@ try{
   $runtimeRoot=(Join-Path $repoRoot 'runtime')+[IO.Path]::DirectorySeparatorChar
   if(!$snapshot.StartsWith($runtimeRoot,[StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath (Join-Path $snapshot 'index.html'))){throw 'Frontend snapshot must be a verified task-owned runtime directory'}
   $resources=@{'../dist'=$null};$resources[$snapshot.Replace('\','/')]='dist'
+  if($AgyMcpProxyExecutable){
+   $proxy=(Resolve-Path -LiteralPath $AgyMcpProxyExecutable).Path
+   if(!(Test-Path -LiteralPath $proxy -PathType Leaf) -or [IO.Path]::GetFileName($proxy) -cne 'agy-mcp-proxy.exe'){throw 'Expected the verified independent AGY proxy executable'}
+   $resources[$proxy.Replace('\','/')]='agy-mcp-proxy.exe'
+  }
   $configuration.bundle.resources=$resources
   # A drive-absolute Windows path can deserialize as FrontendDist::Url and
   # launch file:///D:/... instead of embedding portable application assets.

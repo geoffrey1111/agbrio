@@ -1,5 +1,14 @@
 # Local update preparation is mandatory
 
+Owner decision 2026-12-02: implement the independent AGY MCP OAuth broker and
+finish code, fixtures and pinned package before requesting first OAuth consent.
+This supersedes native HTTP-only forwarding for the owner-activated, hash-pinned
+Agbrio stdio bridge only. No extraction of native AGY credentials, scope increase,
+hidden session migration, refresh-token replay or uncertain tool replay is allowed.
+Broker files and versioned executables live under the D storage root and survive
+Host updates. Existing running native sessions remain untouched until a safe idle
+boundary; consent is still a real owner action and may not be self-approved.
+
 Before packaging or handing over any Windows update command, read
 [docs/WINDOWS_LOCAL_UPDATE.md](docs/WINDOWS_LOCAL_UPDATE.md) and follow its
 executable gates. Generate scripts from maintained sources, pin exact bytes,

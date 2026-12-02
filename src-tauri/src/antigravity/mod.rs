@@ -2,6 +2,7 @@
 //! Native credentials, tools and permissions stay inside agy. No model proxy.
 mod rpc;
 mod mcp_readiness;
+mod proxy_config;
 mod defaults;
 use crate::{
     host_application::RouterCore,
@@ -331,6 +332,10 @@ fn native_mcp_servers() -> Result<Value,String> {
 fn configured_mcp_servers(config:&Value)->Result<Value,String>{
     let Some(entry)=config.pointer("/mcpServers/agbrio").filter(|e|e.is_object()) else{return Ok(json!([]))};
     if entry["disabled"]==true{return Ok(json!([]))}
+    if entry.get("command").is_some(){
+        let root=crate::storage_layout::app_root()?;let home=root.parent().ok_or("ANTIGRAVITY_PROXY_NOT_ACTIVATED")?;
+        return proxy_config::configured(entry,&home.join("mcp-proxy/bridge.json"));
+    }
     let url=entry["serverUrl"].as_str().or_else(||entry["url"].as_str()).ok_or("ANTIGRAVITY_AGBRIO_MCP_HTTP_REQUIRED")?;
     let parsed=url::Url::parse(url).map_err(|_|"ANTIGRAVITY_AGBRIO_MCP_ENDPOINT_INVALID")?;
     if !matches!(parsed.scheme(),"http"|"https") || !parsed.username().is_empty() || parsed.password().is_some() || parsed.query().is_some() || parsed.fragment().is_some(){return Err("ANTIGRAVITY_AGBRIO_MCP_ENDPOINT_INVALID".into())}
