@@ -53,6 +53,11 @@ if(Test-Path -LiteralPath $legacyLock){
 }
 $storagePlan=(& $StorageLayoutScript -StorageRoot $StorageRoot -ValidateOnly | Out-String | ConvertFrom-Json)
 $StorageRoot=[string]$storagePlan.root
+foreach($pair in @(@('AIWorkRouter','AIWorkRouter'),@('com.geoffrey.aiworkrouter','WebView'),@('com.geoffrey.agbrio.demo','legacy-demo'))){
+ $original=Join-Path $env:LOCALAPPDATA $pair[0];$destination=Join-Path $StorageRoot $pair[1]
+ if((Test-Path -LiteralPath $original) -and !((Get-Item -LiteralPath $original -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and (Test-Path -LiteralPath $destination)){throw "Previous incomplete migration destination needs review BEFORE shutdown: $destination"}
+}
+
 $profile=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data'
 $installationBytes=[long]((Get-ChildItem -LiteralPath $installRoot -Recurse -File -Force | Measure-Object Length -Sum).Sum)
 $profileBytes=if(Test-Path -LiteralPath $profile){[long]((Get-ChildItem -LiteralPath $profile -Recurse -File -Force | Measure-Object Length -Sum).Sum)}else{0}

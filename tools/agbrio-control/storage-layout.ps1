@@ -78,7 +78,8 @@ function Assert-AgbrioStorageHostStopped {
 function Write-AgbrioMigrationProgress {
  param([string]$Stage,[long]$Verified=0,[long]$Total=0,[long]$Bytes=0)
  $status=[ordered]@{stage=$Stage;verifiedFiles=$Verified;totalFiles=$Total;verifiedBytes=$Bytes;observedAt=[datetime]::UtcNow.ToString('o')}
- Write-Host ("Storage {0}: {1}/{2} files verified ({3:N1} MiB)." -f $Stage,$Verified,$Total,($Bytes/1MB))
+ $verb=if($Stage -eq 'COPYING'){'copied'}else{'verified'}
+ Write-Host ("Storage {0}: {1}/{2} files {4} ({3:N1} MiB)." -f $Stage,$Verified,$Total,($Bytes/1MB),$verb)
  if($ProgressFile){[IO.File]::WriteAllText($ProgressFile,($status|ConvertTo-Json -Compress))}
 }
 function Get-AgbrioStreamHash {
@@ -105,8 +106,21 @@ function Move-AgbrioLayoutDirectory {
  if($entries | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw "Nested links require separate review: $Source"}
  $files=@($entries | Where-Object {!$_.PSIsContainer})
  Write-AgbrioMigrationProgress 'COPYING' 0 $files.Count
- $savedProgress=$ProgressPreference
- try{$ProgressPreference='SilentlyContinue';Copy-Item -LiteralPath $Source -Destination $Target -Recurse -Force}finally{$ProgressPreference=$savedProgress}
+ [IO.Directory]::CreateDirectory($Target)|Out-Null
+ $directories=@($entries|Where-Object {$_.PSIsContainer}|Sort-Object {$_.FullName.Length})
+ foreach($directory in $directories){[IO.Directory]::CreateDirectory([IO.Path]::Combine($Target,[IO.Path]::GetRelativePath($Source,$directory.FullName)))|Out-Null}
+ $copied=[long]0;$copiedBytes=[long]0;$copyTimer=[Diagnostics.Stopwatch]::StartNew()
+ foreach($file in $files){
+  [IO.File]::Copy($file.FullName,[IO.Path]::Combine($Target,[IO.Path]::GetRelativePath($Source,$file.FullName)),$false)
+  $copied++;$copiedBytes+=$file.Length
+  if($copyTimer.ElapsedMilliseconds -ge 2000){
+   Assert-AgbrioStorageHostStopped $StoppedExecutable
+   Write-AgbrioMigrationProgress 'COPYING' $copied $files.Count $copiedBytes
+   $copyTimer.Restart()
+  }
+ }
+ foreach($directory in $directories){[IO.File]::SetAttributes([IO.Path]::Combine($Target,[IO.Path]::GetRelativePath($Source,$directory.FullName)),$directory.Attributes)}
+ Write-AgbrioMigrationProgress 'COPYING' $copied $files.Count $copiedBytes
  Assert-AgbrioStorageHostStopped $StoppedExecutable
  Write-AgbrioMigrationProgress 'VERIFYING' 0 $files.Count
  $verified=[long]0;$verifiedBytes=[long]0;$timer=[Diagnostics.Stopwatch]::StartNew()
