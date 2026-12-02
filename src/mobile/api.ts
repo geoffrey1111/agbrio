@@ -240,7 +240,7 @@ export async function request<T>(path:string,init?:RequestInit):Promise<T>{
  return result;
 }
 function passiveRead(path:string,init?:RequestInit){
- if(path==="/media"||path==="/media/prepare")return true;
+ if(path==="/media"||path==="/media/prepare"||path==="/antigravity-quota")return true;
  const action=typeof init?.body==="string"?(()=>{try{return JSON.parse(init.body).action;}catch{return null;}})():null;
  return path==="/bridge-activity"||(["/claude-code/chat","/codex-watches/chat"].includes(path)&&["HISTORY","CHILD_HISTORY","OPTIONS","RECEIPT","GOAL_RECEIPT"].includes(action))||(/\/role-bridge$/.test(path)&&["SYNC","READ","THREADS","BLOCKS","ATTACHMENTS"].includes(action));
 }
@@ -253,7 +253,7 @@ export async function liveRequest<T>(path: string, init?: RequestInit): Promise<
   const endRead=controller&&!path.startsWith('/character-board/assets/')?cancelReadOnSuspend(controller):()=>{};
   const abort=()=>controller?.abort();let timedOut=false;
   const waitValue=Number(new URLSearchParams(path.split('?')[1]??'').get('waitSeconds')??0),wait=Number.isFinite(waitValue)?waitValue:0;
-  const timeout=reading?setTimeout(()=>{timedOut=true;controller!.abort();},path.startsWith('/character-board/assets/')?45000:Math.max(15000,(Math.min(Math.max(wait,0),20)+5)*1000)):undefined;
+  const timeout=reading?setTimeout(()=>{timedOut=true;controller!.abort();},path==='/antigravity-quota'?60000:path.startsWith('/character-board/assets/')?45000:Math.max(15000,(Math.min(Math.max(wait,0),20)+5)*1000)):undefined;
   if(controller){if(init?.signal?.aborted)controller.abort();else init?.signal?.addEventListener('abort',abort,{once:true});}
   // A cache-first page may render before the live session check returns;
   // writes (other than passive reads sent as POST) wait for that check.

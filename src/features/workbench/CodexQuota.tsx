@@ -8,13 +8,13 @@ import '../../styles/codex-quota.css';
 
 export type QuotaWindow={slot:string;usedPercent:number;remainingPercent:number;windowDurationMins:number|null;resetsAt:number|null;usedTokens?:number};
 export type CodexQuotaSnapshot={status:'AVAILABLE'|'UNAVAILABLE';reason:string|null;observedAt:number;buckets:{id:string;windows:QuotaWindow[]}[]};
-export type CodexQuotaApi={read:()=>Promise<CodexQuotaSnapshot>};
+export type CodexQuotaApi={read:()=>Promise<CodexQuotaSnapshot>;refresh?:()=>Promise<CodexQuotaSnapshot>};
 export const desktopQuotaApi:CodexQuotaApi={read:()=>invoke('codex_quota_read')};
 export const mobileQuotaApi:CodexQuotaApi={read:()=>request('/codex-quota')};
 export const desktopClaudeQuotaApi:CodexQuotaApi={read:()=>invoke('claude_quota_read')};
 export const mobileClaudeQuotaApi:CodexQuotaApi={read:()=>request('/claude-quota')};
-export const desktopAntigravityQuotaApi:CodexQuotaApi={read:()=>invoke('antigravity_quota_read')};
-export const mobileAntigravityQuotaApi:CodexQuotaApi={read:()=>request('/antigravity-quota')};
+export const desktopAntigravityQuotaApi:CodexQuotaApi={read:()=>invoke('antigravity_quota_read'),refresh:()=>invoke('antigravity_quota_refresh')};
+export const mobileAntigravityQuotaApi:CodexQuotaApi={read:()=>request('/antigravity-quota'),refresh:()=>request('/antigravity-quota',{method:'POST'})};
 export function quotaPeriod(minutes:number|null){
  if(minutes===10080)return t('每周');if(minutes===300)return t('5 小时');
  if(minutes===1440)return t('每日');if(minutes&&minutes%60===0)return t('{0} 小时',minutes/60);
@@ -31,10 +31,10 @@ export function CodexQuota({api,active=true,provider='Codex'}:{api:CodexQuotaApi
  const refresh=useCallback(async(force=false)=>{
   if(pending.current||(!force&&Date.now()-last.current<60000)||document.visibilityState==='hidden')return;
   pending.current=true;last.current=Date.now();setBusy(true);const generation=epoch.current;
-  try{const next=await api.read();if(!mounted.current||generation!==epoch.current)return;
+  try{const next=await (force&&api.refresh?api.refresh():api.read());if(!mounted.current||generation!==epoch.current)return;
    if(next.status==='UNAVAILABLE'&&['BACKEND_BUSY','BACKEND_OFFLINE'].includes(next.reason??'')){setStale(true);setOffline(next.reason==='BACKEND_OFFLINE');}
    else if(provider==='Antigravity'&&next.status==='UNAVAILABLE'&&['CLI_USAGE_UNAVAILABLE','CLI_UNAVAILABLE'].includes(next.reason??'')){setData(prior=>prior?.status==='AVAILABLE'?prior:next);setStale(true);setOffline(false);}
-   else {setData(next);setStale(false);setOffline(false);}
+   else {setData(next);setStale(provider==='Antigravity'&&['CACHED_STALE','REFRESH_FAILED','REFRESH_IN_PROGRESS','REFRESH_COOLDOWN'].includes(next.reason??''));setOffline(false);}
   }catch{if(mounted.current&&generation===epoch.current)setStale(true);}
   finally{if(generation===epoch.current){pending.current=false;if(mounted.current)setBusy(false);}}
  },[api,provider]);
@@ -59,11 +59,11 @@ export function CodexQuota({api,active=true,provider='Codex'}:{api:CodexQuotaApi
    <Dialog.Description id="quota-description">{provider==='Antigravity'?(unsupported?t('此状态不表示登录失效或额度用尽。'):t('来自本机已登录的 agy CLI；同组模型共享额度，显示剩余比例和重置时间。')):provider==='Codex'?t('当前电脑连接的 Codex 账户额度。'):data?.reason==='NATIVE_DESKTOP'?t('来自当前已登录的 Claude 桌面对话；显示订阅额度剩余比例，无需另行登录。'):data?.reason==='DESKTOP_APP'?t('Claude 订阅额度，与 Claude 桌面 App「使用情况」一致；显示剩余比例。'):data?.reason==='LOCAL_ESTIMATE'?t('Claude Code 订阅用量。'):t('Claude 订阅额度，来自电脑上 Claude Code 的状态栏；显示剩余比例。')}</Dialog.Description>
    {data?.reason==='LOCAL_ESTIMATE'&&<p role="status">{t('尚未读到 Claude 的最新额度。以下仅为本机 token 统计，不代表剩余百分比；请在 Claude 桌面 App 的「使用情况」更新后，再刷新这里。')}</p>}
    {notEnabled&&<p role="status">{t('还没有读到用量。请打开 Claude 桌面 App 的「使用情况」后刷新；只有本机取得真实额度时才显示百分比。')}</p>}
-   {stale&&<p role="status">{firstWindow?t('连接暂不可用，以下为上次读取结果。'):offline?t('Agbrio 还没有连上 Codex（例如刚重启）。打开任意 Codex 对话或 Bridge 后会自动读取，不会为读额度单独启动 Codex。'):t('暂时无法读取，请检查电脑连接后重试。')}</p>}
-   {data?.status==='AVAILABLE'?data.buckets.map(bucket=><section key={bucket.id} aria-label={bucket.id}>{data.buckets.length>1&&<h3>{bucket.id}</h3>}{bucket.windows.map(w=>w.usedTokens!==undefined?<div className="r2-quota-window" key={w.slot}><div><strong>{w.windowDurationMins===10080?t('近 7 天'):t('当前 5 小时')}</strong><span>{t('已用 {0} tokens',tokens(w.usedTokens))}</span></div><p>{w.resetsAt?t('重置于 {0}',timestamp(w.resetsAt*1000)):w.windowDurationMins===300?t('当前没有进行中的 5 小时窗口'):t('滚动统计')}</p></div>:<div className="r2-quota-window" key={w.slot}><div><strong>{quotaPeriod(w.windowDurationMins)}</strong><span>{t('剩余 {0}%',percent(w.remainingPercent))}</span></div><div className="r2-quota-track" role="meter" aria-label={quotaPeriod(w.windowDurationMins)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={w.remainingPercent}><i style={{width:`${w.remainingPercent}%`}}/></div><p>{w.resetsAt?t('重置于 {0}',timestamp(w.resetsAt*1000)):t('重置时间暂不可用')}</p></div>)}</section>):!busy&&!notEnabled&&<p role="status">{provider==='Antigravity'?(unsupported?t('当前版本暂不支持读取 Antigravity 额度。无需重新登录，刷新也无法恢复。'):t('暂不可读取。请确认电脑上的 agy CLI 已安装并登录，再刷新额度。')):provider==='Codex'?t('暂不可读取。部分登录方式不提供 Codex 额度。'):t('暂不可读取。Claude Code 订阅（Pro/Max）在回复后才会提供用量。')}</p>}
+   {stale&&<p role="status">{firstWindow?(provider==='Antigravity'?t('以下为上次读取结果，可手动刷新。'):t('连接暂不可用，以下为上次读取结果。')):offline?t('Agbrio 还没有连上 Codex（例如刚重启）。打开任意 Codex 对话或 Bridge 后会自动读取，不会为读额度单独启动 Codex。'):t('暂时无法读取，请检查电脑连接后重试。')}</p>}
+   {data?.status==='AVAILABLE'?data.buckets.map(bucket=><section key={bucket.id} aria-label={bucket.id}>{data.buckets.length>1&&<h3>{bucket.id}</h3>}{bucket.windows.map(w=>w.usedTokens!==undefined?<div className="r2-quota-window" key={w.slot}><div><strong>{w.windowDurationMins===10080?t('近 7 天'):t('当前 5 小时')}</strong><span>{t('已用 {0} tokens',tokens(w.usedTokens))}</span></div><p>{w.resetsAt?t('重置于 {0}',timestamp(w.resetsAt*1000)):w.windowDurationMins===300?t('当前没有进行中的 5 小时窗口'):t('滚动统计')}</p></div>:<div className="r2-quota-window" key={w.slot}><div><strong>{quotaPeriod(w.windowDurationMins)}</strong><span>{t('剩余 {0}%',percent(w.remainingPercent))}</span></div><div className="r2-quota-track" role="meter" aria-label={quotaPeriod(w.windowDurationMins)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={w.remainingPercent}><i style={{width:`${w.remainingPercent}%`}}/></div><p>{w.resetsAt?t('重置于 {0}',timestamp(w.resetsAt*1000)):t('重置时间暂不可用')}</p></div>)}</section>):!busy&&!notEnabled&&<p role="status">{provider==='Antigravity'?(unsupported?t('当前版本暂不支持读取 Antigravity 额度。无需重新登录，刷新也无法恢复。'):t('点击刷新读取本机 AGY 额度。自动检查只读缓存；查询失败不代表登录失效。')):provider==='Codex'?t('暂不可读取。部分登录方式不提供 Codex 额度。'):t('暂不可读取。Claude Code 订阅（Pro/Max）在回复后才会提供用量。')}</p>}
    <div className="r2-quota-freshness">{data?.status==='AVAILABLE'&&<p className="r2-quota-read-at">{t('上次读取 {0}',timestamp(data.observedAt))}</p>}
    <button type="button" className="r2-quota-refresh" aria-label={t(busy?'读取中…':'刷新额度')} title={t(busy?'读取中…':'刷新额度')} disabled={busy||unsupported} onClick={()=>void refresh(true)}><RefreshCw size={20} className={busy?'r2-quota-spinning':''}/></button></div>
-   {!unsupported&&<p>{t('查看和刷新额度，不会打断正在执行的任务。')}</p>}
+   {!unsupported&&<p>{provider==='Antigravity'?t('查看只读缓存；手动刷新使用独立低优先级查询，5 分钟内复用结果。'):t('查看和刷新额度，不会打断正在执行的任务。')}</p>}
   </Dialog.Content></Dialog.Portal>
  </Dialog.Root>;
 }

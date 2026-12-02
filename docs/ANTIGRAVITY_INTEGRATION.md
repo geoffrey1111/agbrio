@@ -159,24 +159,39 @@ AGY sources are excluded from the native Codex thread poller.
 
 ## Subscription quota (desktop and paired phone)
 
-Settings > Usage includes Antigravity model-group quotas. The same account as
-native agy supplies the five-hour/weekly remaining percentages and reset times:
+Settings > Usage shows native AGY model-group five-hour/weekly remaining
+percentages and reset times. Opening the page, visibility events and automatic
+checks read only a bounded (64 KiB) sanitized local snapshot. They never start
+agy or acquire the ACP/session gate. A snapshot keeps its original observation
+time, is labelled stale after five minutes and expires after 24 hours. A real
+zero remains zero; disabled windows are omitted.
 
-```powershell
-agy --print /usage --output-format json --print-timeout 15s
-```
+Only the explicit refresh button invokes `antigravity_quota_refresh` (desktop)
+or paired authenticated POST `/v1/mobile/antigravity-quota`. GET and
+`antigravity_quota_read` are cache-only. The refresh has single-flight admission,
+a five-minute successful-result cache and a one-minute failed-attempt cooldown.
+Phone refresh is a bounded passive observation, not a business command, and is
+never automatically replayed.
 
-This built-in CLI command returns command.name=usage, num_turns=0 and an empty
-conversation_id; it does not invoke a model or create a conversation. Agbrio
-projects only group names, valid remaining fractions and reset times. Epoch-zero
-reset times mean unavailable, not 1970. No credential files, chat contents or
-account identity are returned. Reads use a short-lived hidden process with an
-18-second bound, 64 KiB output bound and 60-second successful-result cache; they
-do not hold the ACP session gate or stop live tasks. Desktop invokes
-antigravity_quota_read; paired phones use the authenticated GET
-/v1/mobile/antigravity-quota route. A failed refresh is labelled as stale and
-never turns old data into a fresh reading. AGY running follow-ups remain QUEUE;
-this quota addition does not add native steering support.
+The hidden helper runs below normal priority in an Agbrio-owned empty profile
+and working directory, overriding USERPROFILE only for that child. Native Google
+login stays with the native CLI; Agbrio does not read or copy authentication
+files. A native `mcp list` preflight must report no configured servers before
+`--print /usage` can run. Unexpected MCP discovery or profile reparse points
+fail closed. Existing global/native MCP configuration and business sessions stay
+untouched. Do not replace this with a normal-profile headless probe: that path
+initializes global MCP authentication.
+
+The usage command explicitly enables built-in slash commands, disables history
+pruning, uses a 20-second native print timeout, a 25-second outer bound per
+helper and a 64 KiB output bound. Logs go to the null device. Acceptance requires
+`command.name=usage`, `num_turns=0` and an empty `conversation_id`; raw responses,
+identity, descriptions and credentials are never cached or exported. Only
+validated group names, remaining fractions, reset times and observation time
+are stored in `%LOCALAPPDATA%/AIWorkRouter/data/antigravity-usage.json`.
+Failures do not imply expired login or exhausted quota; prior readings retain
+their timestamp. No native model inference, task interruption or OAuth replay
+exception is authorized by this feature.
 
 ## ACP MCP connection and management automation
 

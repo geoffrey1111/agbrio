@@ -2039,5 +2039,8 @@
   "Root 自己待答时只提醒你；成员线待答时可唤醒 Root 处理。空闲的 active Goal 不算待答。": "Only alert you when Root is waiting for an answer. Member questions can wake Root. An idle active Goal is not a pending question.",
   "未确认回执": "Unconfirmed receipt",
   "待答请求": "Pending request",
-  "其它待核对状态": "Other state requiring review"
+  "其它待核对状态": "Other state requiring review",
+  "点击刷新读取本机 AGY 额度。自动检查只读缓存；查询失败不代表登录失效。": "Refresh to read local AGY usage. Automatic checks only read the cache; a failed query does not mean your login expired.",
+  "查看只读缓存；手动刷新使用独立低优先级查询，5 分钟内复用结果。": "Viewing only reads the cache. Manual refresh runs a separate low-priority query and reuses results for 5 minutes.",
+  "以下为上次读取结果，可手动刷新。": "This is the last reading. Refresh manually to update it."
 }

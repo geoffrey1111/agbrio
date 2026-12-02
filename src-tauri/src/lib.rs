@@ -751,6 +751,11 @@ async fn antigravity_quota_read() -> Result<codex_quota::Quota,String> {
 }
 
 #[tauri::command]
+async fn antigravity_quota_refresh() -> Result<codex_quota::Quota,String> {
+ tauri::async_runtime::spawn_blocking(antigravity_quota::refresh).await.map_err(|_|"QUOTA_UNAVAILABLE".to_string())
+}
+
+#[tauri::command]
 async fn claude_quota_read() -> Result<codex_quota::Quota,String> {
  tauri::async_runtime::spawn_blocking(claude_quota::read).await.map_err(|_|"QUOTA_UNAVAILABLE".to_string())
 }
@@ -1348,7 +1353,7 @@ pub fn run() {
         verify_codex_rollover,
         confirm_rollover,
         cancel_rollover,
-        codex_status,codex_quota_read,claude_quota_read,antigravity_quota_read,
+        codex_status,codex_quota_read,claude_quota_read,antigravity_quota_read,antigravity_quota_refresh,
         host_environment_status,
         connect_codex,
         list_existing_codex_threads,
@@ -1413,7 +1418,7 @@ pub fn run() {
         verify_codex_rollover,
         confirm_rollover,
         cancel_rollover,
-        codex_status,codex_quota_read,claude_quota_read,antigravity_quota_read,
+        codex_status,codex_quota_read,claude_quota_read,antigravity_quota_read,antigravity_quota_refresh,
         host_environment_status,
         connect_codex,
         list_existing_codex_threads,
