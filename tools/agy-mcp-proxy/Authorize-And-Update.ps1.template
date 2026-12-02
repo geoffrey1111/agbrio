@@ -26,6 +26,16 @@ try{
  throw
 }
 & $setup -Phase Status -Executable $proxy -ExpectedSha256 '@@PROXY_HASH@@'
+$metadataReady=$false
+for($attempt=0;$attempt -lt 30;$attempt++){
+ try{
+  $metadata=Invoke-RestMethod -Uri 'http://127.0.0.1:47114/.well-known/oauth-protected-resource/mcp' -TimeoutSec 2 -NoProxy
+  if($metadata.resource -ceq 'http://127.0.0.1:47114/mcp'){$metadataReady=$true;break}
+ }catch{}
+ if($attempt % 5 -eq 0){Write-Host 'Host installed and running; waiting for its MCP listener (read-only).'}
+ Start-Sleep -Seconds 2
+}
+if(!$metadataReady){throw 'Host installed and running; MCP listener readiness is unconfirmed. Authorization retained; no task replay.'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $live=Join-Path "D:/apps/AgbrioData/$sid/mcp-proxy/versions/@@PROXY_HASH@@" 'agy-mcp-proxy.exe'
 $check=(& $live check|Out-String|ConvertFrom-Json)
