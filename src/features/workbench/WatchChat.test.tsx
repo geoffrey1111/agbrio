@@ -551,3 +551,14 @@ it('does not treat an older completed diagnostic as the current idle turn',async
  fireEvent.change(screen.getByRole('textbox'),{target:{value:'next instruction'}});
  expect(screen.getByRole('button',{name:'调整当前任务'})).toBeDisabled();
 });
+
+it('AGY live idle does not inherit a stale running header after Host restart',async()=>{
+ const key='antigravity:restarted';
+ const watch={...state.watch,threadId:key,checkedAt:Date.now(),snapshot:{state:'RUNNING',turnId:'old',itemId:null,text:''}};
+ const s:WatchChatState={...state,provider:'ANTIGRAVITY',watch,progress:{activeTools:0,promptPending:false,transportConnected:true},ownedTurnId:null,externalBusy:false,replies:[],publicMessages:[]};
+ const command=vi.fn(async(_c:Record<string,unknown>)=>({messages:[],nextCursor:null,order:'OLDEST_FIRST'}));
+ render(<WatchChat original={watch} api={{state:async()=>s,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await waitFor(()=>expect(document.querySelector('.v4-chat-live')).toHaveTextContent('状态待确认'));
+ expect(document.querySelector('.v4-chat-live')).not.toHaveTextContent('正在执行');
+ expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
+});
