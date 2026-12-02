@@ -23,9 +23,11 @@ if($Phase -eq 'Prepare'){
  # Protected directory: no inherited users/Everyone permissions. DPAPI also
  # encrypts this proxy's independently-authorized tokens for the current user.
  $acl=[Security.AccessControl.DirectorySecurity]::new();$acl.SetAccessRuleProtection($true,$false)
- $identity=[Security.Principal.SecurityIdentifier]::new($sid);$acl.SetOwner($identity)
+ $identity=[Security.Principal.SecurityIdentifier]::new($sid)
  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
- Set-Acl -LiteralPath $root -AclObject $acl
+ # Persist the DACL only. Set-Acl may also request audit-policy privileges on
+ # an already-protected directory; standard-user setup does not need those.
+ [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($root),$acl)
  New-Item -ItemType Directory -Path $version -Force|Out-Null
  if(Test-Path -LiteralPath $installed){if((Get-FileHash -LiteralPath $installed).Hash -ine $ExpectedSha256){throw 'Preserve changed proxy version'}}else{Copy-Item -LiteralPath $source -Destination $installed}
  $config=Join-Path $root 'upstream.json'
