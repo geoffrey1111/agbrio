@@ -81,22 +81,22 @@ function Move-AgbrioLayoutDirectory {
  # database paths, request identities, hashes, OAuth or UNKNOWN receipts.
  $entries=@(Get-ChildItem -LiteralPath $Source -Recurse -Force -ErrorAction Stop)
  if($entries | Where-Object {$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw "Nested links require separate review: $Source"}
- Copy-Item -LiteralPath $Source -Destination $Target -Recurse
+ Copy-Item -LiteralPath $Source -Destination $Target -Recurse -Force
  $files=@($entries | Where-Object {!$_.PSIsContainer})
  foreach($file in $files){
   $copy=Join-Path $Target ([IO.Path]::GetRelativePath($Source,$file.FullName))
-  if(!(Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-Item -LiteralPath $copy).Length -ne $file.Length -or (Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Migration copy verification failed: $($file.FullName)"}
+  if(!(Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-Item -LiteralPath $copy -Force).Length -ne $file.Length -or (Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $file.FullName).Hash){throw "Migration copy verification failed: $($file.FullName)"}
  }
  if(@(Get-ChildItem -LiteralPath $Source -Recurse -File -Force).Count -ne $files.Count){throw 'Migration source changed during verification'}
  $parked=$Source+'.agbrio-relocated-'+[guid]::NewGuid().ToString('N')
  # Same-directory rename is atomic. If junction creation fails, restore the
  # original path before any Host is allowed to restart.
- Move-Item -LiteralPath $Source -Destination $parked
- try{New-Item -ItemType Junction -Path $Source -Target $Target | Out-Null}catch{Move-Item -LiteralPath $parked -Destination $Source;throw}
+ Move-Item -LiteralPath $Source -Destination $parked -Force
+ try{New-Item -ItemType Junction -Path $Source -Target $Target | Out-Null}catch{Move-Item -LiteralPath $parked -Destination $Source -Force;throw}
  New-Item -ItemType Directory -Path $RetirementRoot -Force | Out-Null
  $retired=Join-Path $RetirementRoot ([IO.Path]::GetFileName($parked))
  # Preserve the old complete tree using the owner's exact Move-only policy.
- Move-Item -LiteralPath $parked -Destination $retired
+ Move-Item -LiteralPath $parked -Destination $retired -Force
  [pscustomobject]@{source=$Source;target=$Target;verifiedFiles=$files.Count;originalMovedTo=$retired}
 }
 if($FunctionsOnly){return}
