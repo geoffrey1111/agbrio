@@ -202,7 +202,7 @@ fn windows_lease_excludes_second_daemon() {
         .is_err());
 }
 #[test]
-fn only_current_user_pipe_dacl_has_access() {
+fn pipe_name_is_scoped_to_current_user() {
     let sid = platform::sid().unwrap();
     assert!(sid.starts_with("S-1-5-"));
     assert!(platform::pipe()

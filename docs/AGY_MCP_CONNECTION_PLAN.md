@@ -1,6 +1,6 @@
 # AGY MCP connection: diagnosis and proposed isolated proxy
 
-Status: design for owner choice, not deployed. Native OAuth behavior is unchanged.
+Status: independent proxy implemented; package validation and real owner consent pending. Native OAuth behavior is unchanged until owner activation.
 
 ## Evidence and current limit
 
@@ -18,7 +18,7 @@ the owner's active sessions. No tokens or credentials were copied for diagnosis.
 Latest release 1.5.22 notes do not claim to fix this issue. The public repository
 contains no native Go implementation that can be patched locally.
 
-## Proposal, pending owner's route choice
+## Owner-selected architecture
 
 An Agbrio-owned independent MCP proxy would hold one standard OAuth client and
 serial token refresh. Native AGY would connect through a credential-free local
