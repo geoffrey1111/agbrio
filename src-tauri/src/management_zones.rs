@@ -148,7 +148,7 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
         let Ok((watch,mode,turn))=preflight else{continue};
         // Automatic task metadata waits in the durable notice journal. Only
         // human/reviewed guidance may STEER a running Codex turn.
-        if s.receiver_provider=="CODEX"&&mode!="SEND"{continue;}
+        if s.receiver_provider=="CODEX"&&(mode!="SEND"||store.require_no_watch_reply_writer(&s.binding.receiver_sid).is_err()){continue;}
         if watch.cwd!=s.binding.receiver_cwd{continue;}
         let id=request_id(&n.id,*attempt);
         let options=serde_json::to_value(crate::watch_chat::ReplyOptions::default()).unwrap_or_default();
@@ -181,7 +181,9 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
         let session=Arc::new(Mutex::new(Session{adapter:Some(adapter),..Default::default()}));
         poll(&store,&session);assert!(!log.exists(),"automatic metadata must not STEER a running manager");
         assert_eq!(store.management_codex_deliveries().unwrap()[0].0.status,"READY");
-        std::fs::write(&stage,"false").unwrap();poll(&store,&session);
+        std::fs::write(&stage,"false").unwrap();
+        let priority=router_core::store::watch_reply::WatchReply{id:uuid::Uuid::new_v4().to_string(),thread_id:manager.clone(),cwd:root.clone(),generation:1,source_sequence:None,expected_turn_id:Some("previous".into()),mode:"QUEUE".into(),text:"fictional accepted owner queue".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+        store.prepare_watch_reply(&priority).unwrap();poll(&store,&session);assert!(!log.exists(),"accepted owner queue precedes automatic metadata");store.abandon_watch_reply(&manager,&priority.id).unwrap();poll(&store,&session);
         let reopened=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());
         poll(&reopened,&session);
         let sent=std::fs::read_to_string(&log).unwrap_or_default();

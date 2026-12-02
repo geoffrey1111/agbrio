@@ -47,3 +47,15 @@ success suppression versus question delivery, busy Codex no-STEER then one SEND,
 and Claude busy/turn-change/late-native-receipt -> original queued message SENT.
 No test prompt is submitted to a real user conversation. The actual completion
 report requested by the owner is a separate real message, queued for the manager.
+
+## Accepted Codex QUEUE across later turns (rc201)
+
+The acceptance-time expected turn remains checked and retained in the original
+payload. After acceptance it is a waiting anchor, not a permanent destination.
+Normal later turns in the same exact conversation/root/generation do not fail an
+unattempted QUEUE. It waits for the current turn to finish and sends FIFO at idle.
+Busy/turn-change races before physical claim leave it QUEUED. Generation/root
+changes, native decisions, UNKNOWN and already-admitted writes retain their gates.
+Automatic management metadata yields to accepted queued/pending messages and never
+STEERs. The two historical FAILED actions remain immutable; this update does not
+silently resend their business content.
