@@ -1,5 +1,7 @@
-//! Automatic reads use a bounded local snapshot. Only explicit refresh starts a
-//! low-priority, isolated native /usage helper, never a business conversation.
+//! Reads immediately return a bounded snapshot and may schedule a low-frequency,
+//! low-priority isolated /usage refresh; never a business conversation.
+#[path="quota_refresh_policy.rs"]
+mod automatic;
 use crate::codex_quota::{Quota, Bucket, Window};
 use serde_json::{Value, json};
 use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Mutex, OnceLock}, time::{Duration, Instant}};
@@ -116,15 +118,28 @@ fn snapshot(path: &Path) -> Quota {
         let mut quota = project(&value);
         if quota.status != "AVAILABLE" { return None; }
         quota.observed_at = observed;
-        if now() - observed > FRESH_MS { quota.reason = Some("CACHED_STALE"); }
+        if now() - observed > automatic::AUTO_FRESH_MS { quota.reason = Some("CACHED_STALE"); }
         Some(quota)
     })();
     result.unwrap_or_else(|| unavailable("NOT_REFRESHED"))
 }
 /// No process startup, engine access, credentials, or global lock on this path.
-pub(crate) fn read() -> Quota {
+fn read_cached() -> Quota {
     root().map(|p| snapshot(&p.join("antigravity-usage.json")))
         .unwrap_or_else(|| unavailable("NOT_REFRESHED"))
+}
+/// Read a bounded snapshot immediately. At most one low-priority isolated
+/// refresh is admitted per failure cooldown; fresh successes last fifteen minutes.
+pub(crate) fn read()->Quota{
+ let cached=read_cached();
+ static AUTO:OnceLock<Mutex<Option<Instant>>>=OnceLock::new();
+ if let Ok(mut previous)=AUTO.get_or_init(||Mutex::new(None)).try_lock(){
+  if automatic::due(cached.status=="AVAILABLE",cached.observed_at,now(),previous.as_ref().map(Instant::elapsed)){
+   *previous=Some(Instant::now());
+   std::thread::spawn(||{let _=refresh();});
+  }
+ }
+ cached
 }
 fn sanitized(quota: &Quota) -> Value {
     json!({"status":"SUCCESS", "conversation_id":"", "num_turns":0,
@@ -213,9 +228,9 @@ fn probe(base: &Path) -> Result<Quota, &'static str> {
 pub(crate) fn refresh() -> Quota {
     static ATTEMPT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
     let Ok(mut attempt) = ATTEMPT.get_or_init(|| Mutex::new(None)).try_lock() else {
-        let mut q=read(); q.reason=Some("REFRESH_IN_PROGRESS"); return q;
+        let mut q=read_cached(); q.reason=Some("REFRESH_IN_PROGRESS"); return q;
     };
-    let previous = read();
+    let previous = read_cached();
     if previous.status=="AVAILABLE" && now()-previous.observed_at < FRESH_MS { return previous; }
     if attempt.is_some_and(|t| t.elapsed()<Duration::from_secs(60)) {
         let mut q=previous; q.reason=Some("REFRESH_COOLDOWN"); return q;
