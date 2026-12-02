@@ -102,11 +102,12 @@ try{
    $busy=$state.externalBusy -eq $true -or $state.ownedTurnId -or $state.controllableTurnId -or $state.progress.promptPending -eq $true
    $generation=$state.watch.generation
    $completion=$state.watch.snapshot.state -in 'RESULT_READY','IDLE'
-   if($busy){$outcome='ORIGINAL_STILL_RUNNING'}
+   if($busy){$outcome='CURRENT_NATIVE_TURN_RUNNING_NO_SEND'}
    elseif($unconfirmed){$outcome='UNKNOWN_FENCE_RETAINED'}
-   elseif($state.requests.Count -gt 0 -or @($state.asyncQuestions|Where-Object {$_.responseSent -ne $true}).Count -gt 0){$outcome='OWNER_REQUEST_RETAINED'}
-   elseif($completion){$outcome='ORIGINAL_COMPLETED_OR_IDLE_NO_REPLAY'}
+   elseif($state.requests.Count -gt 0 -or @($state.asyncQuestions|Where-Object {$_ -and $_.responseSent -ne $true}).Count -gt 0){$outcome='OWNER_REQUEST_RETAINED'}
+   elseif($completion){$outcome='IDLE_OR_RESULT_VISIBLE_NO_REPLAY'}
    elseif($generation -ne $target.generation -or !$state.watch.enabled){$outcome='TARGET_CHANGED_OR_PAUSED'}
+   elseif(!$target.snapshotTurnId -or $state.watch.snapshot.turnId -cne $target.snapshotTurnId){$outcome='ORIGINAL_TURN_CHANGED_NO_SEND'}
    elseif($state.watch.snapshot.state -eq 'INTERRUPTED'){
     $receipt=Send-Reviewed $target.threadId $generation '继续' ('update-'+$Version+'-continue-'+$target.threadId.Replace(':','-')) ($state.provider -eq 'CLAUDE_CODE')
     $outcome='INTERRUPTED_CONTINUATION_REVIEWED_ONCE'
@@ -114,9 +115,11 @@ try{
    $results+=@{threadId=$target.threadId;result=$outcome}
   }catch{$results+=@{threadId=$target.threadId;result='READ_UNCONFIRMED_NO_SEND';error=$_.Exception.Message}}
  }
- $results|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'original-target-readback.json') -Encoding utf8
+ ConvertTo-Json -InputObject $results -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'original-target-readback.json') -Encoding utf8
  $reportText+="`n`n更新前活跃原对话核对（不是业务完成证明）：`n"+($results|ForEach-Object {"- $($_.threadId)：$($_.result)"}|Out-String)
- $target=Invoke-Mcp 'agbrio_read_chat' @{threadId=$ReportThreadId}
+ $target=$null
+ for($attempt=0;$attempt -lt 12;$attempt++){try{$target=Invoke-Mcp 'agbrio_read_chat' @{threadId=$ReportThreadId};break}catch{if($attempt -lt 11){Start-Sleep -Seconds 5}}}
+ if(!$target){throw 'Host installed and running; the exact reporting manager could not be read'}
  $report=Send-Reviewed $ReportThreadId $target.state.watch.generation $reportText ('update-'+$Version+'-completion-report') $true
  $report|ConvertTo-Json -Depth 35|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'completion-report-receipt.json') -Encoding utf8
  @{stage='INSTALLED_AND_RUNNING';version=$Version;host=$status;report=$report;at=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 35|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'state.json') -Encoding utf8
