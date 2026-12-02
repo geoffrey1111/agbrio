@@ -10,7 +10,7 @@ The executable must implement application control API1. Older installations rema
 
 ### Install a prepared local update when ready
 
-The maintainer prepares a signed installer and a version-pinned PowerShell 7 wrapper; run that command when a Host restart is suitable. The wrapper invokes `update-local.ps1` with the exact installer path, installer SHA256, target version, bundled native SHA256 and installed executable path. It verifies before exiting the exact current instance through this CLI, waits for transport shutdown, backs up the installation and local profile, installs into the same folder, verifies the installed binary and starts the new Host. A checksum mismatch, newer installed version or uncertain shutdown stops the operation. It never force-kills agents or replays tasks. The backup and receipt stay under `%LOCALAPPDATA%/AIWorkRouter/updates/backups/`. `-ValidateOnly` validates paths and the package without stopping or installing.
+The maintainer prepares a signed installer and a version-pinned PowerShell 7 wrapper; run that command when a Host restart is suitable. The wrapper invokes `update-local.ps1` with the exact installer path, installer SHA256, target version, bundled native SHA256 and installed executable path. It verifies before exiting the exact current instance through this CLI, waits for transport shutdown, backs up the installation and local profile, installs into the same folder, verifies the installed binary and starts the new Host. A checksum mismatch, newer installed version or uncertain shutdown stops the operation. It never force-kills agents or replays tasks. The backup and receipt stay under the D storage root's `updates/backups/`. `-ValidateOnly` validates paths and the package without stopping or installing.
 
 Replace one management area's manager from PowerShell on the computer running Agbrio:
 
@@ -131,3 +131,5 @@ wrapper performs this step after installation. Existing live Claude conversation
 can load bridge 0.1.27 with `/reload-plugins`; newly recovered engines load it on
 startup. Version 0.1.27 recognizes Antigravity fixed task metadata under the same
 claim/nonce/native-row receipt rules as Codex, Pi and Claude Code.
+
+Maintainers must follow [the local update contract](../../docs/WINDOWS_LOCAL_UPDATE.md), including delayed-readiness reconciliation and its required regression script.

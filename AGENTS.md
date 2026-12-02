@@ -1,3 +1,11 @@
+# Local update preparation is mandatory
+
+Before packaging or handing over any Windows update command, read
+[docs/WINDOWS_LOCAL_UPDATE.md](docs/WINDOWS_LOCAL_UPDATE.md) and follow its
+executable gates. Generate scripts from maintained sources, pin exact bytes,
+run affected regressions and full ValidateOnly, and keep installation and
+readiness as separate durable stages. Never retry an uncertain Start write.
+
 # Owner supplement 2026-12-02: default AGY orchestrator
 
 For new AGY tasks without an explicit model choice, follow native CLI settings:

@@ -1,0 +1,56 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param([switch]$ValidateOnly)
+$ErrorActionPreference='Stop'
+$version='@@VERSION@@'
+$installer='@@INSTALLER@@'
+$installerHash='@@INSTALLER_HASH@@'
+$nativeHash='@@NATIVE_HASH@@'
+$helperHash='@@HELPER_HASH@@'
+$layoutHash='@@LAYOUT_HASH@@'
+$helper=Join-Path $PSScriptRoot 'update-local-@@SHORT_VERSION@@.ps1'
+$layout=Join-Path $PSScriptRoot 'storage-layout-@@SHORT_VERSION@@.ps1'
+$exe='@@EXECUTABLE@@'
+$control=Join-Path (Split-Path -Parent $exe) 'app-control/control.ps1'
+if((Get-FileHash -LiteralPath $helper).Hash -ine $helperHash -or (Get-FileHash -LiteralPath $layout).Hash -ine $layoutHash){throw 'Pinned maintenance helper changed'}
+if(!$ValidateOnly){
+ $ancestorId=$PID;$seen=[Collections.Generic.HashSet[int]]::new()
+ while($ancestorId -gt 0 -and $seen.Add($ancestorId)){
+  $ancestor=Get-CimInstance Win32_Process -Filter "ProcessId=$ancestorId"
+  if(!$ancestor){break}
+  if($ancestor.Name -ieq 'ai-work-router.exe'){throw 'Run this command in an independent PowerShell window; an Agbrio child cannot safely stop its own Host.'}
+  $ancestorId=[int]$ancestor.ParentProcessId
+ }
+}
+$log=Join-Path $PSScriptRoot ('update-@@SHORT_VERSION@@-'+[datetime]::Now.ToString('yyyyMMdd-HHmmss')+'.log')
+Start-Transcript -LiteralPath $log | Out-Null
+try{
+ $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly}
+ $originalHash=(Get-FileHash -LiteralPath $exe).Hash
+ if(!$ValidateOnly){Write-Host 'Updating the existing D-drive installation. Keep this independent window open until readiness is confirmed.'}
+ try{
+  $global:LASTEXITCODE=0
+  & $helper @arguments
+  if($LASTEXITCODE -ne 0){throw "Update helper exited with code $LASTEXITCODE"}
+ }catch{
+  if(!$ValidateOnly -and (Test-Path -LiteralPath $exe) -and (Get-FileHash -LiteralPath $exe).Hash -eq $originalHash){
+   $stillRunning=$false
+   try{$state=(& $control -Command Status -Executable $exe|Out-String|ConvertFrom-Json);$stillRunning=$state.state -eq 'RUNNING'}catch{}
+   if(!$stillRunning){Write-Warning 'Installation bytes are unchanged. Starting the retained version; no message replay.';& $control -Command Start -Executable $exe}
+  }
+  throw
+ }
+ if(!$ValidateOnly){
+  $ready=(& $control -Command Status -Executable $exe|Out-String|ConvertFrom-Json)
+  if($ready.appVersion -cne $version -or $ready.state -cne 'RUNNING'){throw 'New Host not confirmed ready; old packages retained'}
+
+ }
+}finally{Stop-Transcript|Out-Null}
+
+
+
+
+
+
+
+

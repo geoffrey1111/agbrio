@@ -23,6 +23,35 @@ function Read-Control([string]$Operation,[string]$Expected=''){
  if($value.errorCode){throw [string]$value.errorCode}
  return $value
 }
+function Wait-UpdatedHost {
+ param([string]$TargetVersion,[string]$TargetExecutable,[int]$TimeoutSeconds=180,
+  [scriptblock]$ReadStatus={Read-Control 'Status'},
+  [scriptblock]$VerifyProcess={param($processId,$image) $p=Get-CimInstance Win32_Process -Filter ("ProcessId="+[int]$processId);$p -and $p.ExecutablePath -ieq $image},
+  [int]$PollMilliseconds=500)
+ $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+ $progress=[Diagnostics.Stopwatch]::StartNew()
+ do{
+  $observed=$null
+  try{$observed=& $ReadStatus}catch{}
+  if($observed -and $observed.state -eq 'RUNNING'){
+   if($observed.appVersion -cne $TargetVersion){throw 'APP_CONTROL_RUNNING_VERSION_MISMATCH'}
+   if(!(& $VerifyProcess $observed.pid $TargetExecutable)){throw 'APP_CONTROL_EXECUTABLE_MISMATCH'}
+   $global:LASTEXITCODE=0
+   return $observed
+  }
+  if($progress.ElapsedMilliseconds -ge 5000){Write-Host 'Installation verified. Waiting for Host readiness; no second launch or task replay.';$progress.Restart()}
+  if($PollMilliseconds -gt 0){Start-Sleep -Milliseconds $PollMilliseconds}
+ }while([datetime]::UtcNow -lt $deadline)
+ throw 'INSTALLED_HOST_READINESS_UNCONFIRMED: installation bytes verified; inspect Status before any further action; do not reinstall or replay tasks'
+}
+function Start-UpdatedHost {
+ param([string]$TargetVersion,[string]$TargetExecutable)
+ try{$null=Read-Control 'Start'}catch{
+  if($_.Exception.Message -notmatch 'APP_CONTROL_START_UNCONFIRMED|APP_CONTROL_RESPONSE_UNCONFIRMED|timed out|超时'){throw}
+  Write-Warning 'Installed version verified; initial startup acknowledgement timed out. Continuing read-only readiness checks.'
+ }
+ Wait-UpdatedHost -TargetVersion $TargetVersion -TargetExecutable $TargetExecutable
+}
 function Matching-Processes{
  @(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'" | Where-Object {$_.ExecutablePath -ieq $exe})
 }
@@ -73,10 +102,12 @@ New-Item -ItemType Directory -Path $updateRoot -Force | Out-Null
 # An exclusive local file lock prevents two copies from stopping/installing together.
 $lock=[IO.File]::Open((Join-Path $updateRoot 'local-update.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 $backup=$null
+$installationVerified=$false
 try{
  if($installed -eq $desired){
   Assert-Hash $exe $NativeSha256
-  $running=Read-Control 'Start'
+  $installationVerified=$true
+  $running=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
   if($running.appVersion -cne $Version){throw 'Running Host version differs'}
   Write-Host "Agbrio $Version is already installed and running."
   return
@@ -124,13 +155,15 @@ try{
  if($setup.ExitCode -ne 0){throw "Installer exited with code $($setup.ExitCode)"}
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed executable version differs'}
- $new=Read-Control 'Start'
+ $installationVerified=$true
+ [ordered]@{state='INSTALLED_AWAITING_READINESS';version=$Version;nativeSha256=$NativeSha256;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $backup 'installation-verified.json') -Encoding utf8
+ $new=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
  if($new.state -ne 'RUNNING' -or $new.appVersion -cne $Version){throw 'New Host readiness is unconfirmed'}
  $receipt=[ordered]@{state='INSTALLED_AND_RUNNING';version=$Version;installedAt=[DateTime]::UtcNow.ToString('o');installerSha256=$InstallerSha256;nativeSha256=$NativeSha256;instanceId=$new.instanceId;pid=$new.pid;backup=$backup;storageRoot=$StorageRoot;installerTemp=$installerTemp;taskContinuationVerified=$false;conversationCheckpoint=if($ConversationCheckpoint){Join-Path $backup 'conversations-before.json'}else{$null}}
  $receipt|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $backup 'receipt.json') -Encoding utf8
  $receipt|ConvertTo-Json
 }catch{
- Write-Warning "Update stopped: $($_.Exception.Message)"
+ if($installationVerified){Write-Warning "Installation bytes verified; startup verification remains unconfirmed: $($_.Exception.Message)"}else{Write-Warning "Update stopped before installation verification: $($_.Exception.Message)"}
  if($backup){Write-Warning "Backup retained at $backup. No automatic rollback or task replay was attempted."}
  throw
 }finally{$lock.Dispose()}
