@@ -1,4 +1,7 @@
 {
+  "暂未支持": "Not supported yet",
+  "此状态不表示登录失效或额度用尽。": "This does not mean your sign-in has expired or your quota is exhausted.",
+  "当前版本暂不支持读取 Antigravity 额度。无需重新登录，刷新也无法恢复。": "This version cannot read Antigravity usage yet. Signing in again or refreshing will not restore it.",
   "来自本机已登录的 agy CLI；同组模型共享额度，显示剩余比例和重置时间。": "From the signed-in agy CLI on this computer. Models in each group share quota; remaining percentages and reset times are shown.",
   "暂不可读取。请确认电脑上的 agy CLI 已安装并登录，再刷新额度。": "Usage is unavailable. Check that agy CLI is installed and signed in on this computer, then refresh.",
   "正在刷新对话名称…": "Refreshing conversation titles…",
