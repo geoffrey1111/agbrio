@@ -1,3 +1,6 @@
+#[path="local_file_reference.rs"]
+mod reference_path;
+use reference_path::local_reference;
 use crate::host_application::RouterCore;
 use base64ct::{Base64,Encoding};
 use serde::{Deserialize,Serialize};
@@ -82,12 +85,6 @@ fn transcript_item(path:&Path,sid:&str,turn:&str,item:&str)->Result<String,Strin
 fn decode_reference(source:&str)->String{
  fn hex(v:u8)->Option<u8>{match v{b'0'..=b'9'=>Some(v-b'0'),b'a'..=b'f'=>Some(v-b'a'+10),b'A'..=b'F'=>Some(v-b'A'+10),_=>None}}
  let mut out=Vec::new();let bytes=source.as_bytes();let mut i=0;while i<bytes.len(){if bytes[i]==b'%'&&i+2<bytes.len(){if let(Some(a),Some(b))=(hex(bytes[i+1]),hex(bytes[i+2])){out.push(a*16+b);i+=3;continue;}}out.push(bytes[i]);i+=1;}String::from_utf8(out).unwrap_or_else(|_|source.into())
-}
-fn local_reference(decoded:&str)->&str{
- let raw=decoded.strip_prefix("file:///").unwrap_or(decoded);
- fn strip(v:&str)->Option<&str>{v.rsplit_once(':').filter(|(_,n)|!n.is_empty()&&n.chars().all(|c|c.is_ascii_digit())).map(|(p,_)|p)}
- // Strip at most two numeric suffixes, never the drive separator.
- let first=strip(raw).unwrap_or(raw);strip(first).unwrap_or(first)
 }
 fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaFile,String>{
  read_bytes(&resolve_reference(root,text,source,user_requested)?)

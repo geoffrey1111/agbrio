@@ -1,3 +1,4 @@
+import {isLocalReference as isLocal,localFileHref} from "./localFileReference";
 import {t as uiText,useLanguage} from "../../i18n";
 import ReactMarkdown, {defaultUrlTransform,type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -15,12 +16,6 @@ interface Props {
 function nodeText(node:ReactNode):string{return Children.toArray(node).map(value=>typeof value==='string'||typeof value==='number'?String(value):isValidElement<{children?:ReactNode}>(value)?nodeText(value.props.children):'').join('');}
 function headingId(node:ReactNode){return nodeText(node).trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu,'').replace(/\s/g,'-');}
 function imageSource(source:string){if(/^https:\/\//i.test(source))return source;if(/^data:image\/(png|jpeg|gif|webp);base64,/i.test(source)&&source.length<=12*1024*1024)return source;return null;}
-function isLocal(source:string){return !/^(https?:|mailto:|#)/i.test(source);}
-function localFileHref(source:string){
- if(/^file:\/\/\/[a-z]:[\\/]/i.test(source))return source;
- if(/^[a-z]:[\\/]/i.test(source))return `file:///${source.replace(/\\/g,'/')}`;
- return /^[a-z][a-z0-9+.-]*:/i.test(source)?'#':source;
-}
 function MediaImage({source,alt,media,openFile}:{source:string;alt:string;media?:MediaResolver;openFile?:(source:string)=>void}){
  useLanguage();
  const openPreview=useContext(MediaPreviewContext);
