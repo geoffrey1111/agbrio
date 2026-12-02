@@ -97,3 +97,23 @@ performs consent plus read-only MCP discovery, rechecks update preflight, activa
 the pinned bridge and invokes the independent updater. Installation/readiness and
 proxy authorization/discovery remain distinct. OAuth/tool uncertainties are never
 replayed. The real AGY model consumer still needs post-consent acceptance.
+
+## Autonomous update requested 2026-12-03
+
+An explicit owner request may select an autonomous update. The agent still must
+not shut down Host from its own process tree. `start-independent-job.ps1` verifies
+exact script/argument hashes and launches through the current user's desktop
+Explorer, hidden, with a durable bootstrap receipt. First run the same job in
+ValidateOnly: it must confirm package budget and the existing delegated proxy
+scope/review mode, with no stop or messages. An actual job has a distinct receipt
+and must never be launched twice after uncertainty.
+
+`update-and-report.ps1` rechecks candidate live identities immediately before
+stop, invokes the pinned ordinary updater once, reads Host/MCP readiness, and
+compares exact originals afterward. Only independently confirmed same-turn
+INTERRUPTED originals may receive one reviewed literal continue; stopped watches,
+changed generation/turn, UNKNOWN, pending questions/permissions and paused/limited/
+blocked goals stay untouched. Current native running or visible idle/result states
+are not labelled business success. A caller-provided actual completion report is
+queued once to the exact authorized manager, with original action/hash and native
+row readback. It is not a live test message or proof of delivery at QUEUED.

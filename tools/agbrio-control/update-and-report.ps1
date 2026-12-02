@@ -105,6 +105,7 @@ try{
    if($busy){$outcome='CURRENT_NATIVE_TURN_RUNNING_NO_SEND'}
    elseif($unconfirmed){$outcome='UNKNOWN_FENCE_RETAINED'}
    elseif($state.requests.Count -gt 0 -or @($state.asyncQuestions|Where-Object {$_ -and $_.responseSent -ne $true}).Count -gt 0){$outcome='OWNER_REQUEST_RETAINED'}
+   elseif($state.goal.status -in 'paused','blocked','usageLimited','PAUSED','BLOCKED','USAGE_LIMITED'){$outcome='GOAL_STATE_RETAINED'}
    elseif($completion){$outcome='IDLE_OR_RESULT_VISIBLE_NO_REPLAY'}
    elseif($generation -ne $target.generation -or !$state.watch.enabled){$outcome='TARGET_CHANGED_OR_PAUSED'}
    elseif(!$target.snapshotTurnId -or $state.watch.snapshot.turnId -cne $target.snapshotTurnId){$outcome='ORIGINAL_TURN_CHANGED_NO_SEND'}
