@@ -1,7 +1,8 @@
-﻿//! Native Antigravity ACP client. One lazy process is shared by all sessions.
+//! Native Antigravity ACP client. One lazy process is shared by all sessions.
 //! Native credentials, tools and permissions stay inside agy. No model proxy.
 mod rpc;
 mod mcp_readiness;
+mod defaults;
 use crate::{
     host_application::RouterCore,
     watch_chat::{ChatCommand, ReplyOptions},
@@ -844,6 +845,8 @@ pub(crate) fn create_empty_for(
     assistant: bool,
 ) -> Result<Value, String> {
     if label.is_some_and(|s|s.trim().is_empty()||s.chars().count()>120||s.chars().any(char::is_control)) { return Err("WATCH_LABEL_INVALID".into()); }
+    let owner_default=if model.is_none(){defaults::creation_model()?}else{None};
+    let model=model.or(owner_default.as_deref());
     preflight(model, effort)?;
     let c = client(core)?;
     let created = c

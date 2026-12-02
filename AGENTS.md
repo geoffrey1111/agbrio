@@ -1,3 +1,11 @@
+# Owner supplement 2026-12-02: default AGY orchestrator
+
+For new AGY tasks without an explicit model choice, follow native CLI settings:
+model gemini-pro-orchestrator-neon; orchestrator.planner gemini-4-neon-high;
+orchestrator.executor gemini-4-hydrogen-high. Existing sessions retain their
+verified model unless owner explicitly requests a change; do not interrupt them.
+Do not confuse this model orchestration with permission mode or native STEER.
+
 # Owner supplement 2026-12-02: keep Agbrio-owned bytes off C
 
 Owner: "之前有在C盘写入什么吗 有的话也清理掉 agbrio全部默认不写C盘".
