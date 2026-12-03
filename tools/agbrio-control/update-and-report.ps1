@@ -7,9 +7,15 @@ param([Parameter(Mandatory)][string]$UpdateWrapper,
  [Parameter(Mandatory)][string]$ReportThreadId,
  [Parameter(Mandatory)][string]$ReceiptDirectory,
  [Parameter(Mandatory)][string]$Version,
+ [string]$RequiredQueueThreadId='',
+ [string]$RequiredQueueReplyId='',
+ [string]$ExpectedQueuePayloadHash='',
  [int]$StartDelaySeconds=0,
  [switch]$ValidateOnly)
 $ErrorActionPreference='Stop'
+if($RequiredQueueThreadId -or $RequiredQueueReplyId -or $ExpectedQueuePayloadHash){
+ if(!$RequiredQueueThreadId -or !$RequiredQueueReplyId -or $ExpectedQueuePayloadHash -notmatch '^[a-fA-F0-9]{64}$'){throw 'An exact original queue identity and payload hash are required'}
+}
 if((Get-FileHash -LiteralPath $UpdateWrapper).Hash -ine $ExpectedWrapperSha256){throw 'Pinned update wrapper changed'}
 $checkpoint=Get-Content -LiteralPath $CheckpointFile -Raw|ConvertFrom-Json
 if(!$checkpoint.observedAt -or !$checkpoint.hostInstance -or !$checkpoint.targets){throw 'A live execution checkpoint is required'}
@@ -94,6 +100,26 @@ try{
  if(!$proxyReady){throw 'Host installed and running; proxy authorization/readiness is unconfirmed'}
  if($capabilities.appVersion -cne $Version -or $capabilities.management.automaticCodexNoticeDelivery -cne 'WAIT_FOR_IDLE_NEVER_STEER' -or $capabilities.management.memberNotifications.cliCommand -cne 'SetMemberNotifications'){throw 'Host is installed; notification feature discovery does not match the verified version'}
  @{appVersion=$capabilities.appVersion;management=$capabilities.management;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'feature-readback.json') -Encoding utf8
+ if($RequiredQueueReplyId){
+  # Observation only: the updated Host owns the original durable FIFO writer.
+  # Never manufacture another action or retry the original business message.
+  $queueResult=@{threadId=$RequiredQueueThreadId;replyId=$RequiredQueueReplyId;status='READ_UNCONFIRMED';automaticReplay=$false}
+  for($attempt=0;$attempt -lt 40;$attempt++){
+   try{
+    $chat=Invoke-Mcp 'agbrio_read_chat' @{threadId=$RequiredQueueThreadId}
+    $original=@($chat.state.replies|Where-Object {$_.id -ceq $RequiredQueueReplyId})
+    if($original.Count -eq 1){
+     if($original[0].threadId -cne $RequiredQueueThreadId -or $original[0].payloadHash -cne $ExpectedQueuePayloadHash){throw 'Original queue identity changed; no replay permitted'}
+     $queueResult=@{threadId=$RequiredQueueThreadId;replyId=$RequiredQueueReplyId;payloadHash=$original[0].payloadHash;status=$original[0].status;turnId=$original[0].turnId;errorCode=$original[0].errorCode;queueStatus=$chat.state.queueStatus;observedAt=[datetime]::UtcNow.ToString('o');automaticReplay=$false}
+     $queueResult|ConvertTo-Json -Depth 12|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'required-original-queue-receipt.json') -Encoding utf8
+     if($queueResult.status -in 'SENT','UNKNOWN','FAILED','CANCELLED','ACKNOWLEDGED'){break}
+    }
+   }catch{Write-Warning 'Original queue readback unconfirmed; no send or replay.'}
+   Start-Sleep -Seconds 3
+  }
+  $queueResult|ConvertTo-Json -Depth 12|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'required-original-queue-receipt.json') -Encoding utf8
+  $reportText+="`n原队列实际回读：reply $RequiredQueueReplyId，status=$($queueResult.status)，native turn=$($queueResult.turnId)。仅更新后的 Host 从原记录投递，没有另建业务消息；SENT 证明原生接受，不代表业务已完成。"
+ }
  $results=@()
  foreach($target in $checkpoint.targets){
   if(!$target.wasExecuting){continue}

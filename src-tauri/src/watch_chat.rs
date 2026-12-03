@@ -75,7 +75,23 @@ pub(crate) fn metadata(a:&mut crate::codex::adapter::CodexAdapter,w:&CodexWatch)
  let v=a.request_with_timeout("thread/read",json!({"threadId":w.thread_id,"includeTurns":false}),CODEX_OBSERVER_REQUEST_TIMEOUT)?;
  if v.pointer("/thread/id").and_then(Value::as_str)!=Some(&w.thread_id)||v.pointer("/thread/cwd").and_then(Value::as_str)!=Some(&w.cwd){return Err("REPLY_TARGET_CHANGED_REFRESH".into());}Ok(v)
 }
-pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{if id.starts_with(crate::antigravity::PREFIX){crate::antigravity::state(core,id)}else{serde_json::to_value(state(core,id)?).map_err(|_|"WATCH_CHAT_FAILED".into())}}
+pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
+ if id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::state(core,id)}
+ let view=state(core,id)?;
+ let pending:Vec<_>=view.replies.iter().filter(|r|r.status=="QUEUED").collect();
+ let oldest=pending.iter().min_by_key(|r|r.created_at);
+ let wait=oldest.map(|r|{
+  let reason=if view.replies.iter().any(|p|matches!(p.status.as_str(),"SENDING"|"UNKNOWN")){"PREVIOUS_WRITE_UNCONFIRMED"}
+   else if !view.requests.is_empty()||view.async_questions.iter().any(|q|q["responseSent"]!=true){"NATIVE_DECISION_PENDING"}
+   else if view.external_busy||view.owned_turn_id.is_some(){"NATIVE_TURN_RUNNING"}
+   else if view.goal.as_ref().is_some_and(|g|matches!(g.status.as_str(),"paused"|"blocked"|"usageLimited")){"GOAL_UNAVAILABLE"}
+   else if matches!(view.watch.snapshot.state.as_str(),"UNKNOWN"|"INCOMPLETE"|"RESULT_PENDING")&&!view.latest_turn.as_ref().is_some_and(|t|t.confirmed_terminal&&t.status=="completed"&&Some(t.turn_id.as_str())==view.watch.snapshot.turn_id.as_deref()){"NATIVE_COMPLETION_UNCONFIRMED"}
+   else{"AWAITING_FIFO_DISPATCH"};
+  json!({"oldestReplyId":r.id,"queuedCount":pending.len(),"waitingSince":r.created_at,"ageMs":view.checked_at.saturating_sub(r.created_at),"reason":reason,"automaticReplay":false})
+ });
+ let mut value=serde_json::to_value(view).map_err(|_|"WATCH_CHAT_FAILED")?;
+ value["queueStatus"]=json!(wait);Ok(value)
+}
 pub(crate) fn state(core:&RouterCore,id:&str)->Result<ChatState,String>{
  if id.starts_with("pi:"){return pi_state(core,id);}
  let mut w=watch(core,id)?;if let Err(code)=crate::codex_watch::source_availability(id,&w.cwd){let _=core.store.codex_watch_unavailable_reason(id,w.generation,&code);return Err(code);}
@@ -214,7 +230,7 @@ fn prepare_completed_send(s:&mut Session,w:&CodexWatch,latest:&router_core::stor
 
 fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource_deadline:Option<i64>,recovery:Option<&WatchReply>)->Result<WatchReply,String>{
  let is_async_answer=r.text.trim_start().starts_with("<send_user_message_question_reply>");
- let (owned,busy,latest,loaded_shared)={let a=s.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("Codex backend disconnected")?;let mut m=metadata(a,w)?;if m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded"){if !matches!(r.mode.as_str(),"SEND"|"QUEUE"){return Err("REPLY_THREAD_NOT_LOADED_USE_AUTO_NOT_SENT".into());}a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;s.ready_threads.insert(w.thread_id.clone());m=metadata(a,w)?;}let (_,_,snap)=crate::codex_watch::inspect(a,&w.thread_id).map_err(|e|format!("REPLY_TARGET_READ_UNAVAILABLE_NOT_SENT: {e}; refresh this exact chat and prepare a new reviewed request after recovery; do not replay this action or silently queue"))?;(a.active_turn_id(&w.thread_id),m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"),snap,a.is_shared()&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("idle"))};
+ let (owned,busy,latest,loaded_shared)={let a=s.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("Codex backend disconnected")?;let mut m=metadata(a,w)?;if m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded"){if !matches!(r.mode.as_str(),"SEND"|"QUEUE"){return Err("REPLY_THREAD_NOT_LOADED_USE_AUTO_NOT_SENT".into());}if r.mode=="QUEUE"{crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?)?;}a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;s.ready_threads.insert(w.thread_id.clone());m=metadata(a,w)?;}let (_,_,snap)=crate::codex_watch::inspect(a,&w.thread_id).map_err(|e|format!("REPLY_TARGET_READ_UNAVAILABLE_NOT_SENT: {e}; refresh this exact chat and prepare a new reviewed request after recovery; do not replay this action or silently queue"))?;(a.active_turn_id(&w.thread_id),m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"),snap,a.is_shared()&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("idle"))};
  if is_async_answer{
   let a=s.adapter.as_mut().unwrap();
   let current=metadata(a,w)?;
@@ -401,8 +417,13 @@ pub(crate) fn start_queue(core:RouterCore){let _=core.store.recover_watch_replie
 fn dispatch_queue_once(core:&RouterCore){crate::antigravity::dispatch_queue(core);let Ok(rs)=core.store.queued_watch_replies()else{return};for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||r.thread_id.starts_with(crate::antigravity::PREFIX){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
  let Ok(mut s)=core.session.lock()else{continue};let Some(a)=s.adapter.as_mut().filter(|a|!a.is_closed())else{continue};let Ok(m)=metadata(a,&w)else{continue};let Ok((_,_,snap))=crate::codex_watch::inspect(a,&w.thread_id)else{continue};if w.generation!=r.generation||w.cwd!=r.cwd{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;}
  if a.is_turn_active(&w.thread_id)||m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"){continue;}
- if w.generation==r.generation&&matches!(snap.state.as_str(),"INCOMPLETE"|"UNKNOWN"|"RUNNING"|"RESULT_PENDING"){continue;}
- if !matches!(snap.state.as_str(),"RESULT_READY"|"IDLE"){continue;}
+ // A final answer is a presentation artifact, not execution liveness. A
+ // completed native turn can legitimately have no final text (RESULT_PENDING).
+ let completed=snap.state=="RESULT_PENDING"&&snap.turn_id.as_deref().is_some_and(|t|a.terminal_turn_status(&w.thread_id,t).as_deref()==Some("completed"));
+ // An accepted queue may load its exact cold thread, then dispatch rechecks
+ // live idle/completion and all ordinary native writer guards before claiming.
+ let cold_completed=snap.state=="RESULT_PENDING"&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded")&&a.latest_turn_diagnostic(&w.thread_id).is_some_and(|d|Some(d.turn_id.as_str())==snap.turn_id.as_deref()&&d.status=="completed"&&d.will_retry==Some(false));
+ if !matches!(snap.state.as_str(),"RESULT_READY"|"IDLE")&&!completed&&!cold_completed{continue;}
  if let Err(error)=dispatch(&core,&mut s,&w,&r,None,None){if matches!(error.as_str(),"REPLY_TARGET_ALREADY_RUNNING"|"REPLY_TURN_CHANGED_REFRESH")&&core.store.watch_reply(&r.id).ok().flatten().is_some_and(|p|p.status=="QUEUED"){continue;}let code=match error.as_str(){"REPLY_MODEL_UNAVAILABLE"=>"REPLY_MODEL_UNAVAILABLE","REPLY_EFFORT_UNAVAILABLE"=>"REPLY_EFFORT_UNAVAILABLE","REPLY_MODEL_CONTEXT_UNAVAILABLE"=>"REPLY_MODEL_CONTEXT_UNAVAILABLE",_=>"REPLY_QUEUE_PREWRITE_FAILED"};let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some(code));}
  }}
 
@@ -437,6 +458,27 @@ if(q.method==='initialize')result={};else if(q.method==='thread/read'||q.method=
   std::fs::write(&stage,r#"{"turn":"first-ack","active":false}"#).unwrap();dispatch_queue_once(&core);assert_eq!(core.store.watch_reply(&ids[1]).unwrap().unwrap().status,"UNKNOWN");dispatch_queue_once(&core);assert_eq!(core.store.watch_reply(&ids[2]).unwrap().unwrap().status,"QUEUED");assert_eq!(std::fs::read_to_string(&calls).unwrap(),r#"["first","second"]"#);core.shutdown_owned_adapter();
  }
 
+ #[test]fn queue_recovers_after_restart_when_completed_turn_has_no_final_text(){queue_without_final_after_restart(false);}
+ #[test]fn queue_loads_exact_cold_thread_after_restart_without_replaying_original(){queue_without_final_after_restart(true);}
+ fn queue_without_final_after_restart(cold:bool){
+  let(d,core)=fixture();let stage=d.path().join("stage.json");let calls=d.path().join("calls.json");let script=d.path().join("empty-final.mjs");
+  std::fs::write(&stage,r#"{"active":true,"turn":"original"}"#).unwrap();
+  std::fs::write(&script,r#"
+import fs from 'node:fs';import readline from 'node:readline';const [cwd,stage,calls]=process.argv.slice(2);let loaded=false;readline.createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const s=JSON.parse(fs.readFileSync(stage));let result;
+if(q.method==='initialize')result={};else if(q.method==='thread/read'||q.method==='thread/resume'){if(q.method==='thread/resume')loaded=true;result={thread:{id:'exact',cwd,status:{type:s.active?'active':s.cold&&!loaded?'notLoaded':'idle'}}};}
+else if(q.method==='thread/turns/list')result={data:[{id:s.turn,status:s.active?'inProgress':'completed',itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){const log=fs.existsSync(calls)?JSON.parse(fs.readFileSync(calls)):[];log.push(q.params.input[0].text);fs.writeFileSync(calls,JSON.stringify(log));fs.writeFileSync(stage,JSON.stringify({active:true,turn:'new-turn'}));result={turn:{id:'new-turn'}};}else throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});
+"#).unwrap();
+  let connect=||{let mut cmd=std::process::Command::new("node");cmd.arg(&script).arg(d.path()).arg(&stage).arg(&calls);#[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}let mut a=crate::codex::adapter::CodexAdapter::start_shared_validation(cmd,Arc::new(|_|{})).unwrap();a.initialize().unwrap();a};
+  core.session.lock().unwrap().adapter=Some(connect());let generation=core.store.codex_chat_context("exact").unwrap().generation;
+  let id=Uuid::new_v4().to_string();command(&core,ChatCommand::Send{thread_id:"exact".into(),id:id.clone(),generation,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),queue_requested:true,text:"original accepted bytes".into(),options:Default::default()}).unwrap();
+  let hash=core.store.watch_reply(&id).unwrap().unwrap().payload_hash;dispatch_queue_once(&core);assert!(!calls.exists());core.shutdown_owned_adapter();drop(core);
+  // Reopen both durable store and adapter, with no completion event replay.
+  let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default()))};core.store.recover_watch_replies().unwrap();
+  std::fs::write(&stage,json!({"active":false,"turn":"original","cold":cold}).to_string()).unwrap();core.session.lock().unwrap().adapter=Some(connect());
+  let before=read_value(&core,"exact").unwrap();assert_eq!(before["watch"]["snapshot"]["state"],"RESULT_PENDING");assert_eq!(before["watch"]["snapshot"]["text"],"");assert_eq!(before["queueStatus"]["oldestReplyId"],id);assert_eq!(before["queueStatus"]["reason"],if cold{"NATIVE_COMPLETION_UNCONFIRMED"}else{"AWAITING_FIFO_DISPATCH"});
+  dispatch_queue_once(&core);let sent=core.store.watch_reply(&id).unwrap().unwrap();assert_eq!(sent.status,"SENT");assert_eq!(sent.payload_hash,hash);assert_eq!(sent.turn_id.as_deref(),Some("new-turn"));
+  dispatch_queue_once(&core);assert_eq!(std::fs::read_to_string(&calls).unwrap(),r#"["original accepted bytes"]"#);core.shutdown_owned_adapter();
+ }
  #[test]fn explicit_queue_can_capture_the_current_turn_and_reject_a_supplied_stale_turn(){
   let(d,core)=fixture();let script=d.path().join("queue-readonly.mjs");std::fs::write(&script,r#"
 import readline from 'node:readline';const cwd=process.argv[2];readline.createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;if(!['initialize','thread/read','thread/resume','thread/turns/list','thread/items/list','thread/goal/get','turn/steer'].includes(q.method))throw Error('Provider writes forbidden');const result=q.method==='initialize'?{}:q.method==='thread/read'||q.method==='thread/resume'?{thread:{id:'exact',cwd,status:{type:'active'}}}:q.method==='thread/turns/list'?{data:[{id:'live-turn',status:'inProgress',itemsView:'notLoaded'}],nextCursor:null}:q.method==='thread/items/list'?{data:[],nextCursor:null}:q.method==='turn/steer'?{turnId:q.params.expectedTurnId}:{goal:null};process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});

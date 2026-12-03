@@ -59,3 +59,25 @@ changes, native decisions, UNKNOWN and already-admitted writes retain their gate
 Automatic management metadata yields to accepted queued/pending messages and never
 STEERs. The two historical FAILED actions remain immutable; this update does not
 silently resend their business content.
+
+## Native completion without final text and restart recovery (rc202)
+
+RESULT_PENDING describes a missing final answer, not necessarily an executing
+turn. The queue worker now permits this state only with the exact native
+completed terminal proof and no active native turn. Shared live idle reads can
+reconcile a missed terminal event after restart; an accepted QUEUE may load its
+exact cold thread after the native Goal guard, then rechecks live readiness.
+Persisted completion alone does not authorize the physical write. FAILED,
+INCOMPLETE and UNKNOWN without the required completion proof stay guarded.
+
+The original QUEUED row, UUID, payload hash and FIFO claim survive store/adapter
+restart. SENDING/UNKNOWN attempts are never replayed. Read-only `read_chat`
+state.queueStatus exposes oldestReplyId, queuedCount, waitingSince, ageMs and
+reason (native execution/decision, prior uncertainty, Goal, unconfirmed terminal,
+or awaiting FIFO dispatch). A caller may explicitly choose QUEUE for a new intent
+behind a queued message; SEND remains protected from overtaking it.
+
+The independent update job can pin a RequiredQueueThreadId/RequiredQueueReplyId
+and ExpectedQueuePayloadHash. After readiness it only observes that original
+receipt and includes the actual status/native turn in the requested manager
+report. It never creates a replacement action to deliver that original message.
