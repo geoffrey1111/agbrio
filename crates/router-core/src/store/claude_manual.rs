@@ -93,6 +93,7 @@ impl RouterStore {
         if event.kind!="HEARTBEAT" {tx.commit().map_err(db_error)?;return Ok(None);}
         let candidate:Option<(String,String,String)>=tx.query_row(CLAUDE_MANUAL_OFFER_SQL,[&event.session_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_error)?;
         let Some((request,key,text))=candidate else{let offer=bridge_offer(&tx,event)?;tx.commit().map_err(db_error)?;return Ok(offer)};
+        if super::member_auto_continue::validate(&tx,&request).is_err(){super::member_auto_continue::cancel_one(&tx,&request,"AUTO_CONTINUE_GUARD_CHANGED")?;tx.commit().map_err(db_error)?;return Ok(None)}
         // Revocation/expiry and changed review evidence cancel an unattempted
         // assistant command. Never touch an offered or ambiguous native write.
         let origin:Option<(String,String)>=tx.query_row("SELECT grant_id,action_hash FROM claude_assistant_commands WHERE request_id=?1",[&request],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
@@ -130,6 +131,7 @@ impl RouterStore {
         let busy:i64=tx.query_row("SELECT (SELECT count(*) FROM provider_runs r JOIN endpoints e ON e.id=r.endpoint_id WHERE e.provider='CLAUDE_CODE' AND e.external_id=?1 AND r.status IN ('STARTING','RUNNING','UNKNOWN'))+(SELECT count(*) FROM handoffs h JOIN endpoints e ON e.id=h.destination_endpoint_id WHERE e.provider='CLAUDE_CODE' AND e.external_id=?1 AND h.status IN ('SENDING','UNKNOWN','APPROVED'))",[&event.session_id],|r|r.get(0)).map_err(db_error)?;
         if busy>0{tx.commit().map_err(db_error)?;return Ok(None);}
         tx.execute("UPDATE watch_replies SET status='SENDING',updated_at=?2 WHERE id=?1 AND status='QUEUED'",params![request,now()]).map_err(db_error)?;
+        super::member_auto_continue::seal(&tx,&request)?;
         // Bind the command to the plugin instance that receives it; receipts match it.
         tx.execute("UPDATE claude_manual_commands SET offered_at=?2,instance_id=?3,cwd=?4 WHERE request_id=?1",params![request,now(),event.instance_id,event.cwd]).map_err(db_error)?;
         tx.commit().map_err(db_error)?;

@@ -40,6 +40,7 @@ pub(super) fn prepare_watch_reply_queue_at(c:&Connection,input:&WatchReply,known
             let current=codex_watch::chat_context(c,&input.thread_id)?;
             if current.cwd!=input.cwd||current.generation!=input.generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}
             if let Some(seq)=input.source_sequence{let target:Option<String>=c.query_row("SELECT thread_id FROM codex_watch_events WHERE sequence=?1",[seq],|r|r.get(0)).optional().map_err(db_error)?;if target.as_deref()!=Some(&input.thread_id){return Err("WATCH_EVENT_NOT_FOUND".into());}}
+            super::member_auto_continue::before_reply(c,input)?;
             // Claude explicit QUEUE admits a new intent behind an outstanding
             // offer; offer_claude_manual still fences its physical dispatch.
             // Claude QUEUE may retain a new independent intent behind uncertainty.
@@ -82,6 +83,7 @@ impl RouterStore {
             let checkpoint=json!({"replyId":original.id,"replacementId":id,"evidence":evidence,"authorization":"INSTANCE_RECOVERY_POLICY","delivery":"UNCONFIRMED","automaticRetry":false});
             tx.execute("UPDATE assistant_actions SET result_json=?2 WHERE id=?1",params![id,checkpoint.to_string()]).map_err(db_error)?;
         }
+        super::member_auto_continue::validate(&tx,id)?;
         super::management_zones::validate_reply_route(&tx,id)?;let reply=tx.query_row(&format!("SELECT {COLS} FROM watch_replies WHERE id=?1"),[id],row).map_err(db_error)?;if reply.status!="QUEUED"{return Err("REPLY_ALREADY_ATTEMPTED".into());}let pending:i64=tx.query_row("SELECT COUNT(*) FROM watch_replies WHERE thread_id=?1 AND id!=?2 AND (status IN ('SENDING','UNKNOWN') OR (status='QUEUED' AND NOT ?3 AND rowid<(SELECT rowid FROM watch_replies WHERE id=?2)))",params![reply.thread_id,id,reply.mode=="STEER"&&!reply.thread_id.starts_with(super::claude_manual::PREFIX)],|r|r.get(0)).map_err(db_error)?;if pending>0{return Err("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into());}
         let current=codex_watch::chat_context(&tx,&reply.thread_id)?;
         if current.cwd!=reply.cwd||current.generation!=reply.generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}
@@ -90,7 +92,7 @@ impl RouterStore {
         // revalidate authority in the physical writer's own claim transaction.
         let delegated:Option<(String,String)>=tx.query_row("SELECT grant_id,status FROM assistant_actions WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
         if let Some((gid,status))=delegated{let g=assistant::active(&tx,&gid)?;if g.scope!="INSTANCE"||!matches!(status.as_str(),"EXECUTING"|"APPLIED"){return Err("ASSISTANT_ACTION_NOT_AUTHORIZED_FOR_SEND".into());}}
-        tx.execute("UPDATE watch_replies SET status='SENDING',updated_at=?2 WHERE id=?1 AND status='QUEUED'",params![id,now()]).map_err(db_error)?;let out=tx.query_row(&format!("SELECT {COLS} FROM watch_replies WHERE id=?1"),[id],row).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(out)})}
+        tx.execute("UPDATE watch_replies SET status='SENDING',updated_at=?2 WHERE id=?1 AND status='QUEUED'",params![id,now()]).map_err(db_error)?;super::member_auto_continue::seal(&tx,id)?;let out=tx.query_row(&format!("SELECT {COLS} FROM watch_replies WHERE id=?1"),[id],row).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(out)})}
     pub fn finish_watch_reply(&self,id:&str,status:&str,turn:Option<&str>,error:Option<&str>)->Result<(),String>{if !matches!(status,"SENT"|"UNKNOWN"|"FAILED"){return Err("REPLY_STATUS_INVALID".into());}self.with_connection(|c|{let changed=c.execute("UPDATE watch_replies SET status=CASE WHEN removed_at IS NOT NULL AND ?2='UNKNOWN' THEN 'ACKNOWLEDGED' ELSE ?2 END,turn_id=?3,error_code=CASE WHEN removed_at IS NOT NULL AND ?2='UNKNOWN' THEN 'OWNER_DISCARDED_UNCONFIRMED_REPLY' ELSE ?4 END,text=CASE WHEN removed_at IS NULL THEN text ELSE '' END,options_json=CASE WHEN removed_at IS NULL THEN options_json ELSE CASE WHEN json_type(options_json,'$.attachments')='array' AND json_array_length(options_json,'$.attachments')>0 THEN json_object('attachments',json_extract(options_json,'$.attachments')) ELSE '{}' END END,updated_at=?5 WHERE id=?1 AND status IN ('QUEUED','SENDING') AND (?2!='FAILED' OR status='QUEUED')",params![id,status,turn,error,now()]).map_err(db_error)?;if changed!=1{return Err("REPLY_ALREADY_ATTEMPTED".into());}Ok(())})}
     /// Owner deletes local feedback and ends waiting, never attests delivery or
     /// replays/withdraws a native input. In-flight bytes survive until settlement.

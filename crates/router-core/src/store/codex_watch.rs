@@ -232,7 +232,9 @@ impl RouterStore {
     }
     pub fn pause_codex_watch(&self, id: &str) -> Result<(), String> {
         self.with_connection(|c| {
-            if c.execute(
+            let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+            super::member_auto_continue::override_pending(&tx,id,None,"AUTO_CONTINUE_WATCH_PAUSED")?;
+            if tx.execute(
                 "UPDATE codex_watches SET enabled=0,generation=generation+1 WHERE thread_id=?1",
                 [id],
             )
@@ -241,7 +243,7 @@ impl RouterStore {
             {
                 return Err("WATCH_NOT_FOUND".into());
             }
-            Ok(())
+            tx.commit().map_err(db_error)
         })
     }
     pub fn registered_codex_watch(&self,id:&str)->Result<CodexWatch,String>{self.with_connection(|c|c.query_row("SELECT thread_id,label,cwd,enabled,generation,snapshot_json,checked_at,error_code,retry_after,(SELECT shown_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS shown_at,(SELECT changed_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS changed_at FROM codex_watches WHERE thread_id=?1",[id],watch_row).optional().map_err(db_error)?.ok_or("WATCH_CONVERSATION_NOT_REGISTERED".into()))}

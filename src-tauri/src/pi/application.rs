@@ -244,7 +244,7 @@ pub(crate) fn send(
     if !matches!(mode, "AUTO" | "SEND" | "STEER" | "QUEUE") {
         return Err("PI_SEND_MODE_INVALID".into());
     }
-    let mode = if mode == "QUEUE" { "QUEUE" } else { "AUTO" };
+    let mode = if core.store.is_member_auto_continue(request)? { "SEND" } else if mode == "QUEUE" { "QUEUE" } else { "AUTO" };
     if mode == "QUEUE" && !queue_requested {
         return Err("PI_QUEUE_REQUIRES_EXPLICIT_CHOICE".into());
     }
@@ -585,6 +585,7 @@ pub(crate) fn stop(
     request: &str,
     epoch: &str,
 ) -> Result<Value, String> {
+    core.store.override_member_auto_continue(id,None)?;
     let task = core.store.pi_task(id)?;
     if task.runtime_epoch.as_deref() != Some(epoch) {
         return Err("PI_RUNTIME_CHANGED_REFRESH".into());

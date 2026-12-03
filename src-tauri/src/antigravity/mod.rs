@@ -898,6 +898,11 @@ pub(crate) fn create_empty_for(
         json!({"threadId":key,"watch":watch,"nativeSessionId":sid,"firstMessageSent":false,"model":model,"effort":effort,"automaticRetry":false}),
     )
 }
+pub(crate) fn auto_continue_state(core:&RouterCore,key:&str)->Result<Value,String>{
+ let svc=service(core)?;
+ if !svc.client.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?.as_ref().is_some_and(|c|!c.rpc.closed()){return Err("AUTO_CONTINUE_ADAPTER_NOT_LOADED".into())}
+ state(core,key)
+}
 pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
     let mut w = core.store.codex_chat_context(key)?;
     let meta = core.store.managed_conversation(key)?;
@@ -1124,6 +1129,7 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
     drop(gate);
     std::thread::spawn(move || {
         let result = rx.recv();
+        let normal=matches!(&result,Ok(Ok(v)) if v["stopReason"]=="end_turn");
         let outcome = match result {
             Ok(Ok(v)) if v["stopReason"].is_string() => {
                 let _ = store.finish_watch_reply(&id, "SENT", Some(&control), None);
@@ -1157,6 +1163,7 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
             }
         }
         let _ = c.snapshot(&store, &sid, outcome);
+        let _=store.record_member_auto_terminal(&key,generation,&format!("managed:acp-agent:{id}"),normal);
         let kind=if outcome=="UNKNOWN"{"TURN_FAILURE"}else{"TURN_RESULT"};
         let _ = store.notify_antigravity_event(&key,generation,&format!("managed:acp-agent:{id}"),kind,outcome,None,now());
         if outcome != "UNKNOWN" { pump(store, c, sid); }

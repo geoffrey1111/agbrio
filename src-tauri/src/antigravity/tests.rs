@@ -1,6 +1,13 @@
 ﻿use super::*;
 
 // A fictional ACP process: never executes agy or submits an inference request.
+#[test]fn auto_continue_uses_normal_acp_result_once_and_retains_native_receipt(){
+ let(d,core,c,_)=fixture();let key=c.register(&core.store,&uuid::Uuid::new_v4().to_string(),&d.path().to_string_lossy(),json!({})).unwrap();let manager=uuid::Uuid::new_v4().to_string();
+ core.store.enable_codex_watch(&manager,"fixture manager",&d.path().to_string_lossy(),&WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();let zone=core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"ACP auto fixture","managerId":manager})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":zone,"revision":1,"threadId":key,"generation":1})).unwrap()).unwrap();core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":zone,"revision":2,"threadId":key,"generation":1,"reportMode":"IMPORTANT","autoContinue":true})).unwrap()).unwrap();
+ let first=uuid::Uuid::new_v4().to_string();send(&core,&key,&first,1,"SEND","deliver-auto-fixture".into(),Default::default(),false).unwrap();wait(&core,&first,"SENT");
+ let until=Instant::now()+Duration::from_secs(8);let id=loop{crate::member_auto_continue::poll(&core);let rows=core.store.member_auto_continue_history(&zone).unwrap();if let Some(row)=rows.iter().find(|r|r["sourceTurnId"]==format!("managed:acp-agent:{first}")){break row["id"].as_str().unwrap().to_owned()}assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(20));};wait(&core,&id,"SENT");for _ in 0..3{crate::member_auto_continue::poll(&core)}let r=core.store.watch_reply(&id).unwrap().unwrap();assert_eq!(r.text,router_core::store::member_auto_continue::INSTRUCTION);assert_eq!(r.mode,"SEND");assert_eq!(core.store.member_auto_continue_history(&zone).unwrap().iter().filter(|r|r["sourceTurnId"]==format!("managed:acp-agent:{first}")).count(),1);
+ assert!(!core.store.management_codex_deliveries().unwrap().is_empty());
+}
 fn fixture() -> (tempfile::TempDir, RouterCore, Arc<Client>, String) {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("agent.cjs");
@@ -24,7 +31,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
    return send({id:'native-permission',method:'session/request_permission',params:{sessionId:p.sessionId,options:[{optionId:'once',name:'Allow once',kind:'allow_once'},{optionId:'always',name:'Always',kind:'allow_always'},{optionId:'reject',name:'Reject once',kind:'reject_once'}]}});
   }
   update(p.sessionId,'user',text);
-  return setTimeout(()=>{update(p.sessionId,'agent','reply:'+text);send({id:r.id,result:{stopReason:'end_turn'}})},text==='slow'?2000:250);
+  return setTimeout(()=>{update(p.sessionId,'agent',text==='deliver-auto-fixture'?'【交付】 fictional ACP result':'reply:'+text);send({id:r.id,result:{stopReason:'end_turn'}})},text==='slow'?2000:250);
  }
  if(r.id==='native-permission'&&r.result){
   update(permission.params.sessionId,'agent','permission handled');

@@ -196,7 +196,9 @@ impl RouterStore {
         if let Some((grant,target))=authority{let g=super::assistant::active(&tx,&grant)?;if g.scope!="INSTANCE"||Some(target.as_str())!=t.native_session_id.as_ref().map(|id|format!("pi:{id}")).as_deref(){return Err("PI_COMMAND_GRANT_CONTEXT_CHANGED".into());}
         let policy:Option<String>=tx.query_row("SELECT policy_json FROM pi_scope_policies WHERE scope_id=?1",[&t.scope_id],|r|r.get(0)).optional().map_err(db_error)?;
         if let Some(raw)=policy{let mut policy:super::pi_policy::PiWorkspacePolicy=serde_json::from_str(&raw).map_err(|_|"PI_POLICY_INVALID")?;super::pi_policy::include_active_instance_grants(&tx,&mut policy)?;if !policy.grant_ids.contains(&grant){return Err("PI_SCOPE_NOT_DELEGATED_TO_ASSISTANT".into());}}}
+        super::member_auto_continue::validate(&tx,request)?;
         let changed=tx.execute("UPDATE pi_commands SET status='SENDING',result_json=json_object('nativeMode',?4),updated_at=?5 WHERE task_id=?1 AND request_id=?2 AND payload_hash=?3 AND status='READY'",params![key,request,hash,mode,now()]).map_err(db_error)?;
+        if changed==1{super::member_auto_continue::seal(&tx,request)?;}
         tx.commit().map_err(db_error)?;Ok(changed==1)
     })
     }
@@ -405,6 +407,8 @@ impl RouterStore {
    let existing:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND request_id=?2)",params![key,request],|r|r.get(0)).map_err(db_error)?;
    if existing{let receipt=command(&tx,key,request)?;if receipt.generation!=generation||receipt.operation!=operation||receipt.payload_hash!=hash{return Err("PI_COMMAND_INTENT_CHANGED".into());}return Ok((receipt,false));}
    let t=task(&tx,key)?;let scope=scope(&tx,&t.scope_id)?;if t.generation!=generation{return Err("PI_TASK_GENERATION_CHANGED".into());}if !scope.enabled||scope.generation!=t.scope_generation{return Err("PI_SCOPE_CHANGED".into());}
+   if super::member_auto_continue::known(&tx,request)?{super::member_auto_continue::validate(&tx,request)?;if operation!="SEND"||input["text"]!=super::member_auto_continue::INSTRUCTION{return Err("AUTO_CONTINUE_INTENT_CHANGED".into())}}
+   else if matches!(operation,"SEND"|"AUTO"|"STEER"|"QUEUE"|"CANCEL"){if let Some(sid)=&t.native_session_id{super::member_auto_continue::override_pending(&tx,&format!("pi:{sid}"),None,"AUTO_CONTINUE_MANAGER_OVERRIDE")?;}}
    let uncertain:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND status IN('READY','SENDING','UNKNOWN'))",[key],|r|r.get(0)).map_err(db_error)?;if uncertain&&operation!="CANCEL"{return Err("PI_PREVIOUS_COMMAND_UNCONFIRMED".into());}
    if input["images"].as_array().is_some_and(|v|!v.is_empty()){let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND status='ACCEPTED' AND json_array_length(input_json,'$.images')>0)",[key],|r|r.get(0)).map_err(db_error)?;if pending{return Err("PI_IMAGE_INPUT_STILL_PENDING".into());}}
    if operation=="QUEUE"{let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND operation='QUEUE' AND status='ACCEPTED')",[key],|r|r.get(0)).map_err(db_error)?;if pending{return Err("PI_QUEUE_PENDING_CHECK_FIRST".into());}}

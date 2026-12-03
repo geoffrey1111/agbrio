@@ -231,6 +231,11 @@ fn prepare_completed_send(s:&mut Session,w:&CodexWatch,latest:&router_core::stor
 fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource_deadline:Option<i64>,recovery:Option<&WatchReply>)->Result<WatchReply,String>{
  let is_async_answer=r.text.trim_start().starts_with("<send_user_message_question_reply>");
  let (owned,busy,latest,loaded_shared)={let a=s.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("Codex backend disconnected")?;let mut m=metadata(a,w)?;if m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded"){if !matches!(r.mode.as_str(),"SEND"|"QUEUE"){return Err("REPLY_THREAD_NOT_LOADED_USE_AUTO_NOT_SENT".into());}if r.mode=="QUEUE"{crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?)?;}a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;s.ready_threads.insert(w.thread_id.clone());m=metadata(a,w)?;}let (_,_,snap)=crate::codex_watch::inspect(a,&w.thread_id).map_err(|e|format!("REPLY_TARGET_READ_UNAVAILABLE_NOT_SENT: {e}; refresh this exact chat and prepare a new reviewed request after recovery; do not replay this action or silently queue"))?;(a.active_turn_id(&w.thread_id),m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"),snap,a.is_shared()&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("idle"))};
+ if core.store.is_member_auto_continue(&r.id)?{
+  if latest.state!="RESULT_READY"||owned.is_some()||busy||latest.turn_id.as_deref().and_then(|t|s.adapter.as_ref().unwrap().terminal_turn_status(&w.thread_id,t)).as_deref()!=Some("completed"){return Err("AUTO_CONTINUE_NATIVE_STATE_CHANGED".into())}
+  if s.pending_codex_requests.values().any(|q|q.thread_id==w.thread_id&&!q.responded){return Err("AUTO_CONTINUE_NATIVE_DECISION_PENDING".into())}
+  let goal=s.adapter.as_mut().unwrap().get_goal(&w.thread_id)?;if codex_goal_from_response(&w.thread_id,&goal)?.as_ref().is_some_and(|g|matches!(g.status.as_str(),"active"|"paused"|"blocked"|"usageLimited")){return Err("AUTO_CONTINUE_GOAL_UNAVAILABLE".into())}
+ }
  if is_async_answer{
   let a=s.adapter.as_mut().unwrap();
   let current=metadata(a,w)?;
@@ -359,7 +364,7 @@ pub(crate) fn assistant_response_command(core:&RouterCore,thread:&str,request:&s
  async_answer_target(core,&view)?;
  Ok(ChatCommand::AsyncRespond{thread_id:thread.into(),id,request_id:request.into(),revision:input.revision as i64,answers})
 }
-pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{if c.thread_id().starts_with(crate::antigravity::PREFIX){return crate::antigravity::command(core,c);}if c.thread_id().starts_with("pi:"){return crate::pi::presentation::command(core,c);}command_with_deadline(core,c,None)}
+pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{if let ChatCommand::Stop{thread_id,turn_id}=&c{core.store.override_member_auto_continue(thread_id,Some(turn_id))?;}if c.thread_id().starts_with(crate::antigravity::PREFIX){return crate::antigravity::command(core,c);}if c.thread_id().starts_with("pi:"){return crate::pi::presentation::command(core,c);}command_with_deadline(core,c,None)}
 pub(crate) fn resource_notice_command(core:&RouterCore,c:ChatCommand,deadline:i64)->Result<Value,String>{if !matches!(&c,ChatCommand::Send{mode,..}if mode!="QUEUE"){return Err("SAFETY_NOTICE_MODE_INVALID".into())}command_with_deadline(core,c,Some(deadline))}
 /// Resume only an atomically journalled, never-admitted fixed management notice.
 /// This has no HTTP/MCP entry. The physical claim revalidates its owner route,

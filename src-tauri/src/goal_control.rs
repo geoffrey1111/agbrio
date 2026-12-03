@@ -59,6 +59,7 @@ pub(crate) fn validate(core:&RouterCore,input:&GoalInput,operation:&str)->Result
  let mut s=core.session.lock().map_err(|_|"GOAL_SESSION_UNAVAILABLE")?;checked(core,&mut s,input,operation).map(|_|())
 }
 pub(crate) fn apply(core:&RouterCore,id:&str,input:GoalInput,operation:&str,allow_usage_resume:bool)->Result<GoalControlReceipt,String>{
+ if operation=="PAUSE_GOAL"{core.store.override_member_auto_continue(&input.target.thread_id,None)?;}
  apply_inner(core,id,input,operation,allow_usage_resume,None)
 }
 pub(crate) fn recover_model_failure(core:&RouterCore,id:&str,input:GoalInput,failed_turn:&str)->Result<GoalControlReceipt,String>{

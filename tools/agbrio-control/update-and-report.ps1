@@ -12,6 +12,7 @@ param([Parameter(Mandatory)][string]$UpdateWrapper,
  [string]$ExpectedQueuePayloadHash='',
  [string[]]$NoContinuationThreadIds=@(),
  [string]$RequiredCapabilityTool='',
+ [switch]$VerifyAutoContinueOff,
  [int]$StartDelaySeconds=0,
  [switch]$ValidateOnly)
 $ErrorActionPreference='Stop'
@@ -101,8 +102,18 @@ try{
  for($attempt=0;$attempt -lt 7;$attempt++){try{$capabilities=Invoke-Mcp 'agbrio_capabilities' @{};$proxyReady=$true;break}catch{if($attempt -lt 6){Start-Sleep -Seconds 10}}}
  if(!$proxyReady){throw 'Host installed and running; proxy authorization/readiness is unconfirmed'}
  if($RequiredCapabilityTool -and !@($capabilities.tools|Where-Object {$_.name -ceq $RequiredCapabilityTool}).Count){throw 'Host installed; required tool discovery remains unconfirmed'}
+ if($VerifyAutoContinueOff){
+  $zones=& $control -Command ListManagementZones|Out-String|ConvertFrom-Json
+  if($LASTEXITCODE -ne 0 -or $null -eq $zones.zones){throw 'Installed; member policy readback remains unconfirmed'}
+  $members=@($zones.zones|ForEach-Object {$_.members})
+  if(@($members|Where-Object {$_.autoContinue -isnot [bool]}).Count){throw 'Installed; member policy schema is unconfirmed'}
+  $enabled=@($members|Where-Object {$_.autoContinue -eq $true})
+  if($capabilities.memberAutoContinue.default -ne $false -or $enabled.Count){throw 'Installed; expected default-OFF member policy was not confirmed; no settings were changed'}
+  @{observedAt=[datetime]::UtcNow.ToString('o');default=$false;memberCount=$members.Count;enabledCount=$enabled.Count;settingsChanged=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'auto-continue-off-readback.json') -Encoding utf8
+ }
+
  if($capabilities.appVersion -cne $Version -or $capabilities.management.automaticCodexNoticeDelivery -cne 'WAIT_FOR_IDLE_NEVER_STEER' -or $capabilities.management.memberNotifications.cliCommand -cne 'SetMemberNotifications'){throw 'Host is installed; notification feature discovery does not match the verified version'}
- @{appVersion=$capabilities.appVersion;management=$capabilities.management;queuedMessageWithdrawal=$capabilities.queuedMessageWithdrawal;requiredTool=$RequiredCapabilityTool;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'feature-readback.json') -Encoding utf8
+ @{appVersion=$capabilities.appVersion;memberAutoContinue=$capabilities.memberAutoContinue;management=$capabilities.management;queuedMessageWithdrawal=$capabilities.queuedMessageWithdrawal;requiredTool=$RequiredCapabilityTool;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'feature-readback.json') -Encoding utf8
  if($RequiredQueueReplyId){
   # Observation only: the updated Host owns the original durable FIFO writer.
   # Never manufacture another action or retry the original business message.

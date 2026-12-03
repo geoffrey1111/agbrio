@@ -12,6 +12,7 @@ param(
  [string]$ChangeJson='',
  [string]$MemberThreadId='',
  [long]$ExpectedGeneration=0,
+ [ValidateSet('ON','OFF')][string]$AutoContinue,
  [ValidateSet('OFF','IMPORTANT','ALL')][string]$SubscriptionReportingMode='ALL',
  [ValidateSet('ASK','FULL_ACCESS')][string]$PermissionMode='ASK',
  [bool]$ClaudeWakeEnabled=$false,
@@ -165,8 +166,11 @@ try {
   'PatrolDisable' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_DISABLE' $owner.instanceId $RequestId}
   'ListManagementZones' {Invoke-Control 'LIST_MANAGEMENT_ZONES' $ExpectedInstance $RequestId}
   'SetMemberNotifications' {
-   if(!$ZoneId -or !$MemberThreadId -or $ExpectedRevision -lt 1 -or $ExpectedGeneration -lt 1 -or !$PSBoundParameters.ContainsKey('SubscriptionReportingMode')){throw 'MANAGEMENT_REQUEST_INVALID'}
-   $ChangeJson=@{requestId=$RequestId.ToString();action='MEMBER_REPORTING';zoneId=$ZoneId;revision=$ExpectedRevision;threadId=$MemberThreadId;generation=$ExpectedGeneration;reportMode=$SubscriptionReportingMode}|ConvertTo-Json -Compress
+   if(!$ZoneId -or !$MemberThreadId -or $ExpectedRevision -lt 1 -or $ExpectedGeneration -lt 1 -or (!$PSBoundParameters.ContainsKey('SubscriptionReportingMode') -and !$PSBoundParameters.ContainsKey('AutoContinue'))){throw 'MANAGEMENT_REQUEST_INVALID'}
+   $memberChange=@{requestId=$RequestId.ToString();action='MEMBER_REPORTING';zoneId=$ZoneId;revision=$ExpectedRevision;threadId=$MemberThreadId;generation=$ExpectedGeneration}
+   if($PSBoundParameters.ContainsKey('SubscriptionReportingMode')){$memberChange.reportMode=$SubscriptionReportingMode}
+   if($PSBoundParameters.ContainsKey('AutoContinue')){$memberChange.autoContinue=($AutoContinue -eq 'ON')}
+   $ChangeJson=$memberChange|ConvertTo-Json -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance
    $null=Exact-Owner $owner (Exact-Executable)
    Invoke-Control 'CHANGE_MANAGEMENT_ZONE' $owner.instanceId $RequestId

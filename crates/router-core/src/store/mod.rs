@@ -13,6 +13,7 @@ pub mod goal_control;
 pub mod local_safety;
 pub mod codex_notices;
 pub mod management_zones;
+pub mod member_auto_continue;
 pub mod management_reporting;
 pub mod management_reminders;
 pub mod patrol;
@@ -114,6 +115,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("management-reporting-v1", include_str!("../../migrations/normal/044_management_reporting.sql")),
     ("notice-question-recovery-v1", include_str!("../../migrations/normal/045_notice_question_recovery.sql")),
     ("member-notice-mode-v1", include_str!("../../migrations/normal/046_member_notice_mode.sql")),
+    ("member-auto-continue-v1", include_str!("../../migrations/normal/047_member_auto_continue.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -3960,6 +3962,7 @@ mod tests {
                         "local_safety_resource_events",
                         "local_safety_settings",
                         "managed_assistant_origins", "managed_conversations", "managed_public_messages",
+                        "management_auto_actions", "management_auto_terminals",
                         "management_changes",
                         "management_claude_desktop",
                         "management_codex_attempts",

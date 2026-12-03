@@ -102,3 +102,49 @@ Incident d82eee99 was already SENT at 2026-12-03 11:21:34 +08 to native turn
 01a239eb-f43c-7e71-b3b6-fdcc7806cd25 before the sender's withdrawal correction.
 It cannot truthfully be recorded NOT_SENT. No further business correction or
 duplicate of that message is sent by this maintenance task.
+
+
+## Owner opt-in delivery continuation (rc204)
+
+Every existing and new member defaults to `autoContinue: false`. Enable a single
+member only after its workflow has adopted the delivery convention. Read fresh
+`ListManagementZones` and use its exact zone revision and member generation:
+
+```powershell
+pwsh tools/agbrio-control/control.ps1 -Command SetMemberNotifications `
+  -ZoneId '<zone UUID>' -ExpectedRevision <current revision> `
+  -MemberThreadId '<exact native thread ID>' -ExpectedGeneration <generation> `
+  -AutoContinue ON -Executable 'D:/apps/AI Work Router/ai-work-router.exe'
+```
+
+Use `-AutoContinue OFF` to disable. `-SubscriptionReportingMode IMPORTANT` may be
+supplied in the same CAS operation; omitting it preserves the existing reporting
+mode. Disabling cancels unattempted automatic intents. No member is enabled by
+installation, MCP discovery, membership creation, or this maintenance task.
+
+Only a normally completed exact native round whose final public answer's first
+nonempty line starts with `【交付】` qualifies. Its manager metadata notice remains
+visible in IMPORTANT mode. After live idle/permission/Goal/receipt checks, the
+existing native SEND writer receives exactly:
+
+> 继续：跑 chain.mjs next 领下一件（自动续，PM 稍后审）
+
+Pending review, blockage, stop markers, missing labels, failures, interruptions,
+UNKNOWN, native questions, paused/limited Goals and pending receipts cannot
+continue. An explicit incoming instruction or stop cancels an unadmitted intent;
+physical admission and cancellation share the native writer transaction. Pi uses
+literal SEND rather than AUTO, and therefore cannot turn into STEER while busy.
+Antigravity requires the exact normal ACP end_turn and never starts a cold client
+merely to inspect automatic continuation eligibility.
+
+The original action UUID is unique per member generation and native source round.
+Duplicate events/restart never reissue an attempted intent, including UNKNOWN.
+`zones[].autoContinueActions` contains recent provenance and original native
+receipt status. INSTANCE readers can call `agbrio_action_receipt` with its
+`actionId` and `payloadHash`. The origin is `OWNER_MEMBER_POLICY`; no hidden
+assistant grant or second native writer is created. An action claimed before a
+crash but lacking native acknowledgement stays UNKNOWN and is never replayed.
+
+The existing management observer screens cached state and final markers first,
+checks at most four opted-in members per pass, skips sealed rounds, and uses no
+new polling thread. Default OFF performs no additional provider probes.

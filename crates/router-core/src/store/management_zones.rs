@@ -18,6 +18,7 @@ pub struct Change {
     pub generation:Option<i64>,pub from_revision:Option<i64>,pub from_zone_id:Option<String>,pub thread_ids:Option<Vec<String>>,
     #[serde(skip_serializing_if="Option::is_none")]pub report_mode:Option<String>,
     #[serde(skip_serializing_if="Option::is_none")]pub report_target_zone_id:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]pub auto_continue:Option<bool>,
 }
 #[derive(Clone,PartialEq,Eq,Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -334,16 +335,16 @@ impl RouterStore {
         let zones=statement.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
         let mut result=Vec::new();
         for(id,name,manager_id,revision,updated_at)in zones{
-            let mut members=c.prepare("SELECT thread_id,generation FROM management_members WHERE zone_id=?1 ORDER BY joined_at,thread_id").map_err(db_error)?;
-            let members=members.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+            let mut members=c.prepare("SELECT thread_id,generation,auto_continue FROM management_members WHERE zone_id=?1 ORDER BY joined_at,thread_id").map_err(db_error)?;
+            let members=members.query_map([&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,bool>(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
             let mut routes=c.prepare("SELECT s.thread_id,s.id,s.receiver_sid,s.receiver_provider,COALESCE((SELECT notification_mode FROM management_members m WHERE m.thread_id=s.thread_id AND m.zone_id=s.management_zone_id),'ALL') FROM claude_codex_subscriptions s WHERE management_zone_id=?1 AND status='ACTIVE' AND expires_at>?2 ORDER BY thread_id,id").map_err(db_error)?;
             let routes=routes.query_map(params![&id,now()],|r|Ok((r.get::<_,String>(0)?,json!({"id":r.get::<_,String>(1)?,"receiverSid":r.get::<_,String>(2)?,"receiverProvider":r.get::<_,String>(3)?,"reportingMode":r.get::<_,String>(4)?})))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
             let mut by_thread=std::collections::HashMap::<String,Vec<Value>>::new();
             for (thread,route) in routes {by_thread.entry(thread).or_default().push(route);}
-            let children:Vec<_>=members.into_iter().map(|(thread,generation)|{
+            let children:Vec<_>=members.into_iter().map(|(thread,generation,auto_continue)|{
                 let row=conversation(c,&thread).ok();
                 let subscriptions=by_thread.remove(&thread).unwrap_or_default();
-                json!({"threadId":thread,"generation":generation,"conversation":row,"subscriptions":subscriptions})
+                json!({"threadId":thread,"generation":generation,"conversation":row,"subscriptions":subscriptions,"autoContinue":auto_continue})
             }).collect();
             let manager=manager_id.as_deref().and_then(|id|conversation(c,id).ok());
             // The authorized application read is passive, even before the
@@ -354,7 +355,7 @@ impl RouterStore {
                 let counts=c.query_row("SELECT COALESCE(sum(n.status IN ('READY','BACKLOG')),0),COALESCE(sum(n.status='UNKNOWN'),0),min(CASE WHEN n.status IN ('READY','BACKLOG') THEN n.created_at END) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.management_zone_id=?1 AND s.receiver_provider='CLAUDE_CODE' AND s.receiver_sid=?2 AND s.status='ACTIVE' AND s.expires_at>?3 AND n.status IN ('READY','BACKLOG','UNKNOWN')",params![id,sid,now()],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,Option<i64>>(2)?))).map_err(db_error)?;
                 json!({"receiverOnline":m.available,"checkedAt":m.checked_at,"pending":counts.0,"unconfirmed":counts.1,"oldestPendingAt":counts.2})
             }else{Value::Null};
-            result.push(json!({"reporting":super::management_reporting::view(c,&id)?,"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog,"notificationDelivery":delivery}));
+            result.push(json!({"autoContinueActions":super::member_auto_continue::history_at(c,&id)?,"reporting":super::management_reporting::view(c,&id)?,"id":id,"name":name,"managerId":manager_id,"manager":manager,"revision":revision,"updatedAt":updated_at,"members":children,"notificationBacklog":backlog,"notificationDelivery":delivery}));
         }
         let mut ids=c.prepare("SELECT thread_id FROM codex_watches WHERE enabled=1 UNION SELECT 'claude_code:'||session_id FROM claude_sessions WHERE state!='SESSION_END' ORDER BY 1 LIMIT 1024").map_err(db_error)?;
         let ids=ids.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
@@ -432,9 +433,14 @@ impl RouterStore {
                 "REPORTING"=>super::management_reporting::configure(&tx,id,input.report_target_zone_id.as_deref(),input.report_mode.as_deref())?,
                 "MEMBER_REPORTING"=>{
                     let thread=input.thread_id.as_deref().ok_or("MANAGEMENT_CONVERSATION_INVALID")?;
-                    let mode=input.report_mode.as_deref().filter(|v|matches!(*v,"OFF"|"IMPORTANT"|"ALL")).ok_or("MANAGEMENT_REPORT_INVALID")?;
+                    if input.report_mode.is_none()&&input.auto_continue.is_none(){return Err("MANAGEMENT_REPORT_INVALID".into())}
+                    if input.report_mode.as_deref().is_some_and(|v|!matches!(v,"OFF"|"IMPORTANT"|"ALL")){return Err("MANAGEMENT_REPORT_INVALID".into())}
                     let generation=input.generation.ok_or("MANAGEMENT_SOURCE_CHANGED_REFRESH")?;
-                    if tx.execute("UPDATE management_members SET notification_mode=?4 WHERE thread_id=?1 AND zone_id=?2 AND generation=?3",params![thread,id,generation,mode]).map_err(db_error)?!=1{return Err("MANAGEMENT_SOURCE_CHANGED_REFRESH".into())}
+                    if tx.execute("UPDATE management_members SET notification_mode=COALESCE(?4,notification_mode) WHERE thread_id=?1 AND zone_id=?2 AND generation=?3",params![thread,id,generation,input.report_mode]).map_err(db_error)?!=1{return Err("MANAGEMENT_SOURCE_CHANGED_REFRESH".into())}
+                    if let Some(enabled)=input.auto_continue{
+                        if !enabled{super::member_auto_continue::override_pending(&tx,thread,None,"AUTO_CONTINUE_DISABLED")?;}
+                        tx.execute("UPDATE management_members SET auto_continue_epoch=auto_continue_epoch+CASE WHEN auto_continue!=?2 THEN 1 ELSE 0 END,auto_continue=?2 WHERE thread_id=?1",params![thread,enabled]).map_err(db_error)?;
+                    }
                     let mut q=tx.prepare("SELECT n.id FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.thread_id=?1 AND s.management_zone_id=?2 AND s.management_revision!=0 AND n.status='READY'").map_err(db_error)?;
                     let pending=q.query_map(params![thread,id],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
                     for notice_id in pending{
