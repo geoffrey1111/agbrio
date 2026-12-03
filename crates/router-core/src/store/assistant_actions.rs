@@ -33,6 +33,22 @@ fn action(c:&Connection,gid:&str,aid:&str,hash:Option<&str>)->Result<AssistantAc
  if hash.is_some_and(|h|h!=a.payload_hash){return Err("ASSISTANT_ACTION_CHANGED".into());}Ok(a)
 }
 impl RouterStore{
+ /// Withdraw only an accepted, never-claimed QUEUE created by this grant.
+ /// The same IMMEDIATE transaction serializes cancellation with native claims.
+ pub fn withdraw_assistant_queued_chat(&self,gid:&str,aid:&str,hash:&str)->Result<Value,String>{self.with_connection(|c|{
+  let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+  let original=action(&tx,gid,aid,Some(hash))?;
+  if original.operation!="SEND_CHAT"||original.status!="APPLIED"{return Err("REPLY_WITHDRAW_ACCEPTED_SEND_REQUIRED".into());}
+  let (thread,mode,status,turn,code):(String,String,String,Option<String>,Option<String>)=tx.query_row("SELECT thread_id,mode,status,turn_id,error_code FROM watch_replies WHERE id=?1",[aid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(db_error)?.ok_or("REPLY_WITHDRAW_QUEUE_UNAVAILABLE")?;
+  if mode!="QUEUE"||original.input["threadId"].as_str()!=Some(thread.as_str()){return Err("REPLY_WITHDRAW_QUEUE_REQUIRED".into());}
+  let already=status=="CANCELLED"&&code.as_deref()==Some("SENDER_WITHDREW_NOT_SENT");
+  let withdrawn=if status=="QUEUED"{
+   let changed=tx.execute("UPDATE watch_replies SET status='CANCELLED',error_code='SENDER_WITHDREW_NOT_SENT',updated_at=?2 WHERE id=?1 AND mode='QUEUE' AND status='QUEUED' AND turn_id IS NULL",params![aid,now()]).map_err(db_error)?==1;
+   if changed{tx.execute("INSERT OR IGNORE INTO watch_reply_cancellations(id,thread_id,created_at) VALUES(?1,?2,?3)",params![aid,thread,now()]).map_err(db_error)?;}changed
+  }else{already};
+  let result=json!({"actionId":aid,"replyId":aid,"threadId":thread,"withdrawn":withdrawn,"status":if withdrawn{"CANCELLED"}else{status.as_str()},"delivery":if withdrawn||status=="CANCELLED"{"NOT_SENT"}else{status.as_str()},"reason":if withdrawn{"SENDER_WITHDREW_NOT_SENT"}else if status=="SENT"{"ALREADY_SENT"}else{"NOT_WITHDRAWN_RETAIN_ORIGINAL_RECEIPT"},"turnId":turn,"ownership":"ORIGINAL_ACTION_GRANT","nativeCallerAttested":false,"automaticReplay":false});
+  tx.commit().map_err(db_error)?;Ok(result)
+ })}
  pub fn assistant_action_has_owner_answer(&self,aid:&str)->Result<bool,String>{self.with_connection(|c|c.query_row("SELECT EXISTS(SELECT 1 FROM assistant_actions WHERE id=?1 AND status='EXECUTING' AND basis='ASSISTANT_ATTESTED_OWNER_ANSWER' AND question IS NOT NULL AND answer IS NOT NULL AND answer_reference IS NOT NULL)",[aid],|r|r.get(0)).map_err(db_error))}
  pub fn prepare_assistant_action(&self,gid:&str,input:ActionInput)->Result<AssistantAction,String>{
   bounded(&input.request_id,100)?;bounded(&input.operation,80)?;if !input.input.is_object(){return Err("ASSISTANT_ARGUMENTS_INVALID".into());}

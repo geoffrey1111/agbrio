@@ -1,7 +1,35 @@
 use super::*;
 use assistant::{BriefRule,InstanceGrantInput,GrantInput};
 use assistant_actions::{ActionInput,ActionApproval};
+use serde_json::json;
 fn rules()->Vec<BriefRule>{vec![BriefRule{id:"routine".into(),text:"Carry out routine approved operations; ask about changes".into()}]}
+fn withdrawal_fixture()->(tempfile::TempDir,RouterStore,assistant::AssistantGrant,assistant_actions::AssistantAction){
+ let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("queue.db")).unwrap();let g=global(&s);
+ s.enable_codex_watch("exact","fixture",&d.path().to_string_lossy(),&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();let generation=s.codex_chat_context("exact").unwrap().generation;
+ let a=s.prepare_assistant_action(&g.id,ActionInput{request_id:"withdrawal-original".into(),operation:"SEND_CHAT".into(),input:json!({"threadId":"exact","generation":generation,"mode":"QUEUE","queueRequested":true,"text":"immutable original message"})}).unwrap();
+ s.claim_assistant_action(&g.id,ActionApproval{action_id:a.id.clone(),expected_hash:a.payload_hash.clone(),rule_id:Some("routine".into()),use_owner_answer:false,assessment:"Isolated original queue".into()}).unwrap();
+ let r=s.prepare_watch_reply(&watch_reply::WatchReply{id:a.id.clone(),thread_id:"exact".into(),cwd:d.path().to_string_lossy().into(),generation,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),text:"immutable original message".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0}).unwrap();s.finish_assistant_action(&a.id,Ok(json!(r))).unwrap();(d,s,g,a)
+}
+#[test]fn sender_queue_withdrawal_requires_original_grant_hash_and_is_durable_idempotent(){
+ let(d,s,g,a)=withdrawal_fixture();let other=global(&s);let before=s.watch_reply(&a.id).unwrap().unwrap();
+ assert!(s.withdraw_assistant_queued_chat(&other.id,&a.id,&a.payload_hash).is_err());assert!(s.withdraw_assistant_queued_chat(&g.id,&a.id,"wrong hash").is_err());
+ assert_eq!(s.watch_reply(&a.id).unwrap().unwrap().status,"QUEUED");let cancelled=s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap();assert_eq!(cancelled["withdrawn"],true);assert_eq!(cancelled["delivery"],"NOT_SENT");assert_eq!(cancelled["reason"],"SENDER_WITHDREW_NOT_SENT");assert_eq!(s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap(),cancelled);
+ let r=s.watch_reply(&a.id).unwrap().unwrap();assert_eq!(r.payload_hash,before.payload_hash);assert_eq!(r.text,before.text);assert!(s.claim_watch_reply(&a.id).is_err());s.require_no_watch_reply_writer("exact").unwrap();
+ drop(s);let s=RouterStore::open_at(d.path().join("queue.db")).unwrap();s.recover_watch_replies().unwrap();assert_eq!(s.watch_reply(&a.id).unwrap().unwrap().status,"CANCELLED");assert!(s.queued_watch_replies().unwrap().is_empty());assert_eq!(s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap(),cancelled);
+}
+#[test]fn queue_claim_winning_withdrawal_race_keeps_sending_unknown_and_sent_immutable(){
+ for status in ["SENDING","UNKNOWN","SENT"]{
+  let(_d,s,g,a)=withdrawal_fixture();s.claim_watch_reply(&a.id).unwrap();
+  if status!="SENDING"{s.finish_watch_reply(&a.id,status,if status=="SENT"{Some("native-turn")}else{None},None).unwrap();}
+  let r=s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap();assert_eq!(r["withdrawn"],false);assert_eq!(r["delivery"],status);assert_eq!(s.watch_reply(&a.id).unwrap().unwrap().status,status);
+  if status=="SENT"{assert_eq!(r["reason"],"ALREADY_SENT");}
+ }
+}
+#[test]fn revoked_sender_cannot_withdraw_and_cancelled_head_does_not_block_next_queue(){
+ let(_d,s,g,a)=withdrawal_fixture();let mut second=s.watch_reply(&a.id).unwrap().unwrap();second.id=uuid::Uuid::new_v4().to_string();second.text="next sender intent".into();s.prepare_watch_reply(&second).unwrap();
+ s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap();assert_eq!(s.queued_watch_replies().unwrap()[0].id,second.id);s.claim_watch_reply(&second.id).unwrap();
+ s.with_connection(|c|c.execute("UPDATE assistant_grants SET revoked_at=?2 WHERE id=?1",params![g.id,now()]).map_err(db_error)).unwrap();assert!(s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).is_err());
+}
 #[test]fn direct_send_prewrite_rejection_is_terminal_not_sent_but_claimed_delivery_stays_unknown(){
  let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("actions.db")).unwrap();let g=global(&s);
  let prepare=|request:&str|{let a=s.prepare_assistant_action(&g.id,ActionInput{request_id:request.into(),operation:"SEND_CHAT".into(),input:serde_json::json!({"threadId":"target"})}).unwrap();s.claim_assistant_action(&g.id,ActionApproval{action_id:a.id.clone(),expected_hash:a.payload_hash.clone(),rule_id:Some("routine".into()),use_owner_answer:false,assessment:"Explicitly delegated follow-up".into()}).unwrap();a};

@@ -10,6 +10,8 @@ param([Parameter(Mandatory)][string]$UpdateWrapper,
  [string]$RequiredQueueThreadId='',
  [string]$RequiredQueueReplyId='',
  [string]$ExpectedQueuePayloadHash='',
+ [string[]]$NoContinuationThreadIds=@(),
+ [string]$RequiredCapabilityTool='',
  [int]$StartDelaySeconds=0,
  [switch]$ValidateOnly)
 $ErrorActionPreference='Stop'
@@ -98,8 +100,9 @@ try{
  $proxyReady=$false
  for($attempt=0;$attempt -lt 7;$attempt++){try{$capabilities=Invoke-Mcp 'agbrio_capabilities' @{};$proxyReady=$true;break}catch{if($attempt -lt 6){Start-Sleep -Seconds 10}}}
  if(!$proxyReady){throw 'Host installed and running; proxy authorization/readiness is unconfirmed'}
+ if($RequiredCapabilityTool -and !@($capabilities.tools|Where-Object {$_.name -ceq $RequiredCapabilityTool}).Count){throw 'Host installed; required tool discovery remains unconfirmed'}
  if($capabilities.appVersion -cne $Version -or $capabilities.management.automaticCodexNoticeDelivery -cne 'WAIT_FOR_IDLE_NEVER_STEER' -or $capabilities.management.memberNotifications.cliCommand -cne 'SetMemberNotifications'){throw 'Host is installed; notification feature discovery does not match the verified version'}
- @{appVersion=$capabilities.appVersion;management=$capabilities.management;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'feature-readback.json') -Encoding utf8
+ @{appVersion=$capabilities.appVersion;management=$capabilities.management;queuedMessageWithdrawal=$capabilities.queuedMessageWithdrawal;requiredTool=$RequiredCapabilityTool;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json -Depth 25|Set-Content -LiteralPath (Join-Path $ReceiptDirectory 'feature-readback.json') -Encoding utf8
  if($RequiredQueueReplyId){
   # Observation only: the updated Host owns the original durable FIFO writer.
   # Never manufacture another action or retry the original business message.
@@ -130,7 +133,8 @@ try{
    $busy=$state.externalBusy -eq $true -or $state.ownedTurnId -or $state.controllableTurnId -or $state.progress.promptPending -eq $true
    $generation=$state.watch.generation
    $completion=$state.watch.snapshot.state -in 'RESULT_READY','IDLE'
-   if($busy){$outcome='CURRENT_NATIVE_TURN_RUNNING_NO_SEND'}
+   if($target.threadId -in $NoContinuationThreadIds){$outcome='OWNER_NO_CONTINUATION_NO_SEND'}
+   elseif($busy){$outcome='CURRENT_NATIVE_TURN_RUNNING_NO_SEND'}
    elseif($unconfirmed){$outcome='UNKNOWN_FENCE_RETAINED'}
    elseif($state.requests.Count -gt 0 -or @($state.asyncQuestions|Where-Object {$_ -and $_.responseSent -ne $true}).Count -gt 0){$outcome='OWNER_REQUEST_RETAINED'}
    elseif($state.goal.status -in 'paused','blocked','usageLimited','PAUSED','BLOCKED','USAGE_LIMITED'){$outcome='GOAL_STATE_RETAINED'}

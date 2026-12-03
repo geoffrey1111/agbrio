@@ -81,3 +81,24 @@ The independent update job can pin a RequiredQueueThreadId/RequiredQueueReplyId
 and ExpectedQueuePayloadHash. After readiness it only observes that original
 receipt and includes the actual status/native turn in the requested manager
 report. It never creates a replacement action to deliver that original message.
+
+## Sender withdrawal before dispatch (rc203)
+
+`agbrio_withdraw_queued_chat({actionId, expectedHash})` uses the original
+SEND_CHAT action ID and its action payloadHash (from prepare/receipt), not the
+watch reply's separate payloadHash. The original active INSTANCE grant must own
+that action. This is existing grant ownership, not proof of a particular native
+calling thread; clients sharing a grant share that authorization boundary.
+
+Only an accepted QUEUE still QUEUED with no native turn may transition to
+CANCELLED / SENDER_WITHDREW_NOT_SENT. Cancellation and physical dispatch use the
+same IMMEDIATE transaction lock. The original row, hash and body remain as the
+receipt; no replacement message or native stop is issued. The head stops blocking
+later FIFO entries and remains cancelled across restart. Repeat withdrawal is
+idempotent. SENDING/UNKNOWN/SENT are returned unchanged; SENT reports ALREADY_SENT.
+Use agbrio_action_receipt on the original action for subsequent read-only checks.
+
+Incident d82eee99 was already SENT at 2026-12-03 11:21:34 +08 to native turn
+01a239eb-f43c-7e71-b3b6-fdcc7806cd25 before the sender's withdrawal correction.
+It cannot truthfully be recorded NOT_SENT. No further business correction or
+duplicate of that message is sent by this maintenance task.

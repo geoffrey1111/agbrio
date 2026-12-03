@@ -38,6 +38,20 @@ fn mcp_send_notification_anchor_rejects_another_thread_before_preparing(){
 #[path="assistant_events_http_tests.rs"]
 mod events_contract;
 fn now_ms()->i64{clock() as i64*1000}
+#[test]fn mcp_sender_can_withdraw_only_its_own_unattempted_queue_without_native_write(){
+ let(dir,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();
+ let g=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Queue sender".into(),rules:old.rules.clone(),expires_at:now_ms()+600000}).unwrap();
+ let other=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Other sender".into(),rules:old.rules,expires_at:now_ms()+600000}).unwrap();
+ std::fs::write(dir.path().join("native-active"),b"active").unwrap();crate::codex_watch::enable(&core,"qa-watch-original").unwrap();let w=core.store.codex_chat_context("qa-watch-original").unwrap();
+ let call=|name:&str,input:Value|crate::assistant_mcp::call(&core,&g.id,name,input);
+ let p=call("agbrio_prepare_action",json!({"requestId":"original-queue-for-withdrawal","operation":"SEND_CHAT","input":{"threadId":w.thread_id,"generation":w.generation,"mode":"QUEUE","queueRequested":true,"text":"fictional queue to withdraw"}})).unwrap();
+ let approval=json!({"actionId":p["id"],"expectedHash":p["payloadHash"],"ruleId":"continue","useOwnerAnswer":false,"assessment":"Isolated pending queue"});assert_eq!(call("agbrio_execute_action",approval).unwrap()["status"],"APPLIED");
+ let pending=call("agbrio_read_chat",json!({"threadId":w.thread_id})).unwrap();assert_eq!(pending["state"]["queueStatus"]["oldestReplyId"],p["id"]);assert_eq!(pending["state"]["queueStatus"]["reason"],"NATIVE_TURN_RUNNING");
+ let reference=json!({"actionId":p["id"],"expectedHash":p["payloadHash"]});assert!(crate::assistant_mcp::call(&core,&other.id,"agbrio_withdraw_queued_chat",reference.clone()).is_err());
+ let withdrawn=call("agbrio_withdraw_queued_chat",reference.clone()).unwrap();assert_eq!(withdrawn["withdrawn"],true);assert_eq!(withdrawn["delivery"],"NOT_SENT");assert_eq!(withdrawn["reason"],"SENDER_WITHDREW_NOT_SENT");assert_eq!(call("agbrio_withdraw_queued_chat",reference.clone()).unwrap(),withdrawn);
+ let receipt=call("agbrio_action_receipt",reference).unwrap();assert_eq!(receipt["delivery"]["status"],"CANCELLED");assert_eq!(receipt["delivery"]["errorCode"],"SENDER_WITHDREW_NOT_SENT");assert!(!dir.path().join("native-writes.jsonl").exists());
+ assert!(crate::assistant_mcp::tools()["tools"].as_array().unwrap().iter().any(|t|t["name"]=="agbrio_withdraw_queued_chat"));core.shutdown_owned_adapter();
+}
 #[test]#[ignore="explicit existing shared backend, creates one disposable empty Codex thread; no model prompt or owner-session mutation"]
 fn real_mcp_create_empty_codex_and_read_without_any_model_turn(){
  let root=std::path::PathBuf::from(std::env::var("AGBRIO_CREATE_QA_ROOT").unwrap());assert!(root.is_absolute()&&root.is_dir());
