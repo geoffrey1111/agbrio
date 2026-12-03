@@ -52,6 +52,43 @@ function Start-UpdatedHost {
  }
  Wait-UpdatedHost -TargetVersion $TargetVersion -TargetExecutable $TargetExecutable
 }
+function Get-AgbrioBackupPlan([string]$Source){
+ $root=[IO.Path]::GetFullPath($Source).TrimEnd([IO.Path]::DirectorySeparatorChar)
+ $pending=[Collections.Generic.Stack[string]]::new();$pending.Push($root)
+ $files=[Collections.Generic.List[object]]::new();$directories=[Collections.Generic.List[string]]::new();$links=[Collections.Generic.List[object]]::new();[long]$bytes=0
+ while($pending.Count){
+  $directory=$pending.Pop()
+  foreach($item in Get-ChildItem -LiteralPath $directory -Force -ErrorAction Stop){
+   $relative=[IO.Path]::GetRelativePath($root,$item.FullName)
+   if($relative -eq '..' -or $relative.StartsWith('..'+[IO.Path]::DirectorySeparatorChar)){throw 'Backup entry escaped its source'}
+   if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){$links.Add(@{path=$relative;linkType=$item.LinkType;target=@($item.Target);attributes=[string]$item.Attributes});continue}
+   if($item.PSIsContainer){$directories.Add($relative);$pending.Push($item.FullName)}
+   else{$files.Add(@{path=$relative;length=[long]$item.Length});$bytes+=$item.Length}
+  }
+ }
+ return @{root=$root;files=$files.ToArray();directories=$directories.ToArray();links=$links.ToArray();bytes=$bytes}
+}
+function Copy-AgbrioBackupTree([string]$Source,[string]$Destination,[string]$Manifest){
+ $plan=Get-AgbrioBackupPlan $Source
+ $target=[IO.Path]::GetFullPath($Destination)
+ if($target.StartsWith($plan.root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $target)){throw 'Backup destination must be fresh and outside its source'}
+ New-Item -ItemType Directory -Path $target|Out-Null
+ foreach($relative in $plan.directories){New-Item -ItemType Directory -Path (Join-Path $target $relative) -Force|Out-Null}
+ $count=0;$progress=[Diagnostics.Stopwatch]::StartNew()
+ foreach($entry in $plan.files){
+  $original=Join-Path $plan.root $entry.path;$copy=Join-Path $target $entry.path
+  if((Get-Item -LiteralPath $original -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Backup source changed into a link'}
+  Copy-Item -LiteralPath $original -Destination $copy -ErrorAction Stop
+  if((Get-Item -LiteralPath $copy -Force).Length -ne $entry.length){throw 'Backup copy length differs'}
+  if($entry.path -in 'router.db','ai-work-router.exe'){
+   if((Get-FileHash -LiteralPath $original).Hash -cne (Get-FileHash -LiteralPath $copy).Hash){throw 'Critical backup bytes differ'}
+  }
+  $count++
+  if($progress.ElapsedMilliseconds -gt 3000){Write-Host "Backup COPYING: $count/$($plan.files.Count) files; linked aliases are recorded without traversal.";$progress.Restart()}
+ }
+ @{source=$plan.root;destination=$target;filesCopied=$count;bytesCopied=$plan.bytes;links=$plan.links;linkPolicy='RECORD_ONLY_NEVER_FOLLOW';criticalFilesHashVerified=$true}|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $Manifest -Encoding utf8
+ Write-Host "Backup VERIFIED: $count files, $($plan.links.Count) link records; no linked payload was traversed."
+}
 function Matching-Processes{
  @(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'" | Where-Object {$_.ExecutablePath -ieq $exe})
 }
@@ -88,8 +125,8 @@ foreach($pair in @(@('AIWorkRouter','AIWorkRouter'),@('com.geoffrey.aiworkrouter
 }
 
 $profile=Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data'
-$installationBytes=[long]((Get-ChildItem -LiteralPath $installRoot -Recurse -File -Force | Measure-Object Length -Sum).Sum)
-$profileBytes=if(Test-Path -LiteralPath $profile){[long]((Get-ChildItem -LiteralPath $profile -Recurse -File -Force | Measure-Object Length -Sum).Sum)}else{0}
+$installationBytes=[long](Get-AgbrioBackupPlan $installRoot).bytes
+$profileBytes=if(Test-Path -LiteralPath $profile){[long](Get-AgbrioBackupPlan $profile).bytes}else{0}
 $requiredBytes=$installationBytes*2+$profileBytes+$storagePlan.migrationRequiredBytes+(Get-Item -LiteralPath $package).Length*3
 $availableBytes=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($StorageRoot)).AvailableFreeSpace
 if($availableBytes -lt $requiredBytes){throw "Insufficient non-system-drive space: need $requiredBytes bytes, available $availableBytes. No shutdown requested."}
@@ -132,8 +169,8 @@ try{
  New-Item -ItemType Directory -Path $backup | Out-Null
  if($ConversationCheckpoint){Copy-Item -LiteralPath $ConversationCheckpoint -Destination (Join-Path $backup 'conversations-before.json')}
  Write-Host "Backing up installation and profile to $backup"
- Copy-Item -LiteralPath $installRoot -Destination (Join-Path $backup 'installation') -Recurse
- if(Test-Path -LiteralPath $profile){Copy-Item -LiteralPath $profile -Destination (Join-Path $backup 'data') -Recurse}
+ Copy-AgbrioBackupTree $installRoot (Join-Path $backup 'installation') (Join-Path $backup 'installation-backup-manifest.json')
+ if(Test-Path -LiteralPath $profile){Copy-AgbrioBackupTree $profile (Join-Path $backup 'data') (Join-Path $backup 'data-backup-manifest.json')}
  if((Matching-Processes).Count){throw 'Agbrio restarted during backup; installation cancelled'}
  $webviewDeadline=[datetime]::UtcNow.AddSeconds(30)
  $legacyWebview=Join-Path $env:LOCALAPPDATA 'com.geoffrey.aiworkrouter'

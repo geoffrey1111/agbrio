@@ -117,3 +117,14 @@ blocked goals stay untouched. Current native running or visible idle/result stat
 are not labelled business success. A caller-provided actual completion report is
 queued once to the exact authorized manager, with original action/hash and native
 row readback. It is not a live test message or proof of delivery at QUEUED.
+
+Profile backups must never recursively follow nested Windows compatibility
+junctions. Enumerate each ordinary directory without -Recurse, copy actual files,
+and retain relative link paths/targets in the backup manifest. Do not elevate or
+ignore unreadable ordinary files to bypass a backup failure. Verify copy lengths
+and critical database/executable hashes. The capacity preflight uses the same
+no-follow traversal. Run scripts/test-update-backup.ps1 before repinning helpers;
+its fixtures prove that internal and external links retain metadata without
+traversal, while ordinary database bytes remain identical. A failed backup before
+installation retains its original attempt and is not an uncertain Start retry;
+prove the old installed bytes/running version before preparing a separate attempt.
