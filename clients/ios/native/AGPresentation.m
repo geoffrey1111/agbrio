@@ -216,6 +216,8 @@ static void AGImportPreferences(void (^done)(void)) {
   self.backgroundColor = AGSurface();
   self.avatar = [UIImageView new];
   self.avatar.contentMode = UIViewContentModeScaleAspectFit;
+  self.avatar.layer.cornerRadius = 24;
+  self.avatar.clipsToBounds = YES;
   self.provider = AGLabelView(UIFontTextStyleCaption2, 1);
   self.provider.textAlignment = NSTextAlignmentCenter;
   self.provider.textColor = UIColor.whiteColor;

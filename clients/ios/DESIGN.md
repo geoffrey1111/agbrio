@@ -1,5 +1,13 @@
 # Incumbent PWA fidelity in UIKit (owner correction, 2026-12-04)
 
+Current exception: the owner explicitly requests grouped, collapsible Settings
+and quick navigation. Preserve its existing seven categories and all action
+closures, but show a compact native category title/summary first, one expanded
+group at a time. A horizontal quick guide expands and reveals the selected group.
+Do not expose every option as a single long flat list. This does not change other
+screens' fidelity authority. 0.2.5 has real phone collapsed/expanded/quick-link
+captures outside Git; DEVICE_VALIDATION.md records the evidence boundary.
+
 The incumbent PWA is the visual/content/interaction authority. Version 0.2.0's
 settings-style conversation rows and reorganized information were rejected.
 UIKit supplies the controls; it does not authorize a new information architecture.
@@ -25,8 +33,9 @@ callback identities do not. Cache parsed blocks/attributed text and downsample
 visible images; bound requests, decoded image memory and unsuccessful read cooldowns.
 No source, login or business payload goes to a rendering/build service.
 
-PWA browser screenshots are baseline evidence only. No UIKit screenshot or
-physical-device performance acceptance is available from this Windows build.
+PWA browser screenshots are baseline evidence only. Real UIKit observation is
+now available through the USB path in DEVICE_VALIDATION.md. Limited phone checks
+do not establish full physical-device performance or interface acceptance.
 The remaining material describes historical implementation and container details.
 
 # iPhone client extension

@@ -1,3 +1,11 @@
+Current physical evidence (0.2.5 / 8, iOS 27.2.1): USB screenshot/touch/typing,
+three cover updates, retained pairing, exact app restart, search focus/results,
+Settings entry, quota dates, collapsed/expanded categories and quick navigation
+were checked. See [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md). This supersedes
+the blanket pending statement in the historical 0.2.0 inventory below only for
+those named checks. Full feature parity, mutation flows and UI acceptance remain
+open; the owner requested the Settings grouping after the first real-device loop.
+
 Owner correction: 0.2.0 was rejected on the physical phone for changed layout,
 missing information and interactions. The implementation inventory below did
 not establish feature parity. Current restoration and acceptance boundaries are

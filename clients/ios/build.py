@@ -18,8 +18,8 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
-VERSION = '0.2.2'
-BUILD = '5'
+VERSION = '0.2.5'
+BUILD = '8'
 
 
 def verify_code_pages(data, start, length):

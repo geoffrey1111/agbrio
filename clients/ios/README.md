@@ -1,8 +1,24 @@
+Current phone build: **0.2.5 / 8**, cover-installed and checked on the owner's
+iOS 27.2.1 phone using the Windows/USB development loop. Settings now retains its
+seven categories as collapsible native groups, one open at a time, with a quick
+navigation strip and summaries. This organization is an explicit subsequent
+owner request; it does not authorize reorganizing other screens.
+
+Real-device checks also verified the Settings crash correction, rounded list
+avatars, retained pairing, search keyboard/focus across refresh, and quota dates.
+The full interface parity and free PWA push checks remain open. See
+[DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) for the reusable CLI, exact evidence
+limits, signing dependency and measured cost. No desktop Host update was needed.
+
 Owner rejected the 0.2.0 layout and information loss. The 0.2.1 restoration
 follows [PWA_FIDELITY.md](PWA_FIDELITY.md), preserving the incumbent PWA's
 structure, content and interactions with UIKit controls. Free PWA push/deep-link
 verification is queued separately in [PUSH_VALIDATION.md](PUSH_VALIDATION.md).
 Physical acceptance remains open.
+
+Real-device development capability and its current measured blockers are tracked
+in [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md). Use that path before claiming
+UIKit visual or interaction verification.
 
 # Agbrio iPhone UIKit preview
 

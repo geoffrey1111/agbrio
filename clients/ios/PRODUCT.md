@@ -1,5 +1,22 @@
 # Agbrio for iPhone — local installation preview
 
+## Current device verification and Settings exception (2026-12-04)
+
+The Windows/USB pymobiledevice3 loop now has physical evidence on iOS 27.2.1:
+native screenshots, touch, typing, exact app lifecycle, crash/log reads, and three
+AltStore free-signing cover updates, ending at 0.2.5 / 8. See DEVICE_VALIDATION.md.
+Historical statements below about unavailable native observation are superseded
+by this specific tested path, not by a claim of a Windows iOS simulator.
+
+The owner subsequently requested a more organized Settings page: related options
+collapse together and quick navigation remains available. 0.2.5 implements the
+existing seven groups with summaries, one expanded category at a time and native
+quick links. Keep every existing setting/action reachable. This is the approved
+Settings-specific refinement; preserve the incumbent PWA elsewhere. Physical
+checks support the specific interactions recorded, not whole-app parity or
+user aesthetic acceptance. Complete remaining UI restoration before the queued
+free-PWA-push experiment; that experiment is work to execute, not merely a note.
+
 This client extends Agbrio; the existing PWA and Host remain the product authority.
 The owner requested an installable iPhone app retaining **all existing PWA
 functions**, not a reduced conversation-only replacement (2026-12-04).

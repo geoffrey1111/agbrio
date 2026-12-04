@@ -545,6 +545,7 @@ static void AGPrompt(UIViewController *vc, NSString *title, NSString *value,
 @end
 
 @interface AGList : UITableViewController
+@property BOOL preservesTableHeader;
 @property NSArray<NSDictionary *> *rows;
 @property NSString *statusText;
 @property NSTimer *timer;
@@ -695,7 +696,7 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
     ]];
   BOOL changed = ![self.renderedRows isEqual:display];
   self.renderedRows = display;
-  if (self.statusText.length) {
+  if (!self.preservesTableHeader && self.statusText.length) {
     UILabel *label = [UILabel new];
     label.text = self.statusText;
     label.numberOfLines = 0;
@@ -711,7 +712,7 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
     label.frame = CGRectInset(wrap.bounds, 20, 12);
     [wrap addSubview:label];
     self.tableView.tableHeaderView = wrap;
-  } else
+  } else if (!self.preservesTableHeader)
     self.tableView.tableHeaderView = nil;
   if (changed)
     [self.tableView reloadData];

@@ -592,7 +592,7 @@ static void AGOpenPatrol(UIViewController *vc) {
                     ? [NSDateFormatter
                           localizedStringFromDate:
                               [NSDate dateWithTimeIntervalSince1970:
-                                          AGDouble(window[@"resetsAt"]) / 1000]
+                                          AGDouble(window[@"resetsAt"])]
                                         dateStyle:NSDateFormatterShortStyle
                                         timeStyle:NSDateFormatterShortStyle]
                     : AGT(@"未知");
@@ -1071,8 +1071,166 @@ static NSString *AGLabel(NSString *key) {
 @interface AGSettings : AGList
 @property NSMutableDictionary *quotas;
 @property NSDate *lastQuota;
+@property NSArray *settingsGroups;
+@property NSInteger expandedGroup;
 @end
 @implementation AGSettings
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
+  return self.settingsGroups.count;
+}
+- (NSInteger)tableView:(UITableView *)table
+    numberOfRowsInSection:(NSInteger)section {
+  return self.expandedGroup == section
+             ? AGArray(self.settingsGroups[section][@"rows"]).count
+             : 0;
+}
+- (UITableViewCell *)tableView:(UITableView *)table
+         cellForRowAtIndexPath:(NSIndexPath *)index {
+  NSInteger offset = AGInteger(self.settingsGroups[index.section][@"offset"]);
+  return [super tableView:table
+      cellForRowAtIndexPath:[NSIndexPath indexPathForRow:offset + index.row
+                                               inSection:0]];
+}
+- (void)tableView:(UITableView *)table
+    didSelectRowAtIndexPath:(NSIndexPath *)index {
+  [table deselectRowAtIndexPath:index animated:YES];
+  NSDictionary *row = self.settingsGroups[index.section][@"rows"][index.row];
+  void (^action)(void) = row[@"action"];
+  if (action)
+    action();
+}
+- (CGFloat)tableView:(UITableView *)table
+    heightForHeaderInSection:(NSInteger)section {
+  return MAX(76,
+             [UIFont preferredFontForTextStyle:UIFontTextStyleBody].lineHeight +
+                 [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]
+                     .lineHeight +
+                 30);
+}
+- (CGFloat)tableView:(UITableView *)table
+    heightForFooterInSection:(NSInteger)section {
+  return 8;
+}
+- (UIView *)tableView:(UITableView *)table
+    viewForHeaderInSection:(NSInteger)section {
+  NSDictionary *group = self.settingsGroups[section];
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+  button.tag = section;
+  button.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+  button.layer.cornerRadius = 14;
+  button.accessibilityLabel = group[@"title"];
+  button.accessibilityValue =
+      self.expandedGroup == section ? AGT(@"已展开") : AGT(@"已收起");
+  button.accessibilityHint = group[@"summary"];
+  [button addTarget:self
+                action:@selector(toggleSettingsGroup:)
+      forControlEvents:UIControlEventTouchUpInside];
+  UIImageView *icon = [[UIImageView alloc]
+      initWithImage:[UIImage systemImageNamed:group[@"icon"]]];
+  UILabel *title = AGLabelView(UIFontTextStyleBody, 1);
+  title.text = group[@"title"];
+  title.textColor = UIColor.labelColor;
+  UILabel *summary = AGLabelView(UIFontTextStyleCaption1, 2);
+  summary.text = group[@"summary"];
+  summary.textColor = UIColor.secondaryLabelColor;
+  UIStackView *text =
+      [[UIStackView alloc] initWithArrangedSubviews:@[ title, summary ]];
+  text.axis = UILayoutConstraintAxisVertical;
+  text.spacing = 3;
+  UIImageView *arrow = [[UIImageView alloc]
+      initWithImage:[UIImage systemImageNamed:self.expandedGroup == section
+                                                  ? @"chevron.down"
+                                                  : @"chevron.right"]];
+  arrow.tintColor = UIColor.tertiaryLabelColor;
+  for (UIView *view in @[ icon, text, arrow ]) {
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    view.userInteractionEnabled = NO;
+    [button addSubview:view];
+  }
+  [NSLayoutConstraint activateConstraints:@[
+    [icon.leadingAnchor constraintEqualToAnchor:button.leadingAnchor
+                                       constant:16],
+    [icon.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+    [icon.widthAnchor constraintEqualToConstant:22],
+    [icon.heightAnchor constraintEqualToConstant:22],
+    [text.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor
+                                       constant:12],
+    [text.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+    [text.trailingAnchor constraintEqualToAnchor:arrow.leadingAnchor
+                                        constant:-12],
+    [arrow.trailingAnchor constraintEqualToAnchor:button.trailingAnchor
+                                         constant:-16],
+    [arrow.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+    [arrow.widthAnchor constraintEqualToConstant:12]
+  ]];
+  return button;
+}
+- (void)toggleSettingsGroup:(UIButton *)sender {
+  self.expandedGroup =
+      self.expandedGroup == sender.tag ? NSNotFound : sender.tag;
+  [self.tableView reloadData];
+}
+- (void)jumpSettingsGroup:(UIButton *)sender {
+  self.expandedGroup = sender.tag;
+  [self.tableView reloadData];
+  CGRect rect = [self.tableView rectForHeaderInSection:sender.tag];
+  [self.tableView scrollRectToVisible:rect animated:YES];
+}
+- (void)buildSettingsGuide {
+  UIView *header = [[UIView alloc]
+      initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 86)];
+  header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  UILabel *label = AGLabelView(UIFontTextStyleFootnote, 1);
+  label.text = AGT(@"快速导览");
+  label.textColor = UIColor.secondaryLabelColor;
+  UIScrollView *scroll = [UIScrollView new];
+  scroll.showsHorizontalScrollIndicator = NO;
+  UIStackView *links = [UIStackView new];
+  links.spacing = 8;
+  for (NSUInteger index = 0; index < self.settingsGroups.count; index++) {
+    UIButton *link = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *config =
+        [UIButtonConfiguration tintedButtonConfiguration];
+    config.title = self.settingsGroups[index][@"title"];
+    config.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(8, 12, 8, 12);
+    link.configuration = config;
+    link.tag = index;
+    [link addTarget:self
+                  action:@selector(jumpSettingsGroup:)
+        forControlEvents:UIControlEventTouchUpInside];
+    [links addArrangedSubview:link];
+  }
+  for (UIView *v in @[ label, scroll, links ])
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+  [header addSubview:label];
+  [header addSubview:scroll];
+  [scroll addSubview:links];
+  [NSLayoutConstraint activateConstraints:@[
+    [label.leadingAnchor constraintEqualToAnchor:header.leadingAnchor
+                                        constant:20],
+    [label.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
+    [scroll.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
+    [scroll.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+    [scroll.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:6],
+    [scroll.bottomAnchor constraintEqualToAnchor:header.bottomAnchor
+                                        constant:-8],
+    [links.leadingAnchor
+        constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor
+                       constant:20],
+    [links.trailingAnchor
+        constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor
+                       constant:-20],
+    [links.topAnchor
+        constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+    [links.bottomAnchor
+        constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+    [links.heightAnchor
+        constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]
+  ]];
+  self.preservesTableHeader = YES;
+  self.tableView.tableHeaderView = header;
+}
 - (void)language {
   AGChoose(
       self, AGT(@"语言"),
@@ -1104,6 +1262,7 @@ static NSString *AGLabel(NSString *key) {
   [super viewDidLoad];
   self.interval = 300;
   self.quotas = [NSMutableDictionary dictionary];
+  self.expandedGroup = NSNotFound;
   self.title = AGT(@"设置");
 }
 - (void)reload {
@@ -1187,14 +1346,15 @@ static NSString *AGLabel(NSString *key) {
         })];
   [rows addObject:AGRow(AGT(@"外观"), AGT(@"跟随 iPhone 的深色模式与文字大小"),
                         nil)];
-  [rows
-      addObject:
-          AGRow(
-              AGT(@"关于 Agbrio"),
-              AGT(@"UIKit 原生预览 "
-                  @"0.2."
-                  @"2\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。"),
-              nil)];
+  [rows addObject:AGRow(AGT(@"关于 Agbrio"),
+                        [NSString stringWithFormat:
+                                      @"%@ %@\n%@", AGT(@"UIKit 原生预览"),
+                                      AGString([NSBundle.mainBundle
+                                          objectForInfoDictionaryKey:
+                                              @"CFBundleShortVersionString"]),
+                                      AGT(@"免费签名版本不提供固定频率后台保活"
+                                          @"；原生推送尚未接入。")],
+                        nil)];
   [rows addObject:AGRow(AGT(@"退出此设备"),
                         AGT(@"只退出当前 Agbrio 服务器的设备会话。"), ^{
                           AGConfirm(
@@ -1249,21 +1409,45 @@ static NSString *AGLabel(NSString *key) {
       AGT(@"关于 Agbrio")
     ]
   ];
-  for (NSArray *group in groups) {
-    [rows addObject:AGSection(group.firstObject)];
+  NSArray *icons = @[
+    @"gauge.with.dots.needle.50percent", @"chart.bar", @"link", @"iphone",
+    @"bell", @"folder", @"gearshape"
+  ];
+  NSArray *summaries = @[
+    AGT(@"运行状态"), @"Codex · Claude Code · Antigravity",
+    AGT(@"MCP 助手连接 · Claude 管理对话接收"), AGAPI.shared.origin.host ?: @"",
+    AGT(@"提醒类型和投递记录"), AGT(@"自动巡检 · 回收站 · 看板管理"),
+    AGT(@"语言 · 外观 · 缓存状态 · 关于 Agbrio")
+  ];
+  NSMutableArray *sections = [NSMutableArray array];
+  for (NSUInteger index = 0; index < groups.count; index++) {
+    NSArray *group = groups[index];
+    NSMutableArray *items = [NSMutableArray array];
     for (NSUInteger i = 1; i < group.count; i++)
       if (byTitle[group[i]])
-        [rows addObject:byTitle[group[i]]];
+        [items addObject:byTitle[group[i]]];
     if ([group.firstObject isEqual:AGT(@"通知")])
-      [rows addObject:AGRow(AGT(@"通知记录"),
-                            AGT(@"最近 20 条结果和状态变化，不计入待办。"), ^{
-                              AGOpenNotificationLog(self);
-                            })];
+      [items addObject:AGRow(AGT(@"通知记录"),
+                             AGT(@"最近 20 条结果和状态变化，不计入待办。"), ^{
+                               AGOpenNotificationLog(self);
+                             })];
     if ([group.firstObject isEqual:AGT(@"工作区设置")])
-      [rows addObject:AGRow(AGT(@"看板管理"), @"", ^{
-              self.tabBarController.selectedIndex = 1;
-            })];
+      [items addObject:AGRow(AGT(@"看板管理"), @"", ^{
+               self.tabBarController.selectedIndex = 1;
+             })];
+    [sections addObject:@{
+      @"title" : group.firstObject,
+      @"rows" : items,
+      @"offset" : @(rows.count),
+      @"icon" : icons[index],
+      @"summary" : summaries[index]
+    }];
+    [rows addObjectsFromArray:items];
   }
+  BOOL needsGuide = !self.settingsGroups;
+  self.settingsGroups = sections;
+  if (needsGuide)
+    [self buildSettingsGuide];
   self.rows = rows;
   [self render];
   if (!self.lastQuota ||

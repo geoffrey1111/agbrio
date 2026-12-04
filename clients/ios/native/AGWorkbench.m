@@ -70,6 +70,7 @@
   stack.spacing = 10;
   stack.translatesAutoresizingMaskIntoConstraints = NO;
   self.directoryHeader = [UIView new];
+  self.preservesTableHeader = YES;
   [self.directoryHeader addSubview:stack];
   [NSLayoutConstraint activateConstraints:@[
     [stack.leadingAnchor
@@ -118,7 +119,6 @@
   if (self.directoryHeader) {
     self.readStatus.text = self.statusText;
     self.readStatus.hidden = !self.statusText.length;
-    self.tableView.tableHeaderView = self.directoryHeader;
     [self.view setNeedsLayout];
   }
 }
