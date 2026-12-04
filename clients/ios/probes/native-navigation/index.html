@@ -5,11 +5,11 @@
 <style>[hidden]{display:none!important}</style>
 <main><h1>原生跳转验证</h1><p>隔离的开发验证页。只做导航和合成通知，不发送任务、回答或审批，不更改已有推送订阅。</p>
 <label for="kind">定位方式</label><select id="kind"><option value="sessions">原会话</option><option value="notifications">原通知编号</option></select>
-<label for="identity">会话 ID 或通知编号</label><input id="identity" autocomplete="off" spellcheck="false">
-<label for="item">消息 ID（会话方式，可选）</label><input id="item" autocomplete="off" spellcheck="false">
+<label for="identity">会话 ID 或通知编号</label><input id="identity" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+<label for="item">消息 ID（会话方式，可选）</label><input id="item" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
 <button id="prepare">准备导航</button><p id="status" role="status">尚未准备</p>
 <a id="native" class="action" hidden>手动打开原生 App</a><button id="automatic" class="secondary" hidden>测试中转页自动跳转</button>
 <button id="direct" hidden>合成通知：直接打开 App</button><button id="relay" class="secondary" hidden>合成通知：同源中转</button>
 <a id="fallback" class="action secondary" href="/mobile">保留 PWA 打开方式</a><button id="results" class="secondary">读取实验记录</button><pre id="output"></pre>
 <small>通知测试需在已有通知权限的主屏幕 PWA 中进行。本页不申请新权限。记录只保存在本机、最多 20 条，不记录消息内容。</small></main>
-<script src="probe.js"></script></html>
+<script src="probe.js?v=20261204-2"></script></html>

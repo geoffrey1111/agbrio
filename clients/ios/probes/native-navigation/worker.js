@@ -12,9 +12,13 @@ self.addEventListener('notificationclick',event=>{
    if(relay.origin!==self.location.origin||!relay.pathname.startsWith(new URL(self.registration.scope).pathname)||
       fallback.origin!==self.location.origin||!['/mobile','/mobile/notifications'].includes(fallback.pathname)||native.protocol!=='agbrio:'||
       !['sessions','notifications'].includes(native.hostname)||native.username||native.password||native.port||native.search||native.hash)throw Error('PROBE_TARGET_REFUSED');
+   // Attempt navigation before Cache Storage I/O so logging does not consume
+   // the notification click's transient user activation.
+   let result;
+   try{result=await self.clients.openWindow(data.mode==='direct'?native.href:relay.href);}
+   catch(error){try{await self.clients.openWindow(fallback.href);}finally{await record('notificationclick',data.mode==='direct'?'direct':'relay');await record('openWindow-rejected',error.name);}return;}
    await record('notificationclick',data.mode==='direct'?'direct':'relay');
-   try{const result=await self.clients.openWindow(data.mode==='direct'?native.href:relay.href);await record('openWindow',result?'window-client':'null-unknown');}
-   catch(error){await record('openWindow-rejected',error.name);await self.clients.openWindow(fallback.href);}
+   await record('openWindow',result?'window-client':'null-unknown');
   }catch(error){await record('probe-refused',error.name);}
  })());
 });

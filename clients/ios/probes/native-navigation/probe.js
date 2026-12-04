@@ -18,12 +18,12 @@ async function prepare(){
  for(const id of ['native','automatic','direct','relay'])$(id).hidden=false;
  $('status').textContent=`通知权限：${typeof Notification==='undefined'?'不可用':Notification.permission}；已准备只读导航。`;
  registration=await navigator.serviceWorker.register('worker.js',{scope:'./',updateViaCache:'none'});
- if(!registration.active)await new Promise((resolve,reject)=>{const w=registration.installing||registration.waiting;if(!w)return reject(Error('验证 worker 未激活'));const timer=setTimeout(()=>reject(Error('验证 worker 激活超时')),10000);w.addEventListener('statechange',()=>{if(w.state==='activated'){clearTimeout(timer);resolve();}});});
+ if(!registration.active)await new Promise((resolve,reject)=>{const w=registration.installing||registration.waiting;if(!w)return reject(Error('验证 worker 未激活'));const timer=setTimeout(()=>{w.removeEventListener('statechange',check);reject(Error('验证 worker 激活超时'));},10000);function check(){if(w.state==='activated'){clearTimeout(timer);w.removeEventListener('statechange',check);resolve();}}w.addEventListener('statechange',check);check();});
 }
 function report(error){$('status').textContent=error.name?`${error.name}: ${error.message}`:String(error);}
 $('prepare').onclick=()=>prepare().catch(report);
-$('native').onclick=()=>{void record('manual-native-link','clicked');};
-$('automatic').onclick=async()=>{try{await record('automatic-relay','attempted');location.href=target.native;}catch(e){report(e);}};
+$('native').onclick=()=>{void record('manual-native-link','clicked').catch(report);};
+$('automatic').onclick=()=>{try{location.href=target.native;void record('automatic-relay','attempted').catch(report);}catch(e){report(e);}};
 for(const mode of ['direct','relay'])$(mode).onclick=async()=>{try{
  if(!registration?.active)throw Error('请先准备导航');
  if(typeof Notification==='undefined'||Notification.permission!=='granted')throw Error('请从已有通知权限的主屏幕 PWA 打开本页；本页不会申请权限');
@@ -31,7 +31,8 @@ for(const mode of ['direct','relay'])$(mode).onclick=async()=>{try{
  await record('synthetic-notification',mode);$('status').textContent='合成通知已交给系统；尚未确认锁屏显示或原生跳转。';
  }catch(e){report(e);}};
 $('results').onclick=async()=>{try{const cache=await caches.open(CACHE),response=await cache.match(KEY);$('output').textContent=response?JSON.stringify(await response.json(),null,2):'暂无记录';}catch(e){report(e);}};
-if(params.get('relay')==='1'){
+if(params.has('id')){
  $('kind').value=params.get('kind')==='notifications'?'notifications':'sessions';$('identity').value=params.get('id')||'';$('item').value=params.get('item')||'';
- prepare().then(async()=>{await record('relay-page','loaded');location.href=target.native;}).catch(report);
-}
+ $('status').textContent='已从链接带入导航标识；尚未准备。';
+ if(params.get('relay')==='1')prepare().then(()=>{location.href=target.native;void record('relay-page','loaded').catch(report);}).catch(report);
+}else $('status').textContent='链接未带入导航标识；请填写后准备。';

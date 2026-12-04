@@ -1,6 +1,45 @@
 # Free native iPhone client + existing PWA push — owner brief
 
-## Owner clarification 2026-12-04: one installed native app
+## Actual narrow device results, 2026-12-04
+
+On iOS 27.2.1, the existing Home Screen PWA permission was granted. No permission
+or subscription was changed. The three-file isolated probe used local synthetic
+notifications only, not a real remote push or a production task message.
+
+- Ordinary manual link: warm native 0.2.17 opened the exact maintenance chat.
+  A cold start exposed a pending-route read recovery gap; after cover-update,
+  0.2.18 / 21 cold launch opened that same exact chat. Exact message anchoring
+  remains unverified.
+- Direct notificationclick to a custom scheme: the worker recorded
+  `openWindow null-unknown` at 12:39:43 UTC and the observed destination was the
+  PWA, not the native app. This route did not work in this trial. The owner
+  assisted discovery by scrolling to the folded synthetic notification; the
+  agent checked its own notification crop and clicked it.
+- Same-origin relay notification: the observed result was the correct native
+  maintenance chat without another tap, on 0.2.18 / 21. This is a warm-native,
+  background-PWA, unlocked trial only. It does not prove lock-screen arrival,
+  remote push, exact message focus, a fully cold PWA, absent native app, expired
+  signing or update-surviving notification navigation.
+
+The formal default-off PWA preference, validated HTTPS relay and service-worker
+cache are included in the locally signed rc.207 desktop candidate. Its 39 PWA
+regressions and TypeScript/build checks passed; it is not installed. Actual root
+PWA settings and event-sequence routing await that separate deployment. Ordinary
+PWA behavior and Bridge notification routing remain unchanged. UI preservation
+fixes retain priority over further notification experiments.
+
+## Current decision 2026-12-04: coexistence accepted, verification resumed
+
+The latest owner distribution/product brief accepts native + complete PWA on the
+phone. Restore the P0 relay experiment, after remaining native UI work, as actual
+work to execute. Native mode must be opt-in; ordinary PWA behavior is unchanged.
+Retain lock-screen notifications, PWA details, exact-message navigation where
+proven and PWA fallback for absent/expired native apps. No APNs/paid account work.
+Do not remove either app, rebuild subscriptions, or publish a public release as
+part of this experiment. Device operation waits for current owner availability.
+The earlier single-app decision below is historical and superseded.
+
+## Superseded owner clarification: one installed native app
 
 The owner intends to remove the installed PWA after migration, not keep a second
 notification-only web app. The earlier PWA relay experiment does not satisfy

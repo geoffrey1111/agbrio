@@ -5,6 +5,18 @@
 // not overwrite its HTML while committing an older background refresh.
 const SHELL_CACHE = "aiwr-public-shell-v13";
 const SHELL_KEY = "/mobile";
+const NATIVE_PREFERENCE_CACHE="agbrio-client-preferences-v1",NATIVE_ASSET_CACHE="agbrio-native-navigation-v1";
+function nativeRelayAsset(url){return url.origin===self.location.origin&&["/mobile/native-open.html","/native-notification.js"].includes(url.pathname);}
+async function nativeNotificationTarget(target,data){
+  const sequence=target.searchParams.get("event");
+  if(target.pathname!=="/mobile/notifications"||target.searchParams.size!==1||!sequence||!/^[1-9][0-9]{0,15}$/.test(sequence)||
+     !Number.isSafeInteger(Number(sequence))||Number(sequence)<=0||data?.sequence!==Number(sequence))return target;
+  try{
+    const cache=await caches.open(NATIVE_PREFERENCE_CACHE),saved=await cache.match("/agbrio-native-navigation-preference");
+    if(!saved||(await saved.json()).enabled!==true)return target;
+    return new URL(`/mobile/native-open.html?event=${sequence}`,self.location.origin);
+  }catch{return target;}
+}
 let shellCommit=Promise.resolve();
 function olderRevision(next,previous){const parse=s=>s?.match(/^(\d{4})\.(\d{2})\.(\d{2})-(\d+)$/)?.slice(1).map(Number);const a=parse(next),b=parse(previous);if(!a||!b)return false;for(let i=0;i<a.length;i++){if(a[i]!==b[i])return a[i]<b[i];}return false;}
 function commitShell(cache,response,html,signal){const work=shellCommit.then(async()=>{const previous=await cache.match?.(SHELL_KEY);if(previous){const old=shellIdentity(await previous.text());if(olderRevision(shellIdentity(html).revision,old.revision))return old;}if(signal.aborted)throw Error("connection timeout");await cache.put(SHELL_KEY,response.clone());return shellIdentity(html);});shellCommit=work.catch(()=>undefined);return work;}
@@ -93,6 +105,19 @@ self.addEventListener("fetch", event => {
       try { response = await refreshed; } catch { /* Initial offline install. */ }
       return response || new Response("Router 暂时无法连接，请稍后重试。",{status:503,headers:{"content-type":"text/plain; charset=utf-8"}});
     })());
+  } else if(nativeRelayAsset(url)) {
+    // Tiny opt-in navigation page; never cache login/Access pages, private APIs
+    // or notification contents. No prefetch or polling for ordinary PWA users.
+    event.respondWith((async()=>{
+      const cache=await caches.open(NATIVE_ASSET_CACHE),cached=await cache.match(url.pathname);
+      if(cached)return cached;
+      return withDeadline(async signal=>{
+        const response=await fetch(request,{signal,cache:"no-store"});
+        const marker=url.pathname.endsWith(".html")?'name="agbrio-native-relay" content="1"':'/* agbrio-native-relay-v1 */';
+        if(response.ok&&!response.redirected){const body=await response.clone().text();if(body.length<=32000&&body.includes(marker))await cache.put(url.pathname,response.clone());}
+        return response;
+      });
+    })());
   } else if (staticAsset(url)) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL_CACHE), cached = await cache.match(request);
@@ -157,11 +182,13 @@ self.addEventListener("notificationclick", event => {
     target = new URL("/mobile", self.location.origin);
   }
   event.waitUntil((async () => {
+    target=await nativeNotificationTarget(target,event.notification.data);
     const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
     const existing = windows.find(windowClient => {
       try {
         const location = new URL(windowClient.url);
-        return location.origin === target.origin && ["/mobile", "/mobile/notifications"].includes(location.pathname);
+        return location.origin === target.origin && (["/mobile", "/mobile/notifications"].includes(location.pathname)||
+          target.pathname==="/mobile/native-open.html"&&location.pathname==="/mobile/native-open.html");
       } catch {
         return false;
       }
