@@ -1,0 +1,24 @@
+# Agbrio for iPhone — local installation preview
+
+This client extends Agbrio; the existing PWA and Host remain the product authority.
+The owner requested an installable iPhone app retaining **all existing PWA
+functions**, not a reduced conversation-only replacement (2026-12-04).
+
+The first installation preview loads the existing complete `/mobile` interface in
+a persistent WKWebView, with native navigation, HTTPS server selection, document
+download/sharing and foreground recovery. It is a container, not a rewritten
+native conversation UI. Loading the page does not prove pairing, message delivery,
+performance improvement, background execution or notification acceptance.
+
+The same phone-pairing flow, host/origin authentication, exact conversation IDs,
+review and UNKNOWN non-replay protections apply. No embedded account credential,
+automatic task submission, TLS exception or privileged bridge is introduced.
+
+Web Push/service-worker behavior inside WKWebView is not equivalent to installed
+Safari PWA behavior. Native push is not implemented in this preview; retain the
+installed PWA for notifications. Full feature parity is the target, not a claim
+that every feature has already passed physical-device acceptance.
+
+The first build uses the owner's already installed LLVM/iOS SDK on Windows.
+Its ad-hoc package must be re-signed by AltStore or an equivalent owner tool.
+No repository, credential or source is uploaded to a build service.
