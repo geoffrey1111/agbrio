@@ -1,13 +1,15 @@
 # iPhone client extension
 
 Inherit Agbrio's warm orange accent and existing mobile interface. The container
-uses standard UIKit navigation bars, Dynamic Type, SF Symbols and system light/
-dark appearance. Native controls stay outside the web app's safe area. Existing
-PWA contents and interactions are not redesigned for this installation preview.
+uses Dynamic Type, SF Symbols and system light/dark appearance. Version 0.1.1
+removes the duplicate native browser navigation bar. The web view fills the
+window, and the existing PWA owns its CSS safe areas exactly once. Existing PWA
+contents and interactions are not redesigned for this installation preview.
 
 The initial connection screen has one HTTPS server field and one primary action.
-The native bar exposes Back, Reload and Settings. Settings disclose the preview's
-push limitation and provide Safari access without transferring credentials.
+Reload and connection settings are Home Screen quick actions (long-press the
+app icon); existing web navigation and the native back gesture remain. Settings
+disclose the preview's push limitation and provide Safari access without transferring credentials.
 Network errors keep the existing page and offer an explicit read-only reload;
 foreground return signals the existing read observers instead of reloading or
 replaying writes. Downloads require the owner's explicit link interaction and

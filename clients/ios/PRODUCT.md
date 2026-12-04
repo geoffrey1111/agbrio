@@ -22,3 +22,16 @@ that every feature has already passed physical-device acceptance.
 The first build uses the owner's already installed LLVM/iOS SDK on Windows.
 Its ad-hoc package must be re-signed by AltStore or an equivalent owner tool.
 No repository, credential or source is uploaded to a build service.
+
+The owner confirmed version 0.1.0 installed, opened, connected and displayed the
+conversation list, and reported it substantially smoother than the PWA. This is
+limited physical-device evidence, not acceptance of every feature. The owner
+also identified the duplicate browser-style navigation and bottom white band.
+Version 0.1.1 addresses those layout causes in the container; visual acceptance
+of that revision remains pending.
+
+An all-native app is feasible with this toolchain using UIKit/Objective-C. It
+would replace Agbrio-owned screens while reusing the existing authenticated Host
+APIs and business/receipt rules. Arbitrary owner-published HTML boards and web
+documents remain web content; their surrounding navigation can be native. This
+is a separate frontend migration, not a completed capability of the container.

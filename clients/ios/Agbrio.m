@@ -29,15 +29,15 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 @property(nonatomic, strong) NSURL *origin;
 @property(nonatomic, strong) UIProgressView *progress;
 @property(nonatomic, strong) UILabel *status;
-@property(nonatomic, strong) UIBarButtonItem *backButton;
 @property(nonatomic, strong) NSMutableDictionary<NSValue *, NSURL *> *downloads;
+- (BOOL)handleShortcut:(NSString *)type;
 @end
 
 @implementation AGBrowser
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Agbrio";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = [UIColor colorWithRed:0.969 green:0.965 blue:0.957 alpha:1];
     self.downloads = [NSMutableDictionary dictionary];
     WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
     configuration.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
@@ -47,6 +47,9 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
     self.web.UIDelegate = self;
     self.web.allowsBackForwardNavigationGestures = YES;
     self.web.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.web.opaque = NO;
+    self.web.backgroundColor = self.view.backgroundColor;
+    self.web.scrollView.backgroundColor = self.view.backgroundColor;
     self.web.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.web];
     self.status = [UILabel new];
@@ -54,6 +57,8 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
     self.status.adjustsFontForContentSizeCategory = YES;
     self.status.numberOfLines = 0;
     self.status.textColor = UIColor.secondaryLabelColor;
+    self.status.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.status.hidden = YES;
     self.status.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.status];
     self.progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
@@ -64,25 +69,17 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
         [self.progress.topAnchor constraintEqualToAnchor:safe.topAnchor],
         [self.progress.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [self.progress.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [self.status.topAnchor constraintEqualToAnchor:self.progress.bottomAnchor constant:4],
+        [self.status.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [self.status.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
         [self.status.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-        [self.web.topAnchor constraintEqualToAnchor:self.status.bottomAnchor constant:4],
-        [self.web.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [self.web.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [self.web.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor]
+        // The existing web layout owns env(safe-area-inset-*). Cover the entire
+        // window here rather than reserving the same safe areas a second time.
+        [self.web.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.web.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.web.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.web.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ]];
-    self.backButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"chevron.left"] style:UIBarButtonItemStylePlain target:self action:@selector(back)];
-    self.backButton.accessibilityLabel = @"返回";
-    self.backButton.enabled = NO;
-    self.navigationItem.leftBarButtonItem = self.backButton;
-    UIBarButtonItem *settings = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"] style:UIBarButtonItemStylePlain target:self action:@selector(settings)];
-    settings.accessibilityLabel = @"连接设置";
-    UIBarButtonItem *reload = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"] style:UIBarButtonItemStylePlain target:self action:@selector(confirmReload)];
-    reload.accessibilityLabel = @"重新加载";
-    self.navigationItem.rightBarButtonItems = @[settings, reload];
     [self.web addObserver:self forKeyPath:@"estimatedProgress" options:NSKeyValueObservingOptionNew context:NULL];
-    [self.web addObserver:self forKeyPath:@"canGoBack" options:NSKeyValueObservingOptionNew context:NULL];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(foreground) name:UIApplicationDidBecomeActiveNotification object:nil];
     NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:AGOriginKey];
     self.origin = AGOrigin(saved ?: AGDefaultOrigin);
@@ -92,24 +89,28 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [self.web removeObserver:self forKeyPath:@"estimatedProgress"];
-    [self.web removeObserver:self forKeyPath:@"canGoBack"];
 }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if ([key isEqualToString:@"estimatedProgress"]) {
         self.progress.progress = self.web.estimatedProgress;
         self.progress.hidden = self.web.estimatedProgress >= 1;
-    } else if ([key isEqualToString:@"canGoBack"]) self.backButton.enabled = self.web.canGoBack;
-    else [super observeValueForKeyPath:key ofObject:object change:change context:context];
+    } else [super observeValueForKeyPath:key ofObject:object change:change context:context];
 }
 - (void)openHome {
     self.status.text = @"";
+    self.status.hidden = YES;
     NSURL *url = [NSURL URLWithString:@"/mobile" relativeToURL:self.origin].absoluteURL;
     NSString *last = [NSUserDefaults.standardUserDefaults stringForKey:AGLastPageKey];
     NSURL *resume = last ? [NSURL URLWithString:last] : nil;
     if (AGSameOrigin(resume, self.origin) && [resume.path hasPrefix:@"/mobile"]) url = resume;
     [self.web loadRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:30]];
 }
-- (void)back { if (self.web.canGoBack) [self.web goBack]; }
+- (BOOL)handleShortcut:(NSString *)type {
+    if (self.presentedViewController) return NO;
+    if ([type isEqualToString:@"agbrio.connection"]) { [self settings]; return YES; }
+    if ([type isEqualToString:@"agbrio.reload"]) { [self confirmReload]; return YES; }
+    return NO;
+}
 - (void)confirmReload {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"重新加载 Agbrio？" message:@"页面会重新读取。尚未确认送达的消息不会自动重发；草稿沿用现有保存机制。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -147,6 +148,7 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 }
 - (void)showError:(NSString *)message {
     self.status.text = message;
+    self.status.hidden = NO;
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 - (void)foreground {
@@ -157,6 +159,7 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 }
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     self.status.text = @"";
+    self.status.hidden = YES;
     if (AGSameOrigin(webView.URL, self.origin) && [webView.URL.path hasPrefix:@"/mobile"])
         [NSUserDefaults.standardUserDefaults setObject:webView.URL.absoluteString forKey:AGLastPageKey];
 }
@@ -252,10 +255,15 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     if (![scene isKindOfClass:UIWindowScene.class]) return;
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:[AGBrowser new]];
-    navigation.navigationBar.tintColor = [UIColor colorWithRed:0.72 green:0.27 blue:0.14 alpha:1];
-    self.window.rootViewController = navigation;
+    self.window.tintColor = [UIColor colorWithRed:0.72 green:0.27 blue:0.14 alpha:1];
+    self.window.rootViewController = [AGBrowser new];
     [self.window makeKeyAndVisible];
+    if (options.shortcutItem) dispatch_async(dispatch_get_main_queue(), ^{
+        [(AGBrowser *)self.window.rootViewController handleShortcut:options.shortcutItem.type];
+    });
+}
+- (void)windowScene:(UIWindowScene *)scene performActionForShortcutItem:(UIApplicationShortcutItem *)item completionHandler:(void (^)(BOOL))completion {
+    completion([(AGBrowser *)self.window.rootViewController handleShortcut:item.type]);
 }
 @end
 @interface AGAppDelegate : UIResponder <UIApplicationDelegate>

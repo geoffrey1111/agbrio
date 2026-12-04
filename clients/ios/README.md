@@ -13,8 +13,8 @@ compiler and SDK read-only; no downloads, global environment edits or Host
 changes are made.
 
 ```powershell
-python clients/ios/build.py --output D:/desktop/临时处理/Agbrio_iPhone试包_1204/build-001
-python clients/ios/build.py --verify D:/desktop/临时处理/Agbrio_iPhone试包_1204/build-001/Agbrio-iPhone-0.1.0-preview.ipa
+python clients/ios/build.py --output D:/desktop/临时处理/Agbrio_iPhone试包_1204/build-005
+python clients/ios/build.py --verify D:/desktop/临时处理/Agbrio_iPhone试包_1204/build-005/Agbrio-iPhone-0.1.1-preview.ipa
 ```
 
 Optional `--clang` and `--sdk` select exact existing toolchain paths. The output
@@ -35,6 +35,12 @@ installable without the owner's device provisioning/re-signing step.
 
 The Host still needs to remain online. Minimum iOS/iPadOS version: 17.0.
 Retain the existing PWA until physical-device acceptance is complete.
+
+Version 0.1.1 removes the duplicate native browser bar and lays the web view out
+to the full window so the existing CSS reserves the safe areas once. Long-press
+the app's Home Screen icon for Connection Settings or explicit Reload. Install
+over the previous preview with the same signing account; keep the same bundle ID
+and existing data rather than uninstalling the working version first.
 
 ## What to check on the physical phone
 

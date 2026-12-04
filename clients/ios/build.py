@@ -17,6 +17,8 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
+VERSION = '0.1.1'
+BUILD = '2'
 
 
 def verify_code_pages(data, start, length):
@@ -148,10 +150,18 @@ def main():
         'CFBundleDevelopmentRegion': 'zh_CN', 'CFBundleDisplayName': 'Agbrio预览',
         'CFBundleExecutable': 'Agbrio', 'CFBundleIdentifier': 'cc.geoffreygroup.agbrio.preview',
         'CFBundleName': 'Agbrio', 'CFBundlePackageType': 'APPL',
-        'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1',
+        'CFBundleShortVersionString': VERSION, 'CFBundleVersion': BUILD,
         'CFBundleSupportedPlatforms': ['iPhoneOS'], 'MinimumOSVersion': '17.0',
         'UIDeviceFamily': [1, 2], 'LSRequiresIPhoneOS': True,
         'UIApplicationSupportsIndirectInputEvents': True, 'UILaunchScreen': {},
+        'UIApplicationShortcutItems': [
+            {'UIApplicationShortcutItemType': 'agbrio.connection',
+             'UIApplicationShortcutItemTitle': '连接设置',
+             'UIApplicationShortcutItemIconSymbolName': 'gearshape'},
+            {'UIApplicationShortcutItemType': 'agbrio.reload',
+             'UIApplicationShortcutItemTitle': '重新加载',
+             'UIApplicationShortcutItemIconSymbolName': 'arrow.clockwise'},
+        ],
         'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
             'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [{
                 'UISceneConfigurationName': 'Agbrio', 'UISceneDelegateClassName': 'AGSceneDelegate'}]}},
@@ -167,7 +177,7 @@ def main():
     # Reuse the owner's existing app icon byte-for-byte; no new artwork is generated.
     icon = ROOT / 'src-tauri/icons/128x128.png'
     (app / 'AppIcon.png').write_bytes(icon.read_bytes())
-    ipa = out / 'Agbrio-iPhone-0.1.0-preview.ipa'
+    ipa = out / f'Agbrio-iPhone-{VERSION}-preview.ipa'
     with zipfile.ZipFile(ipa, 'x', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(app.iterdir()):
             entry = zipfile.ZipInfo(path.relative_to(out).as_posix())
