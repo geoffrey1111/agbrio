@@ -1,6 +1,20 @@
+Current owner correction after 0.2.5: the category index replaces quick navigation.
+Do not retain the quick-guide strip or accordion. One category tap opens its
+page; related settings/readings are laid out there with minimal further nesting.
+Overview contains server/app/runtime/usage readings directly. Usage contains all
+provider windows directly. Notification opens the existing notification controls
+directly. Further edits preserve all original actions and guarded confirmations.
+0.2.11 is installed on the physical phone. Category entry, flat Overview/Usage,
+normal chat/history, management, pending-task listing and the configured HTTPS
+board were inspected. A developer-only static launch fixture reuses the actual
+document reader to verify Markdown/table/code rendering and nested-document Back.
+Paragraph spacing and duplicate read-only document actions were corrected and
+rechecked. This is not a full permission/mutation-flow or owner aesthetic sign-off.
+This correction supersedes the earlier accordion/quick-guide directions below.
+
 # Agbrio for iPhone — local installation preview
 
-## Current device verification and Settings exception (2026-12-04)
+## Earlier 0.2.5 device verification and Settings experiment (2026-12-04)
 
 The Windows/USB pymobiledevice3 loop now has physical evidence on iOS 27.2.1:
 native screenshots, touch, typing, exact app lifecycle, crash/log reads, and three

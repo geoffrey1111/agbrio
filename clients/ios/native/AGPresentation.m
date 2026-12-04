@@ -325,6 +325,7 @@ static void AGImportPreferences(void (^done)(void)) {
 @property UITextView *message;
 @property UILabel *delivery;
 @property UIButton *more;
+@property NSLayoutConstraint *moreHeight;
 @property UIView *bubble;
 @property NSLayoutConstraint *leading;
 @property NSLayoutConstraint *trailing;
@@ -374,6 +375,7 @@ static void AGImportPreferences(void (^done)(void)) {
   self.trailing = [self.bubble.trailingAnchor
       constraintEqualToAnchor:self.contentView.trailingAnchor
                      constant:-14];
+  self.moreHeight = [self.more.heightAnchor constraintEqualToConstant:36];
   [NSLayoutConstraint activateConstraints:@[
     self.leading, self.trailing,
     [self.bubble.topAnchor constraintEqualToAnchor:self.contentView.topAnchor
@@ -398,8 +400,7 @@ static void AGImportPreferences(void (^done)(void)) {
     [self.more.trailingAnchor
         constraintEqualToAnchor:self.bubble.trailingAnchor],
     [self.more.topAnchor constraintEqualToAnchor:self.bubble.bottomAnchor],
-    [self.more.widthAnchor constraintEqualToConstant:44],
-    [self.more.heightAnchor constraintEqualToConstant:36],
+    [self.more.widthAnchor constraintEqualToConstant:44], self.moreHeight,
     [self.more.bottomAnchor
         constraintEqualToAnchor:self.contentView.bottomAnchor
                        constant:-4],
@@ -422,6 +423,8 @@ static void AGImportPreferences(void (^done)(void)) {
   self.delivery.text = [@[ AGString(v[@"delivery"]), AGWhen(v[@"timestamp"]) ]
       componentsJoinedByString:@" "];
   self.open = row[@"action"];
+  self.more.hidden = !self.open;
+  self.moreHeight.constant = self.open ? 36 : 0;
 }
 - (void)showMore {
   if (self.open)
@@ -580,6 +583,7 @@ static UITableViewCell *AGHeadingCell(UITableView *table, NSDictionary *row) {
 @end
 @interface AGQuotaMeterCell : UITableViewCell
 @property UIProgressView *meter;
+@property UIImageView *arrow;
 @end
 @implementation AGQuotaMeterCell
 - (instancetype)initWithStyle:(UITableViewCellStyle)style
@@ -597,6 +601,7 @@ static UITableViewCell *AGHeadingCell(UITableView *table, NSDictionary *row) {
     arrow.frame = CGRectMake(84, 7, 10, 14);
     arrow.contentMode = UIViewContentModeScaleAspectFit;
     [accessory addSubview:arrow];
+    self.arrow = arrow;
     self.accessoryView = accessory;
   }
   return self;
@@ -619,6 +624,12 @@ static UITableViewCell *AGDecoratedCell(UITableView *table, NSDictionary *row) {
     AGScalar meter = AGPercentFraction(AGScalarValue(visual[@"meter"]));
     c.meter.hidden = !meter.known;
     c.meter.progress = meter.value;
+    c.arrow.hidden = !row[@"action"];
+    c.accessoryType = row[@"action"]
+                          ? UITableViewCellAccessoryDisclosureIndicator
+                          : UITableViewCellAccessoryNone;
+    c.selectionStyle = row[@"action"] ? UITableViewCellSelectionStyleDefault
+                                      : UITableViewCellSelectionStyleNone;
     return c;
   }
   if ([visual[@"type"] isEqual:@"graph"]) {

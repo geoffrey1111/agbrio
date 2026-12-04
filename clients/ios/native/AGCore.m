@@ -198,6 +198,8 @@ static NSAttributedString *AGMarkdown(NSString *text) {
       code = !code;
       continue;
     }
+    if (!code && !trim.length)
+      continue;
     UIFont *font = body;
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.paragraphSpacing = 8;

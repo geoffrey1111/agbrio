@@ -182,6 +182,8 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   ]];
   self.identityAvatar = [UIImageView new];
   self.identityAvatar.contentMode = UIViewContentModeScaleAspectFit;
+  self.identityAvatar.layer.cornerRadius = 16;
+  self.identityAvatar.clipsToBounds = YES;
   self.identityModel = AGLabelView(UIFontTextStyleCaption2, 1);
   self.identityModel.textColor = UIColor.secondaryLabelColor;
   UILabel *name = AGLabelView(UIFontTextStyleSubheadline, 1);
@@ -450,9 +452,14 @@ static void AGOpenChild(AGChat *, NSDictionary *);
             })];
   for (NSDictionary *r in AGArray(state[@"asyncQuestions"]))
     if (!AGBool(r[@"responseSent"]))
-      [rows addObject:AGRow(AGT(@"助手提问"), AGString(r[@"reason"]), ^{
-              [self answer:r asynchronous:YES];
-            })];
+      [rows addObject:AGRow(AGT(@"助手提问"),
+                            AGString(r[@"reason"]).length
+                                ? AGString(r[@"reason"])
+                                : AGString(AGDict(AGArray(r[@"questions"])
+                                                      .firstObject)[@"label"]),
+                            ^{
+                              [self answer:r asynchronous:YES];
+                            })];
   for (NSDictionary *r in AGArray(state[@"ownerRequests"]))
     if ([AGString(r[@"status"]) isEqual:@"OPEN"] ||
         [AGString(r[@"status"]) isEqual:@"PENDING"])

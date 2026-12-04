@@ -536,6 +536,47 @@ static void AGOpenPatrol(UIViewController *vc) {
   [vc.navigationController pushViewController:p animated:YES];
 }
 
+static NSArray *AGQuotaWindowRows(NSDictionary *v) {
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSDictionary *bucket in AGArray(v[@"buckets"]))
+    for (NSDictionary *window in AGArray(bucket[@"windows"])) {
+      NSString *reset =
+          AGDouble(window[@"resetsAt"]) > 0
+              ? [NSDateFormatter
+                    localizedStringFromDate:[NSDate
+                                                dateWithTimeIntervalSince1970:
+                                                    AGDouble(
+                                                        window[@"resetsAt"])]
+                                  dateStyle:NSDateFormatterShortStyle
+                                  timeStyle:NSDateFormatterShortStyle]
+              : AGT(@"未知");
+      NSString *remaining =
+          AGValue(window[@"usedTokens"])
+              ? [NSString stringWithFormat:AGT(@"已用 %@ tokens"),
+                                           window[@"usedTokens"]]
+          : [window[@"remainingPercent"] isKindOfClass:NSNumber.class]
+              ? [NSString
+                    stringWithFormat:AGT(@"剩余 %.1f%%"),
+                                     AGDouble(window[@"remainingPercent"])]
+              : AGT(@"暂不可读取");
+      id meter = AGValue(window[@"usedTokens"]) ||
+                         [v[@"reason"] isEqual:@"LOCAL_ESTIMATE"]
+                     ? NSNull.null
+                     : (window[@"remainingPercent"] ?: NSNull.null);
+      [rows
+          addObject:AGVisualRow(
+                        AGRow(
+                            [NSString stringWithFormat:@"%@ · %@",
+                                                       AGString(bucket[@"id"]),
+                                                       AGQuotaPeriod(window)],
+                            [NSString stringWithFormat:@"%@ · %@ %@", remaining,
+                                                       AGT(@"重置"), reset],
+                            nil),
+                        @{@"type" : @"quota", @"meter" : meter})];
+    }
+
+  return rows;
+}
 @interface AGQuota : AGList
 @property NSString *provider;
 @property BOOL forceOnce;
@@ -584,45 +625,7 @@ static void AGOpenPatrol(UIViewController *vc) {
           v = self.lastSnapshot;
         else
           self.lastSnapshot = v;
-        NSMutableArray *rows = [NSMutableArray array];
-        for (NSDictionary *bucket in AGArray(v[@"buckets"]))
-          for (NSDictionary *window in AGArray(bucket[@"windows"])) {
-            NSString *reset =
-                AGDouble(window[@"resetsAt"]) > 0
-                    ? [NSDateFormatter
-                          localizedStringFromDate:
-                              [NSDate dateWithTimeIntervalSince1970:
-                                          AGDouble(window[@"resetsAt"])]
-                                        dateStyle:NSDateFormatterShortStyle
-                                        timeStyle:NSDateFormatterShortStyle]
-                    : AGT(@"未知");
-            NSString *remaining =
-                AGValue(window[@"usedTokens"])
-                    ? [NSString stringWithFormat:AGT(@"已用 %@ tokens"),
-                                                 window[@"usedTokens"]]
-                : [window[@"remainingPercent"] isKindOfClass:NSNumber.class]
-                    ? [NSString
-                          stringWithFormat:AGT(@"剩余 %.1f%%"),
-                                           AGDouble(
-                                               window[@"remainingPercent"])]
-                    : AGT(@"暂不可读取");
-            id meter = AGValue(window[@"usedTokens"]) ||
-                               [v[@"reason"] isEqual:@"LOCAL_ESTIMATE"]
-                           ? NSNull.null
-                           : (window[@"remainingPercent"] ?: NSNull.null);
-            [rows
-                addObject:AGVisualRow(
-                              AGRow(
-                                  [NSString
-                                      stringWithFormat:@"%@ · %@",
-                                                       AGString(bucket[@"id"]),
-                                                       AGQuotaPeriod(window)],
-                                  [NSString
-                                      stringWithFormat:@"%@ · %@ %@", remaining,
-                                                       AGT(@"重置"), reset],
-                                  nil),
-                              @{@"type" : @"quota", @"meter" : meter})];
-          }
+        NSArray *rows = AGQuotaWindowRows(v);
         self.rows = rows;
         self.statusText =
             stale ? AGT(@"连接暂不可用，以下为上次读取结果。")
@@ -1072,7 +1075,9 @@ static NSString *AGLabel(NSString *key) {
 @property NSMutableDictionary *quotas;
 @property NSDate *lastQuota;
 @property NSArray *settingsGroups;
-@property NSInteger expandedGroup;
+@property NSString *category;
+@property NSDictionary *overview;
+@property NSDate *lastOverview;
 @end
 @implementation AGSettings
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
@@ -1080,7 +1085,7 @@ static NSString *AGLabel(NSString *key) {
 }
 - (NSInteger)tableView:(UITableView *)table
     numberOfRowsInSection:(NSInteger)section {
-  return self.expandedGroup == section
+  return self.category.length
              ? AGArray(self.settingsGroups[section][@"rows"]).count
              : 0;
 }
@@ -1101,6 +1106,8 @@ static NSString *AGLabel(NSString *key) {
 }
 - (CGFloat)tableView:(UITableView *)table
     heightForHeaderInSection:(NSInteger)section {
+  if (self.category.length)
+    return 0.01;
   return MAX(76,
              [UIFont preferredFontForTextStyle:UIFontTextStyleBody].lineHeight +
                  [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]
@@ -1113,14 +1120,15 @@ static NSString *AGLabel(NSString *key) {
 }
 - (UIView *)tableView:(UITableView *)table
     viewForHeaderInSection:(NSInteger)section {
+  if (self.category.length)
+    return nil;
   NSDictionary *group = self.settingsGroups[section];
   UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
   button.tag = section;
   button.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
   button.layer.cornerRadius = 14;
   button.accessibilityLabel = group[@"title"];
-  button.accessibilityValue =
-      self.expandedGroup == section ? AGT(@"已展开") : AGT(@"已收起");
+
   button.accessibilityHint = group[@"summary"];
   [button addTarget:self
                 action:@selector(toggleSettingsGroup:)
@@ -1138,9 +1146,7 @@ static NSString *AGLabel(NSString *key) {
   text.axis = UILayoutConstraintAxisVertical;
   text.spacing = 3;
   UIImageView *arrow = [[UIImageView alloc]
-      initWithImage:[UIImage systemImageNamed:self.expandedGroup == section
-                                                  ? @"chevron.down"
-                                                  : @"chevron.right"]];
+      initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
   arrow.tintColor = UIColor.tertiaryLabelColor;
   for (UIView *view in @[ icon, text, arrow ]) {
     view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1166,70 +1172,18 @@ static NSString *AGLabel(NSString *key) {
   return button;
 }
 - (void)toggleSettingsGroup:(UIButton *)sender {
-  self.expandedGroup =
-      self.expandedGroup == sender.tag ? NSNotFound : sender.tag;
-  [self.tableView reloadData];
-}
-- (void)jumpSettingsGroup:(UIButton *)sender {
-  self.expandedGroup = sender.tag;
-  [self.tableView reloadData];
-  CGRect rect = [self.tableView rectForHeaderInSection:sender.tag];
-  [self.tableView scrollRectToVisible:rect animated:YES];
-}
-- (void)buildSettingsGuide {
-  UIView *header = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 86)];
-  header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-  UILabel *label = AGLabelView(UIFontTextStyleFootnote, 1);
-  label.text = AGT(@"快速导览");
-  label.textColor = UIColor.secondaryLabelColor;
-  UIScrollView *scroll = [UIScrollView new];
-  scroll.showsHorizontalScrollIndicator = NO;
-  UIStackView *links = [UIStackView new];
-  links.spacing = 8;
-  for (NSUInteger index = 0; index < self.settingsGroups.count; index++) {
-    UIButton *link = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIButtonConfiguration *config =
-        [UIButtonConfiguration tintedButtonConfiguration];
-    config.title = self.settingsGroups[index][@"title"];
-    config.cornerStyle = UIButtonConfigurationCornerStyleMedium;
-    config.contentInsets = NSDirectionalEdgeInsetsMake(8, 12, 8, 12);
-    link.configuration = config;
-    link.tag = index;
-    [link addTarget:self
-                  action:@selector(jumpSettingsGroup:)
-        forControlEvents:UIControlEventTouchUpInside];
-    [links addArrangedSubview:link];
+  NSString *title = self.settingsGroups[sender.tag][@"title"];
+  if ([title isEqual:AGT(@"通知")]) {
+    AGNotifications *page = [AGNotifications new];
+    page.title = title;
+    [self push:page];
+    return;
   }
-  for (UIView *v in @[ label, scroll, links ])
-    v.translatesAutoresizingMaskIntoConstraints = NO;
-  [header addSubview:label];
-  [header addSubview:scroll];
-  [scroll addSubview:links];
-  [NSLayoutConstraint activateConstraints:@[
-    [label.leadingAnchor constraintEqualToAnchor:header.leadingAnchor
-                                        constant:20],
-    [label.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
-    [scroll.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
-    [scroll.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
-    [scroll.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:6],
-    [scroll.bottomAnchor constraintEqualToAnchor:header.bottomAnchor
-                                        constant:-8],
-    [links.leadingAnchor
-        constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor
-                       constant:20],
-    [links.trailingAnchor
-        constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor
-                       constant:-20],
-    [links.topAnchor
-        constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
-    [links.bottomAnchor
-        constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
-    [links.heightAnchor
-        constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]
-  ]];
-  self.preservesTableHeader = YES;
-  self.tableView.tableHeaderView = header;
+  AGSettings *page = [AGSettings new];
+  page.category = self.settingsGroups[sender.tag][@"title"];
+  page.quotas = self.quotas;
+  page.lastQuota = self.lastQuota;
+  [self push:page];
 }
 - (void)language {
   AGChoose(
@@ -1261,9 +1215,9 @@ static NSString *AGLabel(NSString *key) {
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.interval = 300;
-  self.quotas = [NSMutableDictionary dictionary];
-  self.expandedGroup = NSNotFound;
-  self.title = AGT(@"设置");
+  if (!self.quotas)
+    self.quotas = [NSMutableDictionary dictionary];
+  self.title = self.category.length ? self.category : AGT(@"设置");
 }
 - (void)reload {
   NSMutableArray *rows = [NSMutableArray array];
@@ -1422,6 +1376,8 @@ static NSString *AGLabel(NSString *key) {
   NSMutableArray *sections = [NSMutableArray array];
   for (NSUInteger index = 0; index < groups.count; index++) {
     NSArray *group = groups[index];
+    if (self.category.length && ![self.category isEqual:group.firstObject])
+      continue;
     NSMutableArray *items = [NSMutableArray array];
     for (NSUInteger i = 1; i < group.count; i++)
       if (byTitle[group[i]])
@@ -1444,10 +1400,76 @@ static NSString *AGLabel(NSString *key) {
     }];
     [rows addObjectsFromArray:items];
   }
-  BOOL needsGuide = !self.settingsGroups;
+  if ([self.category isEqual:AGT(@"概览")]) {
+    [rows removeAllObjects];
+    [rows addObject:AGRow(AGT(@"连接与配对"), AGAPI.shared.origin.host, nil)];
+    [rows addObject:AGRow(AGT(@"关于 Agbrio"),
+                          AGString([NSBundle.mainBundle
+                              objectForInfoDictionaryKey:
+                                  @"CFBundleShortVersionString"]),
+                          nil)];
+    for (NSString *key in @[
+           @"appVersion", @"hostName", @"state", @"status", @"available",
+           @"enabled"
+         ]) {
+      id value = AGValue(self.overview[key]);
+      if ([value isKindOfClass:NSString.class] ||
+          [value isKindOfClass:NSNumber.class])
+        [rows addObject:AGRow(AGLabel(key), AGState(value), nil)];
+    }
+    for (NSString *name in @[
+           AGT(@"Codex 额度"), AGT(@"Claude Code 额度"),
+           AGT(@"Antigravity 额度")
+         ]) {
+      NSDictionary *row = byTitle[name];
+      [rows addObject:AGVisualRow(AGRow(row[@"title"], row[@"subtitle"], nil),
+                                  AGDict(row[@"visual"]))];
+    }
+    sections = [NSMutableArray arrayWithObject:@{
+      @"title" : self.category,
+      @"rows" : [rows copy],
+      @"offset" : @0
+    }];
+    if (!self.lastOverview ||
+        [NSDate.date timeIntervalSinceDate:self.lastOverview] >= 60) {
+      self.lastOverview = NSDate.date;
+      [AGAPI.shared request:@"/app/diagnostics"
+                       body:nil
+                 completion:^(id value, NSError *error) {
+                   if (!error) {
+                     self.overview = AGDict(value);
+                     [self reload];
+                   } else {
+                     self.statusText = error.localizedDescription;
+                     [self render];
+                   }
+                 }];
+    }
+  }
+  if ([self.category isEqual:AGT(@"用量")]) {
+    [rows removeAllObjects];
+    NSArray *providers = @[
+      @[ @"codex", AGT(@"Codex 额度") ],
+      @[ @"claude", AGT(@"Claude Code 额度") ],
+      @[ @"antigravity", AGT(@"Antigravity 额度") ]
+    ];
+    for (NSArray *provider in providers) {
+      [rows addObject:AGSection(provider[1])];
+      NSArray *windows = AGQuotaWindowRows(AGDict(self.quotas[provider[0]]));
+      if (windows.count)
+        [rows addObjectsFromArray:windows];
+      else
+        [rows addObject:AGRow(provider[1],
+                              AGQuotaSummary(AGDict(self.quotas[provider[0]])),
+                              nil)];
+    }
+    sections = [NSMutableArray arrayWithObject:@{
+      @"title" : self.category,
+      @"rows" : [rows copy],
+      @"offset" : @0
+    }];
+  }
   self.settingsGroups = sections;
-  if (needsGuide)
-    [self buildSettingsGuide];
   self.rows = rows;
   [self render];
   if (!self.lastQuota ||
@@ -1555,6 +1577,35 @@ static void AGOpenNotificationLog(UIViewController *vc) {
 }
 @end
 static UIViewController *AGNativeRoot(void) {
+  // Developer launch argument only: exercise the real reader/navigation with
+  // static data, without pairing, network requests or production chat writes.
+  if ([NSProcessInfo.processInfo.environment[@"AGBRIO_IOS_UI_FIXTURE"]
+          isEqual:@"document"]) {
+    AGDocumentReader *parent = [AGDocumentReader new];
+    parent.title = @"UI fixture · parent.md";
+    parent.content = @"# Native reader\n\n**Bold text** and `inline code`.\n\n"
+                     @"[Open nested document](fixture-child.md)\n\n"
+                     @"| Column | Long content |\n|---|---|\n| A | A long cell "
+                     @"that wraps onto several lines on a narrow phone. |\n"
+                     @"\n```text\n0123456789 abcdefghijklmnopqrstuvwxyz "
+                     @"0123456789 abcdefghijklmnopqrstuvwxyz\n```\n"
+                     @"\nA final paragraph verifies that the table and code "
+                     @"remain separate readable blocks.";
+    UINavigationController *navigation =
+        [[UINavigationController alloc] initWithRootViewController:parent];
+    __weak UINavigationController *weakNavigation = navigation;
+    parent.link = ^(NSString *path) {
+      if (![path isEqual:@"fixture-child.md"])
+        return;
+      AGDocumentReader *child = [AGDocumentReader new];
+      child.title = @"UI fixture · child.md";
+      child.content =
+          @"# Nested document\n\nNative Back must return to the parent "
+          @"document, preserving the original navigation stack.";
+      [weakNavigation pushViewController:child animated:YES];
+    };
+    return navigation;
+  }
   if (![NSUserDefaults.standardUserDefaults stringForKey:AGOriginKey])
     [NSUserDefaults.standardUserDefaults setObject:AGDefaultOrigin
                                             forKey:AGOriginKey];

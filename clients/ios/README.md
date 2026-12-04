@@ -1,4 +1,7 @@
-Current phone build: **0.2.5 / 8**, cover-installed and checked on the owner's
+Current phone build: 0.2.11 / 14, physically inspected. Settings categories open
+flat pages; see [PRODUCT.md](PRODUCT.md) and [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+
+Historical phone build: **0.2.5 / 8**, cover-installed and checked on the owner's
 iOS 27.2.1 phone using the Windows/USB development loop. Settings now retains its
 seven categories as collapsible native groups, one open at a time, with a quick
 navigation strip and summaries. This organization is an explicit subsequent

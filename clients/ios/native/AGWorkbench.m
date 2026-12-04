@@ -682,6 +682,47 @@ static void AGOpenCreation(UIViewController *vc) {
 @interface AGBoards : AGList
 @end
 @implementation AGBoards
+- (void)openLegacyBoard {
+  [AGAPI.shared
+         request:@"/board-source"
+            body:nil
+      completion:^(id source, NSError *error) {
+        if (error) {
+          AGAlert(self, AGT(@"看板暂不可读"), error.localizedDescription);
+          return;
+        }
+        if ([AGString(AGDict(source)[@"kind"]) isEqual:@"URL"]) {
+          NSURLComponents *url = [NSURLComponents
+              componentsWithString:AGString(AGDict(source)[@"url"])];
+          if (![url.scheme isEqual:@"https"] || !url.host.length ||
+              url.user.length || url.password.length) {
+            AGAlert(self, AGT(@"看板暂不可读"), AGT(@"来源暂不可用"));
+            return;
+          }
+          AGBrowser *page = [AGBrowser new];
+          page.title = AGT(@"角色与美术看板");
+          page.initialURL = url.URL;
+          page.hidesBottomBarWhenPushed = YES;
+          [self push:page];
+          return;
+        }
+        [AGAPI.shared
+               request:@"/character-board"
+                  body:nil
+            completion:^(id value, NSError *error) {
+              if (error) {
+                AGAlert(self, AGT(@"看板暂不可读"), error.localizedDescription);
+                return;
+              }
+              AGPublishedDocument *p = [AGPublishedDocument new];
+              p.title = AGT(@"角色与美术看板");
+              p.snapshot = AGDict(value);
+              p.legacy = YES;
+              p.hidesBottomBarWhenPushed = YES;
+              [self push:p];
+            }];
+      }];
+}
 - (void)reload {
   if (self.loading)
     return;
@@ -691,11 +732,6 @@ static void AGOpenCreation(UIViewController *vc) {
             body:nil
       completion:^(id x, NSError *e) {
         self.loading = NO;
-        if (e) {
-          self.statusText = e.localizedDescription;
-          [self render];
-          return;
-        }
         NSMutableArray *rows = [NSMutableArray array];
         for (NSDictionary *b in AGArray(x))
           [rows
@@ -741,27 +777,12 @@ static void AGOpenCreation(UIViewController *vc) {
                             })];
         [rows addObject:AGRow(AGT(@"角色与美术看板"),
                               AGT(@"原看板内容与批复记录"), ^{
-                                [AGAPI.shared
-                                       request:@"/character-board"
-                                          body:nil
-                                    completion:^(id value, NSError *error) {
-                                      if (error) {
-                                        AGAlert(self, AGT(@"看板暂不可读"),
-                                                error.localizedDescription);
-                                        return;
-                                      }
-                                      AGPublishedDocument *p =
-                                          [AGPublishedDocument new];
-                                      p.title = AGT(@"角色与美术看板");
-                                      p.snapshot = AGDict(value);
-                                      p.legacy = YES;
-                                      p.hidesBottomBarWhenPushed = YES;
-                                      [self push:p];
-                                    }];
+                                [self openLegacyBoard];
                               })];
         self.rows = rows;
         self.statusText =
-            AGT(@"看板列表与导航为原生界面；发布的 HTML 内容保持原样。");
+            e ? AGT(@"看板目录暂不可读取，请在电脑端检查看板来源后重试。")
+              : AGT(@"看板列表与导航为原生界面；发布的 HTML 内容保持原样。");
         [self render];
       }];
 }

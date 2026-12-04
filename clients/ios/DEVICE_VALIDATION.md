@@ -1,3 +1,13 @@
+Current phone build 0.2.11 / 14 was physically inspected for category entry, flat
+Overview/Usage, chat/history, management, pending-task listing and the configured
+HTTPS board. A developer-only static launch fixture reuses the actual document
+reader: Markdown/table/code rendering, nested document and Native Back were
+observed; spacing and duplicate actions were corrected and rechecked. Real file
+authorization and all mutation flows are not signed off by this fixture. The
+Settings navigation authority is the latest owner correction in PRODUCT.md.
+Package: build-0211/Agbrio-iPhone-0.2.11-preview.ipa, SHA-256
+965f91a1a9c4b6112772871b9a08deaa2043283195d14533ac55c6f891c857bc.
+
 # Physical-device development loop
 
 Owner brief, 2026-12-04: establish real UIKit observation and interaction on the
@@ -57,7 +67,7 @@ Screenshots, app metadata, identifiers and pairing records stay out of Git and
 external services. Incidental Home Screen pictures were moved out of validation
 materials to the owner's exact-path trash; no unrelated app was opened.
 
-The final installed package is `build-025-r2/Agbrio-iPhone-0.2.5-preview.ipa`,
+The initial 0.2.5 package was `build-025-r2/Agbrio-iPhone-0.2.5-preview.ipa`,
 SHA-256 `169be8b02c0e4900c029e1993433cbcdcf89d829bd5d4e4cfbb2feefe2ea4aec`.
 The ad-hoc build is re-signed on-device by AltStore; do not claim its original IPA
 hash is the hash of the re-signed installed executable.

@@ -2388,6 +2388,7 @@
   "未分配": "Unassigned",
   "打开链接": "Open link",
   "工具输出": "Tool output",
+  "看板目录暂不可读取，请在电脑端检查看板来源后重试。": "The board directory is unavailable. Check the board source on the computer, then retry.",
   "已展开": "Expanded",
   "已收起": "Collapsed",
   "快速导览": "Quick navigation",

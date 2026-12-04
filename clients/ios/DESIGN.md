@@ -1,6 +1,9 @@
+Latest Settings navigation follows the owner correction in [PRODUCT.md](PRODUCT.md).
+Physical rendering evidence and limits are in [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
+
 # Incumbent PWA fidelity in UIKit (owner correction, 2026-12-04)
 
-Current exception: the owner explicitly requests grouped, collapsible Settings
+Superseded 0.2.5 experiment: the owner explicitly requests grouped, collapsible Settings
 and quick navigation. Preserve its existing seven categories and all action
 closures, but show a compact native category title/summary first, one expanded
 group at a time. A horizontal quick guide expands and reveals the selected group.
