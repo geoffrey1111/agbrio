@@ -3,7 +3,9 @@
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <QuickLook/QuickLook.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <errno.h>
 #import <objc/runtime.h>
+#include <stdlib.h>
 static NSString *AGT(NSString *source) {
   static NSDictionary *dictionary;
   static NSString *language;
@@ -674,7 +676,12 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
       UIApplication.sharedApplication.applicationState !=
           UIApplicationStateActive)
     return;
-  [self suspend];
+  if ((self.navigationController &&
+       self.navigationController.topViewController != self) ||
+      (self.tabBarController && self.tabBarController.selectedViewController !=
+                                    self.navigationController) ||
+      self.presentedViewController || self.timer)
+    return;
   [self reload];
   if (self.interval > 0)
     self.timer = [NSTimer scheduledTimerWithTimeInterval:self.interval
@@ -927,7 +934,49 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
   [self.navigationController popViewControllerAnimated:YES];
 }
 @end
-@interface AGForm : AGList
+@interface AGInputCell : UITableViewCell
+@property UILabel *fieldLabel;
+@property UITextField *input;
+@end
+@implementation AGInputCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)identifier {
+  if ((self = [super initWithStyle:style reuseIdentifier:identifier])) {
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    self.fieldLabel = [UILabel new];
+    self.fieldLabel.font =
+        [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    self.fieldLabel.adjustsFontForContentSizeCategory = YES;
+    self.fieldLabel.textColor = UIColor.secondaryLabelColor;
+    self.fieldLabel.numberOfLines = 0;
+    self.input = [UITextField new];
+    self.input.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    self.input.adjustsFontForContentSizeCategory = YES;
+    self.input.clearButtonMode = UITextFieldViewModeWhileEditing;
+    UIStackView *stack = [[UIStackView alloc]
+        initWithArrangedSubviews:@[ self.fieldLabel, self.input ]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 2;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.contentView addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+      [stack.leadingAnchor
+          constraintEqualToAnchor:self.contentView.layoutMarginsGuide
+                                      .leadingAnchor],
+      [stack.trailingAnchor
+          constraintEqualToAnchor:self.contentView.layoutMarginsGuide
+                                      .trailingAnchor],
+      [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor
+                                      constant:10],
+      [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor
+                                         constant:-10],
+      [self.input.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+  }
+  return self;
+}
+@end
+@interface AGForm : AGList <UITextFieldDelegate>
 @property NSArray *fields;
 @property NSMutableDictionary *values;
 @property(copy) void (^submit)(NSDictionary *, AGForm *);
@@ -939,6 +988,8 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
   self.interval = 0;
   if (!self.values)
     self.values = [NSMutableDictionary dictionary];
+  self.tableView.keyboardDismissMode =
+      UIScrollViewKeyboardDismissModeInteractive;
   self.navigationItem.rightBarButtonItem =
       [[UIBarButtonItem alloc] initWithTitle:self.submitTitle ?: AGT(@"保存")
                                        style:UIBarButtonItemStyleDone
@@ -947,12 +998,29 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
   [self reload];
 }
 - (void)save {
+  [self.view endEditing:YES];
   if (!AGSameOrigin(self.boundOrigin, AGAPI.shared.origin)) {
     AGAlert(self, AGT(@"服务器已切换"), AGT(@"请返回后重新打开此表单。"));
     return;
   }
   if (self.loading)
     return;
+  for (NSDictionary *field in self.fields) {
+    if (![field[@"type"] isEqual:@"number"] || field[@"options"])
+      continue;
+    NSString *text = [AGString(self.values[field[@"key"]])
+        stringByTrimmingCharactersInSet:NSCharacterSet
+                                            .whitespaceAndNewlineCharacterSet];
+    const char *start = text.UTF8String;
+    char *end = NULL;
+    errno = 0;
+    long long value = strtoll(start, &end, 10);
+    if (errno == ERANGE || end == start || *end != '\0') {
+      AGAlert(self, AGT(@"请输入有效整数"), field[@"label"]);
+      return;
+    }
+    self.values[field[@"key"]] = @(value);
+  }
   for (NSDictionary *f in self.fields)
     if (AGBool(f[@"required"]) && !AGString(self.values[f[@"key"]]).length) {
       AGAlert(self, AGT(@"请填写完整"), f[@"label"]);
@@ -973,11 +1041,16 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
         : [value isKindOfClass:NSArray.class]
             ? [value componentsJoinedByString:@"、"]
         : [kind isEqual:@"bool"]
-            ? ([value boolValue] ? AGT(@"已开启") : AGT(@"已关闭"))
+            ? (AGBool(value) ? AGT(@"已开启") : AGT(@"已关闭"))
             : AGString(value);
+    if (!field[@"options"] &&
+        [@[ @"line", @"secret", @"number" ] containsObject:kind]) {
+      [rows addObject:AGRow(label, detail, nil)];
+      continue;
+    }
     [rows addObject:AGRow(label, detail, ^{
             if ([kind isEqual:@"bool"]) {
-              self.values[key] = @(![value boolValue]);
+              self.values[key] = @(!AGBool(value));
               [self reload];
             } else if (field[@"options"]) {
               AGChoose(self, label, field[@"options"],
@@ -1027,10 +1100,45 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
 }
 - (UITableViewCell *)tableView:(UITableView *)table
          cellForRowAtIndexPath:(NSIndexPath *)index {
-  UITableViewCell *cell = [super tableView:table cellForRowAtIndexPath:index];
   if (index.row >= self.fields.count)
-    return cell;
+    return [super tableView:table cellForRowAtIndexPath:index];
   NSDictionary *field = self.fields[index.row];
+  NSString *kind = field[@"type"], *key = field[@"key"];
+  if (!field[@"options"] &&
+      [@[ @"line", @"secret", @"number" ] containsObject:kind]) {
+    // Field identity is stable even when dynamic forms insert another row.
+    NSString *identifier = [@"input:" stringByAppendingString:key];
+    AGInputCell *cell = [table dequeueReusableCellWithIdentifier:identifier];
+    if (!cell) {
+      cell = [[AGInputCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                reuseIdentifier:identifier];
+      __weak AGForm *weak = self;
+      [cell.input addAction:[UIAction actionWithHandler:^(UIAction *action) {
+                    AGForm *form = weak;
+                    if (form)
+                      form.values[key] =
+                          ((UITextField *)action.sender).text ?: @"";
+                  }]
+           forControlEvents:UIControlEventEditingChanged];
+    }
+    cell.fieldLabel.text = field[@"label"];
+    cell.input.accessibilityLabel = field[@"label"];
+    cell.input.delegate = self;
+    cell.input.secureTextEntry = [kind isEqual:@"secret"];
+    cell.input.autocorrectionType = UITextAutocorrectionTypeNo;
+    cell.input.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    cell.input.smartQuotesType = UITextSmartQuotesTypeNo;
+    cell.input.smartDashesType = UITextSmartDashesTypeNo;
+    cell.input.spellCheckingType = UITextSpellCheckingTypeNo;
+    cell.input.keyboardType = [kind isEqual:@"number"]
+                                  ? UIKeyboardTypeNumbersAndPunctuation
+                                  : UIKeyboardTypeDefault;
+    cell.input.returnKeyType = UIReturnKeyDone;
+    if (!cell.input.isFirstResponder)
+      cell.input.text = AGString(self.values[key]);
+    return cell;
+  }
+  UITableViewCell *cell = [super tableView:table cellForRowAtIndexPath:index];
   cell.accessoryView = nil;
   if ([field[@"type"] isEqual:@"bool"]) {
     UISwitch *toggle = [UISwitch new];
@@ -1047,6 +1155,23 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
     cell.accessoryType = UITableViewCellAccessoryNone;
   }
   return cell;
+}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+  [field resignFirstResponder];
+  return YES;
+}
+- (void)tableView:(UITableView *)table
+    didSelectRowAtIndexPath:(NSIndexPath *)index {
+  if (index.row < self.fields.count) {
+    NSDictionary *field = self.fields[index.row];
+    if (!field[@"options"] &&
+        [@[ @"line", @"secret", @"number" ] containsObject:field[@"type"]]) {
+      [((AGInputCell *)[table
+            cellForRowAtIndexPath:index]).input becomeFirstResponder];
+      return;
+    }
+  }
+  [super tableView:table didSelectRowAtIndexPath:index];
 }
 @end
 static NSDictionary *AGField(NSString *key, NSString *label, NSString *type,

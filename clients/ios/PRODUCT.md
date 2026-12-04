@@ -1,3 +1,11 @@
+Current work 0.2.13 (not installed): short form fields use inline native input,
+integer fields validate before saving, settings entry heights follow wrapped
+Dynamic Type, and Overview displays actual nested Host/connection/watch readings.
+Visible-page refresh is guarded against duplicate resume and hidden navigation
+pages. No new phone use or cover update until the owner makes the phone available.
+APNs is deferred to the owner's account work. One final installed native app is
+the target; retaining a notification-only PWA is not an accepted final solution.
+
 Current owner correction after 0.2.5: the category index replaces quick navigation.
 Do not retain the quick-guide strip or accordion. One category tap opens its
 page; related settings/readings are laid out there with minimal further nesting.

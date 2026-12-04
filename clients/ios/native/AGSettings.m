@@ -1108,11 +1108,24 @@ static NSString *AGLabel(NSString *key) {
     heightForHeaderInSection:(NSInteger)section {
   if (self.category.length)
     return 0.01;
-  return MAX(76,
-             [UIFont preferredFontForTextStyle:UIFontTextStyleBody].lineHeight +
-                 [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1]
-                     .lineHeight +
-                 30);
+  NSDictionary *group = self.settingsGroups[section];
+  CGFloat width =
+      MAX(80, table.bounds.size.width - table.adjustedContentInset.left -
+                  table.adjustedContentInset.right - 134);
+  CGFloat height = 35;
+  for (NSArray *line in @[
+         @[ group[@"title"], UIFontTextStyleBody ],
+         @[ group[@"summary"], UIFontTextStyleCaption1 ]
+       ]) {
+    UIFont *font = [UIFont preferredFontForTextStyle:line[1]];
+    CGRect bounds =
+        [line[0] boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX)
+                              options:NSStringDrawingUsesLineFragmentOrigin
+                           attributes:@{NSFontAttributeName : font}
+                              context:nil];
+    height += ceil(bounds.size.height);
+  }
+  return MAX(76, height);
 }
 - (CGFloat)tableView:(UITableView *)table
     heightForFooterInSection:(NSInteger)section {
@@ -1135,10 +1148,10 @@ static NSString *AGLabel(NSString *key) {
       forControlEvents:UIControlEventTouchUpInside];
   UIImageView *icon = [[UIImageView alloc]
       initWithImage:[UIImage systemImageNamed:group[@"icon"]]];
-  UILabel *title = AGLabelView(UIFontTextStyleBody, 1);
+  UILabel *title = AGLabelView(UIFontTextStyleBody, 0);
   title.text = group[@"title"];
   title.textColor = UIColor.labelColor;
-  UILabel *summary = AGLabelView(UIFontTextStyleCaption1, 2);
+  UILabel *summary = AGLabelView(UIFontTextStyleCaption1, 0);
   summary.text = group[@"summary"];
   summary.textColor = UIColor.secondaryLabelColor;
   UIStackView *text =
@@ -1417,6 +1430,28 @@ static NSString *AGLabel(NSString *key) {
           [value isKindOfClass:NSNumber.class])
         [rows addObject:AGRow(AGLabel(key), AGState(value), nil)];
     }
+    NSDictionary *host = AGDict(self.overview[@"host"]),
+                 *web = AGDict(host[@"web"]),
+                 *codex = AGDict(self.overview[@"codex"]),
+                 *watches = AGDict(self.overview[@"watches"]);
+    for (NSArray *reading in @[
+           @[ AGT(@"手机连接服务"), host[@"mobileListening"] ?: NSNull.null ],
+           @[ AGT(@"本机网页服务"), web[@"localReady"] ?: NSNull.null ],
+           @[ AGT(@"公网连接"), web[@"publicReady"] ?: NSNull.null ],
+           @[ AGT(@"Codex 连接"), codex[@"connected"] ?: NSNull.null ]
+         ]) {
+      if ([reading[1] isKindOfClass:NSNumber.class])
+        [rows addObject:AGRow(reading[0],
+                              AGBool(reading[1]) ? AGT(@"已连接")
+                                                 : AGT(@"未连接"),
+                              nil)];
+    }
+    if (AGValue(watches[@"enabled"]) && AGValue(watches[@"total"]))
+      [rows addObject:AGRow(AGT(@"对话监听"),
+                            [NSString stringWithFormat:@"%@ / %@",
+                                                       watches[@"enabled"],
+                                                       watches[@"total"]],
+                            nil)];
     for (NSString *name in @[
            AGT(@"Codex 额度"), AGT(@"Claude Code 额度"),
            AGT(@"Antigravity 额度")
@@ -1438,6 +1473,7 @@ static NSString *AGLabel(NSString *key) {
                  completion:^(id value, NSError *error) {
                    if (!error) {
                      self.overview = AGDict(value);
+                     self.statusText = nil;
                      [self reload];
                    } else {
                      self.statusText = error.localizedDescription;
@@ -1547,12 +1583,110 @@ static void AGOpenNotificationLog(UIViewController *vc) {
 
 @interface AGTabs : UITabBarController
 @property BOOL checkedSession;
+@property BOOL navigationReading;
+- (void)consumeNavigation;
 @end
 @implementation AGTabs
+- (void)openNavigationTarget:(NSDictionary *)target
+                      intent:(NSDictionary *)intent {
+  if (![AGAPI.shared.origin.absoluteString isEqual:intent[@"origin"]]) {
+    self.navigationReading = NO;
+    return;
+  }
+  NSString *thread = AGString(target[@"thread"]);
+  if (!thread.length) {
+    self.navigationReading = NO;
+    return;
+  }
+  [AGAPI.shared
+         request:@"/codex-watches"
+            body:nil
+      completion:^(id value, NSError *error) {
+        self.navigationReading = NO;
+        if (error ||
+            ![AGString([NSUserDefaults.standardUserDefaults
+                dictionaryForKey:@"AGNavigationIntent"][@"id"])
+                isEqual:intent[@"id"]] ||
+            ![AGAPI.shared.origin.absoluteString isEqual:intent[@"origin"]])
+          return;
+        [NSUserDefaults.standardUserDefaults
+            removeObjectForKey:@"AGNavigationIntent"];
+        for (NSDictionary *watch in AGArray(value)) {
+          if (![AGString(watch[@"threadId"]) isEqual:thread])
+            continue;
+          self.selectedIndex = 0;
+          UINavigationController *navigation = self.viewControllers.firstObject;
+          if (navigation.topViewController.presentedViewController)
+            return;
+          [navigation popToRootViewControllerAnimated:NO];
+          AGChat *chat = [AGChat new];
+          chat.watch = watch;
+          chat.navigationItemID = AGString(target[@"item"]);
+          chat.navigationTurnID = AGString(target[@"turn"]);
+          chat.hidesBottomBarWhenPushed = YES;
+          [navigation pushViewController:chat animated:YES];
+          return;
+        }
+        AGAlert(self, AGT(@"原对话暂不可用"),
+                AGT(@"请在 PWA 中打开原通知核对。"));
+      }];
+}
+- (void)consumeNavigation {
+  if (!AGAPI.shared.initialized || self.navigationReading ||
+      self.presentedViewController)
+    return;
+  NSDictionary *intent = [NSUserDefaults.standardUserDefaults
+      dictionaryForKey:@"AGNavigationIntent"];
+  if (!intent.count)
+    return;
+  if (![AGString(intent[@"origin"])
+          isEqual:AGAPI.shared.origin.absoluteString] ||
+      NSDate.date.timeIntervalSince1970 - AGDouble(intent[@"at"]) > 600) {
+    [NSUserDefaults.standardUserDefaults
+        removeObjectForKey:@"AGNavigationIntent"];
+    return;
+  }
+  self.navigationReading = YES;
+  [AGAPI.shared
+         request:@"/auth/session"
+            body:nil
+      completion:^(id session, NSError *error) {
+        if (error || !AGBool(AGDict(session)[@"authenticated"])) {
+          self.navigationReading = NO;
+          return;
+        }
+        if (![AGAPI.shared.origin.absoluteString isEqual:intent[@"origin"]]) {
+          self.navigationReading = NO;
+          return;
+        }
+        if (intent[@"event"]) {
+          [AGAPI.shared request:[@"/codex-watches/events/"
+                                    stringByAppendingString:intent[@"event"]]
+                           body:nil
+                     completion:^(id value, NSError *failure) {
+                       if (failure) {
+                         self.navigationReading = NO;
+                         return;
+                       }
+                       NSDictionary *event = AGDict(value),
+                                    *snapshot = AGDict(event[@"snapshot"]);
+                       [self openNavigationTarget:@{
+                         @"thread" : AGString(event[@"threadId"]),
+                         @"item" : AGString(snapshot[@"itemId"]),
+                         @"turn" : AGString(snapshot[@"turnId"])
+                       }
+                                           intent:intent];
+                     }];
+        } else
+          [self openNavigationTarget:intent intent:intent];
+      }];
+}
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
-  if (self.checkedSession)
+  if (self.checkedSession) {
+    [self consumeNavigation];
     return;
+  }
   self.checkedSession = YES;
   [AGAPI.shared importOwnWebSession:^{
     AGImportPreferences(^{
@@ -1570,13 +1704,102 @@ static void AGOpenNotificationLog(UIViewController *vc) {
                      AGList *p = (id)nav.topViewController;
                      if ([p isKindOfClass:AGList.class])
                        [p resume];
+                     if (!e && AGBool(AGDict(x)[@"authenticated"]))
+                       [self consumeNavigation];
                    }
                  }];
     });
   }];
 }
 @end
+static BOOL AGNativeOpenURL(UIViewController *root, NSURL *url) {
+  if (![root isKindOfClass:AGTabs.class] || url.absoluteString.length > 2048)
+    return NO;
+  NSURLComponents *c = [NSURLComponents componentsWithURL:url
+                                  resolvingAgainstBaseURL:NO];
+  if (![c.scheme.lowercaseString isEqual:@"agbrio"] || c.user.length ||
+      c.password.length || c.port || c.query.length || c.fragment.length)
+    return NO;
+  NSArray *parts = [c.percentEncodedPath componentsSeparatedByString:@"/"];
+  NSMutableDictionary *intent = [@{
+    @"id" : AGID(),
+    @"at" : @(NSDate.date.timeIntervalSince1970),
+    @"origin" : AGAPI.shared.origin.absoluteString ?: @""
+  } mutableCopy];
+  if ([c.host isEqual:@"sessions"] && (parts.count == 2 || parts.count == 4)) {
+    NSString *thread = [parts[1] stringByRemovingPercentEncoding];
+    if (!thread.length || thread.length > 512 || [thread containsString:@"/"])
+      return NO;
+    intent[@"thread"] = thread;
+    if (parts.count == 4) {
+      NSString *item = [parts[3] stringByRemovingPercentEncoding];
+      if (![parts[2] isEqual:@"messages"] || !item.length ||
+          item.length > 512 || [item containsString:@"/"])
+        return NO;
+      intent[@"item"] = item;
+    }
+  } else if ([c.host isEqual:@"notifications"] && parts.count == 2) {
+    NSString *sequence = parts[1];
+    NSRegularExpression *valid =
+        [NSRegularExpression regularExpressionWithPattern:@"^[1-9][0-9]{0,15}$"
+                                                  options:0
+                                                    error:nil];
+    if ([valid numberOfMatchesInString:sequence
+                               options:0
+                                 range:NSMakeRange(0, sequence.length)] != 1)
+      return NO;
+    intent[@"event"] = sequence;
+  } else
+    return NO;
+  [NSUserDefaults.standardUserDefaults setObject:intent
+                                          forKey:@"AGNavigationIntent"];
+  [(AGTabs *)root consumeNavigation];
+  return YES;
+}
 static UIViewController *AGNativeRoot(void) {
+  if ([NSProcessInfo.processInfo.environment[@"AGBRIO_IOS_UI_FIXTURE"]
+          isEqual:@"route-validation"]) {
+    // Run the actual NSURL parser on the phone, without starting authenticated
+    // app UI or network services. Preserve any pre-existing navigation intent.
+    NSDictionary *saved = [NSUserDefaults.standardUserDefaults
+        dictionaryForKey:@"AGNavigationIntent"];
+    AGTabs *target = [AGTabs new];
+    NSMutableString *results = [NSMutableString string];
+    for (NSArray *test in @[
+           @[ @"agbrio://sessions/test-thread", @YES ],
+           @[ @"agbrio://sessions/test-thread/messages/test-item", @YES ],
+           @[ @"agbrio://notifications/123", @YES ],
+           @[ @"agbrio://notifications/0", @NO ],
+           @[ @"agbrio://sessions/test/messages/", @NO ],
+           @[ @"agbrio://sessions/test?command=SEND", @NO ],
+           @[ @"agbrio://commands/send", @NO ],
+           @[ @"https://sessions/test", @NO ],
+           @[ @"agbrio://owner@sessions/test", @NO ],
+           @[ @"agbrio://sessions/test%2Fescape", @NO ]
+         ]) {
+      NSDictionary *before = [NSUserDefaults.standardUserDefaults
+          dictionaryForKey:@"AGNavigationIntent"];
+      BOOL accepted = AGNativeOpenURL(target, [NSURL URLWithString:test[0]]);
+      NSDictionary *after = [NSUserDefaults.standardUserDefaults
+          dictionaryForKey:@"AGNavigationIntent"];
+      BOOL intact = accepted || [before isEqual:after] || (!before && !after);
+      [results appendFormat:@"%@  %@\n",
+                            (accepted == [test[1] boolValue] && intact)
+                                ? @"PASS"
+                                : @"FAIL",
+                            test[0]];
+    }
+    if (saved)
+      [NSUserDefaults.standardUserDefaults setObject:saved
+                                              forKey:@"AGNavigationIntent"];
+    else
+      [NSUserDefaults.standardUserDefaults
+          removeObjectForKey:@"AGNavigationIntent"];
+    AGReader *reader = [AGReader new];
+    reader.title = @"Native route validation";
+    reader.content = results;
+    return [[UINavigationController alloc] initWithRootViewController:reader];
+  }
   // Developer launch argument only: exercise the real reader/navigation with
   // static data, without pairing, network requests or production chat writes.
   if ([NSProcessInfo.processInfo.environment[@"AGBRIO_IOS_UI_FIXTURE"]

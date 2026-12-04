@@ -18,8 +18,8 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
-VERSION = '0.2.11'
-BUILD = '14'
+VERSION = '0.2.13'
+BUILD = '16'
 
 
 def verify_code_pages(data, start, length):
@@ -189,6 +189,8 @@ def main():
         'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait',
             'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
         'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
+        'CFBundleURLTypes': [{'CFBundleURLName': 'cc.geoffreygroup.agbrio.navigation',
+                              'CFBundleTypeRole': 'Editor', 'CFBundleURLSchemes': ['agbrio']}],
         'NSCameraUsageDescription': '仅在你选择拍照附件时使用相机。',
         'NSPhotoLibraryUsageDescription': '仅在你选择图片附件时读取所选照片。',
         'NSMicrophoneUsageDescription': '仅在你主动选择录音或视频附件时使用麦克风。',

@@ -32,7 +32,11 @@ static void AGOpenChild(AGChat *, NSDictionary *);
 @property BOOL olderPagesLoaded;
 @property NSUInteger scrollEpoch;
 @property BOOL readReady;
+@property NSString *navigationItemID;
+@property NSString *navigationTurnID;
+@property NSUInteger navigationPages;
 - (void)openFile:(NSString *)source documents:(NSArray *)parents;
+- (void)locateNavigationItem;
 @end
 @implementation AGChat
 - (NSString *)thread {
@@ -346,10 +350,40 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                                inSection:0]
                     atScrollPosition:UITableViewScrollPositionBottom
                             animated:NO];
+        if (self.navigationItemID.length)
+          [self locateNavigationItem];
       }];
+}
+- (void)locateNavigationItem {
+  for (NSUInteger index = 0; index < self.rows.count; index++) {
+    NSDictionary *message =
+        AGDict(AGDict(self.rows[index][@"visual"])[@"message"]);
+    if (self.navigationTurnID.length &&
+        ![AGString(message[@"turnId"]) isEqual:self.navigationTurnID])
+      continue;
+    if ([AGString(message[@"id"]) isEqual:self.navigationItemID] ||
+        [AGString(message[@"nativeMessageId"]) isEqual:self.navigationItemID] ||
+        [AGString(message[@"itemId"]) isEqual:self.navigationItemID]) {
+      [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:index
+                                                                inSection:0]
+                            atScrollPosition:UITableViewScrollPositionTop
+                                    animated:NO];
+      self.navigationItemID = nil;
+      return;
+    }
+  }
+  if (self.cursor.length && self.navigationPages < 8) {
+    self.navigationPages++;
+    [self loadHistory:YES];
+  } else {
+    self.navigationItemID = nil;
+    AGAlert(self, AGT(@"消息暂未定位"),
+            AGT(@"已打开原对话，请手动加载更早消息核对。"));
+  }
 }
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scroll {
   self.scrollEpoch++;
+  self.navigationItemID = nil;
 }
 - (void)reconcile {
   NSString *identity = self.pendingID;

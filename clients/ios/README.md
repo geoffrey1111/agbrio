@@ -1,4 +1,9 @@
-Current phone build: 0.2.11 / 14, physically inspected. Settings categories open
+Prepared build: 0.2.13 / 16, not installed. Inline form editing and Overview/refresh
+refinements have compile/regression checks; real phone inspection waits for the
+owner to free the device. APNs is deferred; no notification-only PWA is required
+as the accepted final architecture. See PRODUCT.md for the latest direction.
+
+Physically inspected UI build: 0.2.11 / 14. Settings categories open
 flat pages; see [PRODUCT.md](PRODUCT.md) and [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).
 
 Historical phone build: **0.2.5 / 8**, cover-installed and checked on the owner's

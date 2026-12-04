@@ -1,4 +1,17 @@
-Current phone build 0.2.11 / 14 was physically inspected for category entry, flat
+Current development build 0.2.13 / 16 has not been installed or visually checked.
+The owner has reserved the phone; do not use it until made available. This build
+adds inline short/secret/integer form editing, integer validation, category header
+wrapping at larger text sizes, actual nested Overview readings and visible-page
+refresh guards. Windows compilation/package checks and the 23 affected regressions
+are separate from the pending keyboard/scroll/Back/large-text physical checks.
+
+The last phone cover update was 0.2.12 / 15. Its real Foundation route-validation
+fixture passed ten parser/rejection cases, but did not prove iOS URL dispatch,
+authenticated message anchoring or notification delivery. The PWA probe observed
+existing notification permission = granted; no synthetic notification was issued.
+The owner subsequently rejected retaining a PWA and will resolve APNs separately.
+
+Phone build 0.2.11 / 14 was physically inspected for category entry, flat
 Overview/Usage, chat/history, management, pending-task listing and the configured
 HTTPS board. A developer-only static launch fixture reuses the actual document
 reader: Markdown/table/code rendering, nested document and Native Back were

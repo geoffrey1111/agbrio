@@ -1,5 +1,23 @@
 # Free native iPhone client + existing PWA push — owner brief
 
+## Owner clarification 2026-12-04: one installed native app
+
+The owner intends to remove the installed PWA after migration, not keep a second
+notification-only web app. The earlier PWA relay experiment does not satisfy
+this final requirement. Do not present a hidden/unused Home Screen PWA as a
+single native app, or WKWebView as inheriting its Web Push subscription.
+WebKit documents iOS Web Push for installed Home Screen web apps; Declarative
+Web Push does not remove that installation requirement. Native background
+polling is not a guaranteed substitute for remote notification delivery.
+Keep UIKit restoration moving independently. Further relay verification is
+deferred because it requires a product compromise the owner has rejected.
+No PWA removal, subscription revocation or paid enrollment is authorized here.
+The isolated probe has observed existing PWA permission = granted, but has NOT
+passed native URL launch, notification click, lock-screen or remote-push tests.
+
+Sources checked: https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/
+and https://webkit.org/blog/16535/meet-declarative-web-push/ .
+
 Status: actual implementation and physical verification requested after UIKit
 restoration; not a save-only task. Current UI remains unaccepted. Do not change
 the formal notification system before the minimum real-device verification.

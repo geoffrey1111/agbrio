@@ -500,11 +500,17 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
                                           alpha:1];
   self.window.rootViewController = AGNativeRoot();
   [self.window makeKeyAndVisible];
+  if (options.URLContexts.count == 1)
+    AGNativeOpenURL(self.window.rootViewController, options.URLContexts.anyObject.URL);
   if (options.shortcutItem)
     dispatch_async(dispatch_get_main_queue(), ^{
       AGNativeShortcut(self.window.rootViewController,
                        options.shortcutItem.type);
     });
+}
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
+  if (contexts.count == 1)
+    AGNativeOpenURL(self.window.rootViewController, contexts.anyObject.URL);
 }
 - (void)windowScene:(UIWindowScene *)scene
     performActionForShortcutItem:(UIApplicationShortcutItem *)item
