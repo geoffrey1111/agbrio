@@ -1164,6 +1164,7 @@
   "文件预览": "File preview",
   "下载文件": "Download file",
   "关闭预览": "Close preview",
+  "返回上一文件": "Back to previous file",
   "正在读取文件…": "Reading file…",
   "文件暂不可用，请确认文件仍存在且未超过大小限制。": "File unavailable. Check that it still exists and is within the size limit.",
   "表格较大或格式不完整，显示原文。": "The table is too large or incomplete. Showing the original text.",

@@ -27,8 +27,10 @@ The owner confirmed version 0.1.0 installed, opened, connected and displayed the
 conversation list, and reported it substantially smoother than the PWA. This is
 limited physical-device evidence, not acceptance of every feature. The owner
 also identified the duplicate browser-style navigation and bottom white band.
-Version 0.1.1 addresses those layout causes in the container; visual acceptance
-of that revision remains pending.
+Version 0.1.1 removed the duplicate browser-style toolbar, as confirmed by the
+owner's physical-device screenshot. Bottom whitespace is still visible. The owner
+deferred further container spacing changes until the UIKit screen migration;
+that migration must lay out the native tab bar and safe area together.
 
 An all-native app is feasible with this toolchain using UIKit/Objective-C. It
 would replace Agbrio-owned screens while reusing the existing authenticated Host
