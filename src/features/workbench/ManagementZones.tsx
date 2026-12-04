@@ -15,7 +15,6 @@ import '../../styles/management-zones.css';
 
 type Editor={kind:ManagementChange['action'];zone?:ManagementZone;source?:ManagedConversation;adopt?:{managerId:string;threadIds:string[]}};
 type Focus={zoneId:string;threadId:string;role:'MANAGER'|'MEMBER'};
-type Tier='ATTENTION'|'RUNNING'|'QUIET';
 export type ZoneView='NORMAL'|'MAP';
 const VIEW_KEY='agbrio.management.view';
 /** A per-device display preference only. */
@@ -26,9 +25,9 @@ function savePending(input:ManagementChange|null){try{if(input)sessionStorage.se
 const rejected=new Set(['MANAGEMENT_CHANGED_REFRESH','MANAGEMENT_SOURCE_CHANGED_REFRESH','MANAGEMENT_ALREADY_ASSIGNED_USE_TRANSFER','MANAGEMENT_ALREADY_ASSIGNED','MANAGEMENT_MANAGER_IS_EXECUTOR','MANAGEMENT_EXECUTOR_IS_MANAGER','MANAGEMENT_ENABLE_WATCH_FIRST','MANAGEMENT_ZONE_NOT_EMPTY','MANAGEMENT_CONVERSATION_UNAVAILABLE','MANAGEMENT_ADOPTION_CHANGED_REFRESH','MANAGEMENT_REQUEST_INVALID','MANAGEMENT_REQUEST_CONFLICT','MANAGEMENT_NAME_INVALID','MANAGEMENT_MANAGER_UNSUPPORTED','MANAGEMENT_ZONE_NOT_FOUND','MANAGEMENT_ACTION_INVALID','MANAGEMENT_MEMBERSHIP_NOT_FOUND','MANAGEMENT_ZONE_LIMIT','MANAGEMENT_MANAGER_CAPACITY','MANAGEMENT_ADOPTION_INVALID','MANAGEMENT_REPORT_INVALID','MANAGEMENT_REPORT_CYCLE','MANAGEMENT_REPORT_SOURCE_UNSUPPORTED']);
 const provider=(row:ManagedConversation)=>threadProviderLabel(row.threadId);
 const folder=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??'';
-const ATTENTION=['ACTION_REQUIRED','WAITING_DECISION','FAILED','INTERRUPTED','INCOMPLETE','UNKNOWN','CANCELLED'];
 /** Presentation emphasis only; never routing or permission authority. */
-export const tierOf=(row:ManagedConversation):Tier=>!row.available?'QUIET':ATTENTION.includes(row.state)?'ATTENTION':['RUNNING','THINKING'].includes(row.state)?'RUNNING':'QUIET';
+import {tierOf,constellation} from './managementPresentation';
+export {tierOf,constellation} from './managementPresentation';
 const awaitingObservation=(row:ManagedConversation|null,now:number)=>Boolean(row?.available&&claimsExecution(row.state)&&observationExpired(row.checkedAt,now));
 const runningMembers=(zone:ManagementZone,now:number)=>zone.managerId?zone.members.filter(({conversation})=>conversation&&tierOf(conversation)==='RUNNING'&&!awaitingObservation(conversation,now)):[];
 const stateLabel=(row:ManagedConversation)=>!row.available?t('暂时无法读取'):['RUNNING','THINKING'].includes(row.state)?t('执行中'):['ACTION_REQUIRED','WAITING_DECISION'].includes(row.state)?t('等你确认'):row.state==='INTERRUPTED'?t('执行中断'):['INCOMPLETE','UNKNOWN'].includes(row.state)?t('执行状态待确认'):['FAILED','CANCELLED'].includes(row.state)?t('需要处理'):['RESULT_READY','COMPLETE'].includes(row.state)?t('本轮已结束'):t('空闲');
@@ -58,20 +57,6 @@ function Avatar({row}:{row:ManagedConversation}){return <ConversationAvatar id={
 function Status({row}:{row:ManagedConversation}){return <span className="mz-status" data-tier={tierOf(row)}><i aria-hidden/>{stateLabel(row)}</span>;}
 
 /** Members ordered by emphasis, then placed on concentric ellipses (positions in %). */
-export function constellation(members:ManagedConversation[],compact=false){
- const rank={ATTENTION:0,RUNNING:1,QUIET:2} as const;
- const sorted=[...members].sort((a,b)=>rank[tierOf(a)]-rank[tierOf(b)]);
- const n=sorted.length,rings=n<=7?1:n<=20?2:3;
- const radii=compact?(rings===1?[[36,36]]:rings===2?[[27,24],[40,44]]:[[22,17],[32,31],[41,45]]):rings===1?[[36,35]]:rings===2?[[25,28],[45,44]]:[[19,20],[33,32],[46,45]];
- const weight=radii.reduce((sum,[x])=>sum+x,0);
- const counts=radii.map(([x])=>Math.round(n*x/weight));
- if(rings>1)counts[0]=Math.max(Math.min(n,5),counts[0]);
- counts[rings-1]+=n-counts.reduce((a,b)=>a+b,0);
- const placed:{row:ManagedConversation;x:number;y:number;ring:number}[]=[];let index=0;
- counts.forEach((count,ring)=>{const [rx,ry]=radii[ring];const offset=-Math.PI/2+(ring%2?Math.PI/Math.max(count,1):Math.PI/Math.max(count,1)/2);for(let i=0;i<count&&index<n;i++,index++){const angle=offset+i*2*Math.PI/count;placed.push({row:sorted[index],x:50+rx*Math.cos(angle),y:50+ry*Math.sin(angle),ring});}});
- return {placed,rings,orbits:radii.filter((_,ring)=>counts[ring]>0)};
-}
-
 function Graph({zone,view,narrow,focus,onFocus,onAdd,disabled,checking}:{checking:boolean;zone:ManagementZone;view:ZoneView;narrow:boolean;focus:Focus|null;onFocus:(f:Focus)=>void;onAdd:()=>void;disabled:boolean}){
  const members=zone.members.map(m=>m.conversation).filter((row):row is ManagedConversation=>Boolean(row));
  const managerButton=(compact=false)=>zone.manager?<button type="button" className="mz-manager" data-compact={compact||undefined} aria-pressed={focus?.threadId===zone.manager.threadId} title={zone.manager.label} onClick={()=>onFocus({zoneId:zone.id,threadId:zone.manager!.threadId,role:'MANAGER'})}><Avatar row={zone.manager}/><span><small>{t('管理对话')} · {provider(zone.manager)}</small><strong>{zone.manager.label}</strong><Status row={zone.manager}/></span></button>:<div className="mz-manager mz-manager-empty"><p>{t('还没有管理对话')}</p></div>;

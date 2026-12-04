@@ -1,4 +1,6 @@
 import {expect,it} from 'vitest';
+import presentation from '../../../clients/ios/native/AGPresentation.m?raw';
+import rich from '../../../clients/ios/native/AGRichContent.m?raw';
 import core from '../../../clients/ios/native/AGCore.m?raw';
 import chat from '../../../clients/ios/native/AGChat.m?raw';
 import workbench from '../../../clients/ios/native/AGWorkbench.m?raw';
@@ -24,14 +26,14 @@ it('keeps management actions aligned with the real CAS owner protocol',()=>{
  expect(settings).toContain('@"fromRevision"');expect(settings).toContain('@"generation"');
 });
 it('packages the native entry in dependency order rather than a web workbench root',()=>{
- const paths=['AGCore','AGChat','AGBoardContent','AGWorkbench','AGSettings'];let previous=-1;
+ const paths=['AGCore','AGPresentation','AGRichContent','AGChat','AGBoardContent','AGWorkbench','AGSettings'];let previous=-1;
  for(const path of paths){const index=entry.indexOf(`#import "native/${path}.m"`);expect(index).toBeGreaterThan(previous);previous=index;}
  expect(entry).toMatch(/rootViewController\s*=\s*AGNativeRoot\(\)/);
  expect(settings).toContain('[AGTabs new]');
 });
 it('has English copy for every marked native UI literal and preserves format arguments',()=>{
  const dictionary=english as Record<string,string>;let count=0;
- for(const source of [core,chat,workbench,settings,document,entry]){
+ for(const source of [core,presentation,rich,chat,workbench,settings,document,entry]){
   for(const match of source.matchAll(/AGT\(\s*((?:@"(?:[^"\\]|\\.)*"\s*)+)\)/g)){
    const key=[...match[1].matchAll(/@("(?:[^"\\]|\\.)*")/g)].map(m=>JSON.parse(m[1])).join('');
    if(!/[\u3400-\u9fff]/.test(key))continue;count++;

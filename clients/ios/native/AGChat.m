@@ -20,6 +20,17 @@ static void AGOpenChild(AGChat *, NSDictionary *);
 @property UIView *composerBar;
 @property UIButton *sendButton;
 @property BOOL refreshing;
+@property NSMutableSet *attemptIDs;
+@property UILabel *composerPlaceholder;
+@property UILabel *identityModel;
+@property UILabel *identityTitle;
+@property UILabel *identityState;
+@property UIImageView *identityAvatar;
+@property UISegmentedControl *followup;
+@property UIButton *requestsButton;
+@property BOOL openedInitialChild;
+@property BOOL olderPagesLoaded;
+@property NSUInteger scrollEpoch;
 @property BOOL readReady;
 - (void)openFile:(NSString *)source documents:(NSArray *)parents;
 @end
@@ -41,8 +52,13 @@ static void AGOpenChild(AGChat *, NSDictionary *);
 - (NSString *)pendingKey {
   return [self localScope:[@"pending:" stringByAppendingString:[self thread]]];
 }
+- (instancetype)init {
+  return [super initWithStyle:UITableViewStylePlain];
+}
 - (void)viewDidLoad {
   [super viewDidLoad];
+  self.tableView.backgroundColor = AGSurface();
+  self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
   self.title = AGString(self.watch[@"label"]);
   self.messages = [NSMutableArray array];
   self.attachments = [AGArray([NSUserDefaults.standardUserDefaults
@@ -51,10 +67,13 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                 stringByAppendingString:self.thread]]])
       mutableCopy];
   self.mode = @"AUTO";
+  self.attemptIDs = [NSMutableSet set];
   self.interval = 5;
   self.hidesBottomBarWhenPushed = YES;
   self.pendingID =
       [NSUserDefaults.standardUserDefaults stringForKey:[self pendingKey]];
+  if (self.pendingID)
+    [self.attemptIDs addObject:self.pendingID];
   self.navigationItem.largeTitleDisplayMode =
       UINavigationItemLargeTitleDisplayModeNever;
   self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
@@ -62,60 +81,125 @@ static void AGOpenChild(AGChat *, NSDictionary *);
               style:UIBarButtonItemStylePlain
              target:self
              action:@selector(options)];
-  self.composerBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 64)];
-  self.composerBar.backgroundColor = UIColor.secondarySystemBackgroundColor;
+  self.composerBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 140)];
+  self.composerBar.backgroundColor = AGSurface();
   self.composerBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-  UIButton *plus = [UIButton buttonWithType:UIButtonTypeSystem];
-  [plus setImage:[UIImage systemImageNamed:@"plus"]
-        forState:UIControlStateNormal];
-  [plus addTarget:self
-                action:@selector(addAttachment)
-      forControlEvents:UIControlEventTouchUpInside];
-  plus.accessibilityLabel = AGT(@"添加附件");
   self.composer = [UITextView new];
   self.composer.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   self.composer.adjustsFontForContentSizeCategory = YES;
   self.composer.delegate = self;
-  self.composer.layer.cornerRadius = 12;
-  self.composer.backgroundColor = UIColor.systemBackgroundColor;
+  self.composer.layer.cornerRadius = 14;
+  self.composer.backgroundColor = UIColor.secondarySystemBackgroundColor;
+  self.composer.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12);
   self.composer.accessibilityLabel = AGT(@"消息内容");
   self.composer.text =
       [NSUserDefaults.standardUserDefaults stringForKey:[self draftKey]];
+  self.composerPlaceholder = AGLabelView(UIFontTextStyleBody, 1);
+  self.composerPlaceholder.text =
+      [NSString stringWithFormat:AGT(@"回复 %@"), self.title];
+  self.composerPlaceholder.textColor = UIColor.placeholderTextColor;
+  [self.composer addSubview:self.composerPlaceholder];
+  self.composerPlaceholder.translatesAutoresizingMaskIntoConstraints = NO;
+  [NSLayoutConstraint activateConstraints:@[
+    [self.composerPlaceholder.leadingAnchor
+        constraintEqualToAnchor:self.composer.leadingAnchor
+                       constant:16],
+    [self.composerPlaceholder.topAnchor
+        constraintEqualToAnchor:self.composer.topAnchor
+                       constant:12],
+    [self.composerPlaceholder.widthAnchor
+        constraintLessThanOrEqualToAnchor:self.composer.widthAnchor
+                                 constant:-32]
+  ]];
+  UIButton *plus = [UIButton buttonWithType:UIButtonTypeSystem];
+  [plus setImage:[UIImage systemImageNamed:@"plus"]
+        forState:UIControlStateNormal];
+  plus.accessibilityLabel = AGT(@"添加附件");
+  [plus addTarget:self
+                action:@selector(addAttachment)
+      forControlEvents:UIControlEventTouchUpInside];
+  self.requestsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+  [self.requestsButton setImage:[UIImage systemImageNamed:@"checkmark.shield"]
+                       forState:UIControlStateNormal];
+  self.requestsButton.accessibilityLabel = AGT(@"权限与执行请求");
+  [self.requestsButton addTarget:self
+                          action:@selector(permissions)
+                forControlEvents:UIControlEventTouchUpInside];
+  self.followup = [[UISegmentedControl alloc]
+      initWithItems:@[ AGT(@"引导"), AGT(@"排队") ]];
+  self.followup.selectedSegmentIndex = 0;
+  [self.followup addTarget:self
+                    action:@selector(changeFollowup)
+          forControlEvents:UIControlEventValueChanged];
+  UIButton *options = [UIButton buttonWithType:UIButtonTypeSystem];
+  [options setImage:[UIImage systemImageNamed:@"slider.horizontal.3"]
+           forState:UIControlStateNormal];
+  options.accessibilityLabel = AGT(@"对话选项");
+  [options addTarget:self
+                action:@selector(options)
+      forControlEvents:UIControlEventTouchUpInside];
   self.sendButton = [UIButton buttonWithType:UIButtonTypeSystem];
   [self.sendButton setImage:[UIImage systemImageNamed:@"arrow.up.circle.fill"]
                    forState:UIControlStateNormal];
   self.sendButton.accessibilityLabel = AGT(@"发送消息");
   [self.sendButton addTarget:self
-                      action:@selector(send)
+                      action:@selector(sendOrStop)
             forControlEvents:UIControlEventTouchUpInside];
-  for (UIView *v in @[ plus, self.composer, self.sendButton ]) {
+  UIView *space = [UIView new];
+  [space setContentHuggingPriority:1 forAxis:UILayoutConstraintAxisHorizontal];
+  UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:@[
+    plus, self.requestsButton, self.followup, space, options, self.sendButton
+  ]];
+  tools.spacing = 4;
+  tools.alignment = UIStackViewAlignmentCenter;
+  for (UIView *v in @[ plus, self.requestsButton, options, self.sendButton ])
+    [v.widthAnchor constraintEqualToConstant:44].active = YES;
+  for (UIView *v in @[ self.composer, tools ]) {
     v.translatesAutoresizingMaskIntoConstraints = NO;
     [self.composerBar addSubview:v];
   }
   [NSLayoutConstraint activateConstraints:@[
-    [plus.leadingAnchor constraintEqualToAnchor:self.composerBar.leadingAnchor
-                                       constant:8],
-    [plus.widthAnchor constraintEqualToConstant:44],
-    [plus.heightAnchor constraintEqualToConstant:44],
-    [plus.centerYAnchor constraintEqualToAnchor:self.composerBar.centerYAnchor],
-    [self.composer.leadingAnchor constraintEqualToAnchor:plus.trailingAnchor
-                                                constant:4],
+    [self.composer.leadingAnchor
+        constraintEqualToAnchor:self.composerBar.leadingAnchor
+                       constant:12],
+    [self.composer.trailingAnchor
+        constraintEqualToAnchor:self.composerBar.trailingAnchor
+                       constant:-12],
     [self.composer.topAnchor constraintEqualToAnchor:self.composerBar.topAnchor
                                             constant:8],
-    [self.composer.bottomAnchor
-        constraintEqualToAnchor:self.composerBar.bottomAnchor
-                       constant:-8],
-    [self.composer.trailingAnchor
-        constraintEqualToAnchor:self.sendButton.leadingAnchor
-                       constant:-4],
-    [self.sendButton.widthAnchor constraintEqualToConstant:44],
-    [self.sendButton.heightAnchor constraintEqualToConstant:44],
-    [self.sendButton.trailingAnchor
+    [self.composer.bottomAnchor constraintEqualToAnchor:tools.topAnchor
+                                               constant:-4],
+    [tools.leadingAnchor constraintEqualToAnchor:self.composerBar.leadingAnchor
+                                        constant:8],
+    [tools.trailingAnchor
         constraintEqualToAnchor:self.composerBar.trailingAnchor
                        constant:-8],
-    [self.sendButton.centerYAnchor
-        constraintEqualToAnchor:self.composerBar.centerYAnchor]
+    [tools.bottomAnchor
+        constraintEqualToAnchor:self.composerBar.safeAreaLayoutGuide
+                                    .bottomAnchor
+                       constant:-4],
+    [tools.heightAnchor constraintEqualToConstant:44]
   ]];
+  self.identityAvatar = [UIImageView new];
+  self.identityAvatar.contentMode = UIViewContentModeScaleAspectFit;
+  self.identityModel = AGLabelView(UIFontTextStyleCaption2, 1);
+  self.identityModel.textColor = UIColor.secondaryLabelColor;
+  UILabel *name = AGLabelView(UIFontTextStyleSubheadline, 1);
+  name.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+  name.text = self.title;
+  self.identityTitle = name;
+  UIStackView *identity = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ name, self.identityModel ]];
+  identity.axis = UILayoutConstraintAxisVertical;
+  identity.spacing = 2;
+  UIStackView *title = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ self.identityAvatar, identity ]];
+  title.spacing = 8;
+  title.alignment = UIStackViewAlignmentCenter;
+  [self.identityAvatar.widthAnchor constraintEqualToConstant:32].active = YES;
+  [self.identityAvatar.heightAnchor constraintEqualToConstant:32].active = YES;
+  self.navigationItem.titleView = title;
+  self.composerPlaceholder.hidden = self.composer.text.length > 0;
   self.tableView.keyboardDismissMode =
       UIScrollViewKeyboardDismissModeInteractive;
 }
@@ -137,6 +221,8 @@ static void AGOpenChild(AGChat *, NSDictionary *);
 }
 - (void)textViewDidChange:(UITextView *)textView {
   [self saveDraft];
+  self.composerPlaceholder.hidden = self.composer.text.length > 0;
+  [self updateComposer];
 }
 - (void)saveDraft {
   [NSUserDefaults.standardUserDefaults setObject:self.composer.text ?: @""
@@ -188,6 +274,8 @@ static void AGOpenChild(AGChat *, NSDictionary *);
           return;
         }
         self.state = state;
+        self.title = AGString(watch[@"label"]);
+        self.identityTitle.text = self.title;
         self.readReady = YES;
         BOOL changed = ![self.historyRevision isEqual:[self revision:state]];
         if (changed || !self.messages.count) {
@@ -208,6 +296,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                        (unsigned long)AGString(s[@"text"]).hash];
 }
 - (void)loadHistory:(BOOL)older {
+  NSUInteger scrollEpoch = self.scrollEpoch;
   CGFloat oldHeight = self.tableView.contentSize.height;
   CGPoint oldOffset = self.tableView.contentOffset;
   BOOL nearBottom =
@@ -237,14 +326,18 @@ static void AGOpenChild(AGChat *, NSDictionary *);
           return;
         }
         self.messages = [merged mutableCopy];
-        self.cursor = AGValue(AGDict(value)[@"nextCursor"]);
+        if (older)
+          self.olderPagesLoaded = YES;
+        if (older || !self.olderPagesLoaded)
+          self.cursor = AGValue(AGDict(value)[@"nextCursor"]);
         [self buildRows];
         [self.tableView layoutIfNeeded];
-        if (older)
+        if (older && scrollEpoch == self.scrollEpoch)
           self.tableView.contentOffset = CGPointMake(
               oldOffset.x,
               oldOffset.y + self.tableView.contentSize.height - oldHeight);
-        else if ((first || nearBottom) && self.rows.count)
+        else if ((first || nearBottom) && self.rows.count &&
+                 scrollEpoch == self.scrollEpoch)
           [self.tableView
               scrollToRowAtIndexPath:[NSIndexPath
                                          indexPathForRow:self.rows.count - 1
@@ -252,6 +345,9 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                     atScrollPosition:UITableViewScrollPositionBottom
                             animated:NO];
       }];
+}
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scroll {
+  self.scrollEpoch++;
 }
 - (void)reconcile {
   NSString *identity = self.pendingID;
@@ -285,36 +381,69 @@ static void AGOpenChild(AGChat *, NSDictionary *);
       ![state[@"externalBusy"] boolValue] && !AGValue(state[@"ownedTurnId"]) &&
       !phase)
     activity = AGT(@"执行状态待核对");
-  self.statusText = [NSString
-      stringWithFormat:@"%@%@%@", activity, phase ? @" · " : @"", phase ?: @""];
+  self.statusText =
+      [NSString stringWithFormat:@"%@ · %@\n%@%@%@",
+                                 AGString(AGDict(state[@"watch"])[@"cwd"])
+                                     .lastPathComponent,
+                                 AGString(state[@"host"]), activity,
+                                 phase ? @" · " : @"", phase ?: @""];
   NSMutableArray *rows = [NSMutableArray array];
   if (self.cursor)
     [rows addObject:AGRow(AGT(@"加载更早消息"), AGT(@"保留当前对话位置"), ^{
             [self loadHistory:YES];
           })];
   NSArray *all =
-      AGReduce(@"mergeHistory",
-               @[ self.messages ?: @[], AGArray(state[@"publicMessages"]) ])
-          ?: self.messages;
+      AGReduce(
+          @"nativeTimeline",
+          @[ state, self.messages ?: @[], self.attemptIDs.allObjects ?: @[] ])
+          ?: @[];
   for (NSDictionary *m in all) {
-    NSString *role = @{
-      @"user" : AGT(@"你"),
-      @"assistant" : AGT(@"助手"),
-      @"tool" : AGT(@"工具")
-    }[AGString(m[@"role"])]
-                         ?: AGT(@"消息");
-    NSString *text = AGString(m[@"text"]);
-    if (!text.length)
+    NSString *text = AGString(m[@"displayText"]);
+    if ([m[@"kind"] isEqual:@"TOOL"] || [m[@"kind"] isEqual:@"COLLABORATION"]) {
+      [rows addObject:AGRow([m[@"kind"] isEqual:@"TOOL"] ? AGT(@"工具输出")
+                                                         : AGT(@"内部协作消息"),
+                            AGExcerpt(text), ^{
+                              [self readMessage:m];
+                            })];
       continue;
-    [rows addObject:AGRow(role, AGExcerpt(text), ^{
-            [self readMessage:m];
-          })];
+    }
+    NSDictionary *receipt = AGDict(m[@"receipt"]);
+    NSArray *blocks = AGReduce(@"nativeMessageBlocks", @[ text ]);
+    for (NSDictionary *block in blocks) {
+      [self prepareMediaScope:m];
+      NSMutableDictionary *visual = [@{
+        @"type" : [block[@"type"] isEqual:@"text"] ? @"message"
+                                                   : block[@"type"],
+        @"role" : AGString(m[@"role"]),
+        @"text" : AGString(block[@"text"]),
+        @"timestamp" : m[@"timestamp"] ?: @0,
+        @"delivery" : receipt.count ? AGState(receipt[@"status"]) : @"",
+        @"message" : m,
+        @"scope" : self.mediaScope ?: @{}
+      } mutableCopy];
+      for (NSString *key in @[ @"cells", @"source", @"alt" ])
+        if (block[key])
+          visual[key] = block[key];
+      [rows addObject:AGVisualRow(AGRow(@"", @"",
+                                        ^{
+                                          [self messageActions:m];
+                                        }),
+                                  visual)];
+    }
+    if (AGString(m[@"attachmentText"]).length ||
+        AGArray(AGDict(receipt[@"options"])[@"attachments"]).count) {
+      [rows addObject:AGRow(AGT(@"附件"), @"", ^{
+              NSDictionary *attachment = @{
+                @"text" : AGString(m[@"attachmentText"]).length
+                    ? m[@"attachmentText"]
+                    : m[@"text"],
+                @"id" : m[@"id"] ?: @"",
+                @"turnId" : m[@"turnId"] ?: @""
+              };
+              [self readMessage:attachment];
+            })];
+    }
   }
-  if (!all.count && AGString(snapshot[@"text"]).length)
-    [rows addObject:AGRow(AGT(@"最新公开回复"),
-                          AGExcerpt(AGString(snapshot[@"text"])), ^{
-                            [self readMessage:@{@"text" : snapshot[@"text"]}];
-                          })];
   for (NSDictionary *r in AGArray(state[@"requests"]))
     if (![r[@"responseSent"] boolValue])
       [rows addObject:AGRow(AGT(@"需要你确认或回答"), AGString(r[@"reason"]), ^{
@@ -331,14 +460,6 @@ static void AGOpenChild(AGChat *, NSDictionary *);
       [rows addObject:AGRow(AGT(@"Claude 提问或权限"), AGString(r[@"kind"]), ^{
               [self claudeAnswer:r];
             })];
-  for (NSDictionary *r in AGArray(state[@"replies"]))
-    if ([@[ @"QUEUED", @"SENDING", @"UNKNOWN" ]
-            containsObject:AGString(r[@"status"])])
-      [rows addObject:AGRow([AGT(@"发送记录 · ")
-                                stringByAppendingString:AGState(r[@"status"])],
-                            AGExcerpt(AGString(r[@"text"])), ^{
-                              [self receipt:r];
-                            })];
   if (self.pendingID.length)
     [rows addObject:AGRow(AGT(@"上一条发送尚未确认"),
                           AGT(@"仅核对原回执，不会自动重发。"), ^{
@@ -359,17 +480,176 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   self.sendButton.enabled =
       self.readReady && !self.loading && !self.pendingID.length && !uncertain &&
       (!state[@"inputReady"] || [state[@"inputReady"] boolValue]);
+  [self updateComposer];
+  NSDictionary *identity =
+      AGDict(AGReduce(@"nativeChatIdentity", @[ state ]).firstObject);
+  self.identityAvatar.image = AGAvatar(identity[@"avatar"]);
+  self.identityModel.text =
+      [NSString stringWithFormat:@"%@ · %@", AGProvider(self.thread),
+                                 AGString(identity[@"model"])];
   [self render];
+  if (!self.openedInitialChild &&
+      AGDict(self.watch[@"nativeInitialChild"]).count) {
+    self.openedInitialChild = YES;
+    AGOpenChild(self, self.watch[@"nativeInitialChild"]);
+  }
 }
 - (UITableViewCell *)tableView:(UITableView *)t
          cellForRowAtIndexPath:(NSIndexPath *)p {
+  NSDictionary *row = self.rows[p.row], *v = AGDict(row[@"visual"]);
+  __weak AGChat *weak = self;
+  void (^openLink)(NSString *) = ^(NSString *path) {
+    AGChat *page = weak;
+    [page prepareMediaScope:AGDict(v[@"message"])];
+    [page openFile:path documents:@[]];
+  };
+  if ([v[@"type"] isEqual:@"table"]) {
+    AGTableCell *cell =
+        [t dequeueReusableCellWithIdentifier:@"richTable"]
+            ?: [[AGTableCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                  reuseIdentifier:@"richTable"];
+    [cell apply:v];
+    cell.link = openLink;
+    return cell;
+  }
+  if ([v[@"type"] isEqual:@"image"]) {
+    AGInlineImageCell *cell =
+        [t dequeueReusableCellWithIdentifier:@"inlineImage"]
+            ?: [[AGInlineImageCell alloc]
+                     initWithStyle:UITableViewCellStyleDefault
+                   reuseIdentifier:@"inlineImage"];
+    [cell apply:v];
+    cell.open = ^{
+      openLink(AGString(v[@"source"]));
+    };
+    return cell;
+  }
+  if ([v[@"type"] isEqual:@"message"]) {
+    AGMessageCell *cell =
+        [t dequeueReusableCellWithIdentifier:@"message"]
+            ?: [[AGMessageCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                    reuseIdentifier:@"message"];
+    [cell apply:row];
+    cell.open = ^{
+      [weak messageActions:AGDict(v[@"message"])];
+    };
+    cell.link = openLink;
+    return cell;
+  }
   UITableViewCell *c = [super tableView:t cellForRowAtIndexPath:p];
+  c.backgroundColor = AGSurface();
   c.detailTextLabel.numberOfLines = 0;
-  c.detailTextLabel.attributedText =
-      AGMarkdown(AGString(self.rows[p.row][@"subtitle"]));
   return c;
 }
-- (void)readMessage:(NSDictionary *)message {
+- (void)changeFollowup {
+  self.mode = self.followup.selectedSegmentIndex == 1 ? @"QUEUE" : @"STEER";
+}
+- (void)updateComposer {
+  BOOL busy = [self.state[@"externalBusy"] boolValue] ||
+              AGValue(self.state[@"ownedTurnId"]);
+  BOOL claude = [self.thread hasPrefix:@"claude_code:"],
+       agy = [self.thread hasPrefix:@"antigravity:"];
+  self.followup.hidden = !busy || claude;
+  [self.followup setEnabled:!agy &&
+                            AGValue(self.state[@"controllableTurnId"]) != nil
+          forSegmentAtIndex:0];
+  if ([self.mode isEqual:@"AUTO"]) {
+    self.followup.selectedSegmentIndex = agy ? 1 : 0;
+  } else
+    self.followup.selectedSegmentIndex = [self.mode isEqual:@"QUEUE"] ? 1 : 0;
+  BOOL stop =
+      !self.composer.text.length && AGValue(self.state[@"controllableTurnId"]);
+  [self.sendButton
+      setImage:[UIImage systemImageNamed:stop ? @"stop.circle.fill"
+                                              : @"arrow.up.circle.fill"]
+      forState:UIControlStateNormal];
+  self.sendButton.accessibilityLabel =
+      stop ? AGT(@"停止本次执行") : AGT(@"发送消息");
+  self.composerPlaceholder.hidden = self.composer.text.length > 0;
+  CGFloat textHeight = MIN(
+      152,
+      MAX(68, [self.composer
+                  sizeThatFits:CGSizeMake(
+                                   MAX(100, self.view.bounds.size.width - 24),
+                                   CGFLOAT_MAX)]
+                  .height));
+  CGFloat height = textHeight + 56 + self.composerBar.safeAreaInsets.bottom;
+  if (fabs(self.composerBar.frame.size.height - height) > 1) {
+    CGRect frame = self.composerBar.frame;
+    frame.size.height = height;
+    self.composerBar.frame = frame;
+    [self reloadInputViews];
+  }
+}
+- (void)sendOrStop {
+  NSString *turn = AGString(self.state[@"controllableTurnId"]);
+  if (!self.composer.text.length && turn.length) {
+    AGConfirm(self, AGT(@"停止当前一轮？"), AGT(@"不会重发或复制任务。"), ^{
+      [self command:@"STOP"
+               extra:@{@"turnId" : turn}
+          completion:^(id x, NSError *e) {
+            if (e)
+              AGAlert(self, AGT(@"停止尚未确认"), e.localizedDescription);
+            [self reload];
+          }];
+    });
+  } else
+    [self send];
+}
+- (void)permissions {
+  AGList *page = [AGList new];
+  page.title = AGT(@"权限与执行请求");
+  page.interval = 0;
+  NSMutableArray *rows = [NSMutableArray array];
+  for (NSDictionary *r in AGArray(self.state[@"requests"]))
+    if (![r[@"responseSent"] boolValue])
+      [rows addObject:AGRow(AGString(r[@"reason"]), AGString(r[@"kind"]), ^{
+              [self answer:r asynchronous:NO];
+            })];
+  for (NSDictionary *r in AGArray(self.state[@"asyncQuestions"]))
+    if (![r[@"responseSent"] boolValue])
+      [rows addObject:AGRow(AGT(@"助手提问"), AGString(r[@"reason"]), ^{
+              [self answer:r asynchronous:YES];
+            })];
+  for (NSDictionary *r in AGArray(self.state[@"ownerRequests"]))
+    if ([r[@"status"] isEqual:@"OPEN"] || [r[@"status"] isEqual:@"PENDING"])
+      [rows addObject:AGRow(AGT(@"Claude 提问或权限"), AGString(r[@"kind"]), ^{
+              [self claudeAnswer:r];
+            })];
+  page.rows = rows;
+  page.statusText = rows.count ? nil : AGT(@"目前没有待确认的执行请求。");
+  [self push:page];
+}
+- (void)messageActions:(NSDictionary *)message {
+  UIAlertController *menu = [UIAlertController
+      alertControllerWithTitle:AGT(@"消息操作")
+                       message:nil
+                preferredStyle:UIAlertControllerStyleActionSheet];
+  [menu
+      addAction:[UIAlertAction actionWithTitle:AGT(@"复制原文")
+                                         style:UIAlertActionStyleDefault
+                                       handler:^(id a) {
+                                         UIPasteboard.generalPasteboard.string =
+                                             AGString(message[@"text"]);
+                                       }]];
+  [menu addAction:[UIAlertAction actionWithTitle:AGT(@"阅读")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(id a) {
+                                           [self readMessage:message];
+                                         }]];
+  if (AGDict(message[@"receipt"]).count)
+    [menu addAction:[UIAlertAction actionWithTitle:AGT(@"发送记录")
+                                             style:UIAlertActionStyleDefault
+                                           handler:^(id a) {
+                                             [self receipt:message[@"receipt"]];
+                                           }]];
+  [menu addAction:[UIAlertAction actionWithTitle:AGT(@"取消")
+                                           style:UIAlertActionStyleCancel
+                                         handler:nil]];
+  menu.popoverPresentationController.sourceView = self.view;
+  [self presentViewController:menu animated:YES completion:nil];
+}
+- (void)prepareMediaScope:(NSDictionary *)message {
   NSMutableDictionary *scope =
       [@{@"kind" : @"WATCH", @"threadId" : self.thread} mutableCopy];
   if (AGValue(message[@"turnId"]))
@@ -377,10 +657,16 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   if (AGValue(message[@"id"]))
     scope[@"itemId"] = AGValue(message[@"nativeMessageId"]) ?: message[@"id"];
   self.mediaScope = scope;
-  AGReader *r = [AGReader new];
+}
+- (void)readMessage:(NSDictionary *)message {
+  [self prepareMediaScope:message];
+  AGDocumentReader *r = [AGDocumentReader new];
   r.title = AGT(@"消息");
   r.content = AGString(message[@"text"]);
+  r.scope = self.mediaScope;
+  NSDictionary *scope = r.scope;
   r.link = ^(NSString *path) {
+    self.mediaScope = scope;
     [self openFile:path documents:@[]];
   };
   [self push:r];
@@ -407,6 +693,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   BOOL inheritModel = claude || agy || [self.thread hasPrefix:@"pi:"] ||
                       [mode isEqual:@"STEER"];
   NSString *id_ = AGID();
+  [self.attemptIDs addObject:id_];
   NSDictionary *watch = AGDict(self.state[@"watch"]);
   id expected = [self.thread hasPrefix:@"antigravity:"]
                     ? (id)NSNull.null
@@ -515,8 +802,14 @@ static void AGOpenChild(AGChat *, NSDictionary *);
       [choices
           addObject:AGOption(
                         AGString(o[@"label"]),
-                        AGString(o[@"label"]))]; // Free text always remains
-                                                 // possible through the editor.
+                        [NSString
+                            stringWithFormat:
+                                @"%@\n%@", AGString(o[@"label"]),
+                                AGString(
+                                    o[@"description"])])]; // Free text always
+                                                           // remains possible
+                                                           // through the
+                                                           // editor.
     [choices addObject:AGOption(@"__ag_freeform__", AGT(@"填写其他回答"))];
     NSMutableDictionary *field = [AGField(
         AGString(q[@"id"]), AGString(q[@"label"]),
@@ -806,11 +1099,21 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                         AGT(@"查看 Claude 子任务与跨助手子任务。"), ^{
                           [self children:p];
                         })];
-  [rows addObject:AGRow(AGT(@"暂停此对话监听"), AGT(@"不停止原生任务。"), ^{
-          [p mutate:@"/codex-watches"
-                    body:@{@"action" : @"PAUSE", @"threadId" : self.thread}
-              completion:nil];
-        })];
+  [rows addObject:AGRow([AGDict(self.state[@"watch"])[@"enabled"] boolValue]
+                            ? AGT(@"暂停此对话监听")
+                            : AGT(@"恢复监听"),
+                        AGT(@"不停止原生任务。"), ^{
+                          [p mutate:@"/codex-watches"
+                                    body:@{
+                                      @"action" : [AGDict(
+                                          self.state[@"watch"])[@"enabled"]
+                                          boolValue]
+                                          ? @"PAUSE"
+                                          : @"ENABLE",
+                                      @"threadId" : self.thread
+                                    }
+                              completion:nil];
+                        })];
   p.rows = rows;
   [self push:p];
 }
@@ -1113,11 +1416,16 @@ static void AGOpenChild(AGChat *, NSDictionary *);
         NSString *text = [[NSString alloc] initWithData:data
                                                encoding:NSUTF8StringEncoding];
         if (text) {
-          AGReader *r = [AGReader new];
+          AGDocumentReader *r = [AGDocumentReader new];
           r.title = AGString(v[@"filename"]);
           r.content = text;
+          r.scope = self.mediaScope;
+          r.documents = [parents arrayByAddingObject:source];
+          NSDictionary *scope = r.scope;
+          NSArray *documents = r.documents;
           r.link = ^(NSString *path) {
-            [self openFile:path documents:[parents arrayByAddingObject:source]];
+            self.mediaScope = scope;
+            [self openFile:path documents:documents];
           };
           [self.navigationController pushViewController:r animated:YES];
         } else {
@@ -1164,8 +1472,13 @@ static void AGOpenChat(UIViewController *vc, NSDictionary *watch) {
 @property NSArray *requests;
 @end
 @implementation AGChildReader
+- (instancetype)init {
+  return [super initWithStyle:UITableViewStylePlain];
+}
 - (void)viewDidLoad {
   [super viewDidLoad];
+  self.tableView.backgroundColor = AGSurface();
+  self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
   self.messages = [NSMutableArray array];
   self.interval = 5;
 }

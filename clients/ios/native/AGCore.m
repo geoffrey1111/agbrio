@@ -56,6 +56,7 @@ static NSString *AGT(NSString *source) {
 }
 
 typedef void (^AGDone)(id value, NSError *error);
+static UITableViewCell *AGDecoratedCell(UITableView *, NSDictionary *);
 // Pure data reduction shared with the tested PWA. This context has no DOM,
 // network, credentials, or exported native objects. All presentation is UIKit.
 static NSArray *AGReduce(NSString *name, NSArray *arguments) {
@@ -69,8 +70,19 @@ static NSArray *AGReduce(NSString *name, NSArray *arguments) {
                                                       withExtension:@"js"]
                        encoding:NSUTF8StringEncoding
                           error:nil];
+    context[@"navigator"] =
+        @{@"languages" : @[ @"zh-CN" ],
+          @"language" : @"zh-CN"};
     [context evaluateScript:source];
   });
+  NSString *pref =
+      [NSUserDefaults.standardUserDefaults stringForKey:@"AGUILanguage"]
+          ?: @"SYSTEM";
+  NSString *lang =
+      [pref isEqual:@"SYSTEM"] ? NSLocale.preferredLanguages.firstObject : pref;
+  context[@"navigator"] =
+      @{@"languages" : @[ lang ?: @"en" ],
+        @"language" : lang ?: @"en"};
   context.exception = nil;
   JSValue *value = [context[@"AGTimeline"][name] callWithArguments:arguments];
   return context.exception ? nil : [value toArray];
@@ -79,6 +91,7 @@ static void AGOpenChat(UIViewController *, NSDictionary *);
 static void AGOpenZones(UIViewController *);
 static void AGOpenCreation(UIViewController *);
 static void AGOpenPatrol(UIViewController *);
+static void AGOpenNotificationLog(UIViewController *);
 static void AGOpenBridge(UIViewController *, NSDictionary *);
 static UIViewController *AGNativeRoot(void);
 static BOOL AGNativeShortcut(UIViewController *, NSString *);
@@ -116,6 +129,11 @@ static NSString *AGState(id x) {
   return @{
     @"RUNNING" : AGT(@"执行中"),
     @"RESULT_READY" : AGT(@"结果已到达"),
+    @"THINKING" : AGT(@"执行中"),
+    @"COMPLETE" : AGT(@"本轮已结束"),
+    @"TURN_ENDED" : AGT(@"本轮已结束"),
+    @"WAITING_DECISION" : AGT(@"等你确认"),
+    @"WAITING_REPLY" : AGT(@"等你回答"),
     @"RESULT_PENDING" : AGT(@"正在读取结果"),
     @"IDLE" : AGT(@"空闲"),
     @"ACTION_REQUIRED" : AGT(@"需要你处理"),
@@ -136,6 +154,21 @@ static NSString *AGState(id x) {
              ?: s;
 }
 static NSAttributedString *AGMarkdown(NSString *text) {
+  static NSCache *rendered;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    rendered = [NSCache new];
+    rendered.countLimit = 48;
+    rendered.totalCostLimit = 8 * 1024 * 1024;
+  });
+  NSString *cacheKey =
+      [NSString stringWithFormat:@"%@: %@",
+                                 UIApplication.sharedApplication
+                                     .preferredContentSizeCategory,
+                                 text ?: @""];
+  NSAttributedString *cached = [rendered objectForKey:cacheKey];
+  if (cached)
+    return cached;
   UIFont *body = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
   NSMutableAttributedString *result = [NSMutableAttributedString new];
   BOOL code = NO;
@@ -228,6 +261,8 @@ static NSAttributedString *AGMarkdown(NSString *text) {
                                                attributes:attrs]];
     }
   }
+  if (text.length < 200000)
+    [rendered setObject:result forKey:cacheKey cost:result.length * 16];
   return result;
 }
 static void AGAlert(UIViewController *vc, NSString *title, NSString *message) {
@@ -514,9 +549,38 @@ static NSDictionary *AGRow(NSString *title, NSString *subtitle,
     r[@"action"] = [action copy];
   return r;
 }
+// Compare what is painted, not observation clocks or callback identities.
+// This preserves selection/scroll and avoids re-laying out messages every poll.
+static NSDictionary *AGVisualSignature(NSDictionary *visual) {
+  NSMutableDictionary *signature = [NSMutableDictionary dictionary];
+  for (NSString *key in @[
+         @"type",      @"key",       @"role",       @"text",      @"preview",
+         @"state",     @"tone",      @"model",      @"source",    @"at",
+         @"timestamp", @"avatar",    @"avatarKind", @"newResult", @"unread",
+         @"delivery",  @"enabled",   @"group",      @"cells",     @"alt",
+         @"scope",     @"documents", @"nodes",      @"meter"
+       ])
+    if (visual[key])
+      signature[key] = visual[key];
+  NSDictionary *message = AGDict(visual[@"message"]);
+  NSMutableDictionary *identity = [NSMutableDictionary dictionary];
+  for (NSString *key in
+       @[ @"id", @"turnId", @"nativeMessageId", @"revision", @"text" ])
+    if (message[key])
+      identity[key] = message[key];
+  if (identity.count)
+    signature[@"message"] = identity;
+  if ([visual[@"at"] doubleValue] > 0 || [visual[@"timestamp"] doubleValue] > 0)
+    signature[@"minute"] =
+        @((long long)(NSDate.date.timeIntervalSince1970 / 60));
+  return signature;
+}
 @implementation AGList
 - (instancetype)init {
-  if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+  return [self initWithStyle:UITableViewStyleInsetGrouped];
+}
+- (instancetype)initWithStyle:(UITableViewStyle)style {
+  if ((self = [super initWithStyle:style])) {
     _rows = @[];
     _boundOrigin = AGAPI.shared.origin;
     _interval = 15;
@@ -607,7 +671,10 @@ static NSDictionary *AGRow(NSString *title, NSString *subtitle,
   NSMutableArray *display =
       [NSMutableArray arrayWithObject:self.statusText ?: @""];
   for (NSDictionary *r in self.rows)
-    [display addObject:@[ r[@"title"] ?: @"", r[@"subtitle"] ?: @"" ]];
+    [display addObject:@[
+      r[@"title"] ?: @"", r[@"subtitle"] ?: @"",
+      AGVisualSignature(AGDict(r[@"visual"]))
+    ]];
   BOOL changed = ![self.renderedRows isEqual:display];
   self.renderedRows = display;
   if (self.statusText.length) {
@@ -637,6 +704,9 @@ static NSDictionary *AGRow(NSString *title, NSString *subtitle,
 }
 - (UITableViewCell *)tableView:(UITableView *)table
          cellForRowAtIndexPath:(NSIndexPath *)index {
+  UITableViewCell *decorated = AGDecoratedCell(table, self.rows[index.row]);
+  if (decorated)
+    return decorated;
   UITableViewCell *c = [table dequeueReusableCellWithIdentifier:@"row"];
   if (!c)
     c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
@@ -699,8 +769,9 @@ static NSDictionary *AGRow(NSString *title, NSString *subtitle,
 }
 @end
 
-@interface AGChoice : AGList
+@interface AGChoice : AGList <UISearchResultsUpdating>
 @property NSArray *choices;
+@property UISearchController *choiceSearch;
 @property NSMutableSet *selected;
 @property BOOL multiple;
 @property(copy) void (^done)(NSArray *);
@@ -709,6 +780,13 @@ static NSDictionary *AGRow(NSString *title, NSString *subtitle,
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.interval = 0;
+  self.choiceSearch =
+      [[UISearchController alloc] initWithSearchResultsController:nil];
+  self.choiceSearch.searchResultsUpdater = self;
+  self.choiceSearch.obscuresBackgroundDuringPresentation = NO;
+  self.navigationItem.searchController = self.choiceSearch;
+  self.navigationItem.hidesSearchBarWhenScrolling = NO;
+  self.definesPresentationContext = YES;
   self.navigationItem.rightBarButtonItem =
       [[UIBarButtonItem alloc] initWithTitle:AGT(@"完成")
                                        style:UIBarButtonItemStyleDone
@@ -716,9 +794,20 @@ static NSDictionary *AGRow(NSString *title, NSString *subtitle,
                                       action:@selector(finish)];
   [self reload];
 }
+- (void)updateSearchResultsForSearchController:
+    (UISearchController *)controller {
+  [self reload];
+}
 - (void)reload {
   NSMutableArray *rows = [NSMutableArray array];
   for (NSDictionary *c in self.choices) {
+    NSString *query = self.choiceSearch.searchBar.text.lowercaseString ?: @"";
+    if (query.length &&
+        ![[NSString stringWithFormat:@"%@ %@ %@", AGString(c[@"label"]),
+                                     AGString(c[@"detail"]),
+                                     AGString(c[@"value"])]
+                .lowercaseString containsString:query])
+      continue;
     NSString *value = AGString(c[@"value"]);
     [rows addObject:AGRow([NSString stringWithFormat:@"%@%@",
                                                      [self.selected
@@ -878,8 +967,13 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
                        [kind isEqual:@"multi"], ^(NSArray *s) {
                          if ([s containsObject:@"__ag_freeform__"]) {
                            AGPrompt(self, label, @"", NO, ^(NSString *text) {
-                             self.values[key] =
-                                 [kind isEqual:@"multi"] ? @[ text ] : (id)text;
+                             NSMutableArray *answers = [s mutableCopy];
+                             [answers removeObject:@"__ag_freeform__"];
+                             if (text.length)
+                               [answers addObject:text];
+                             self.values[key] = [kind isEqual:@"multi"]
+                                                    ? (id)answers
+                                                    : (id)text;
                              [self reload];
                            });
                          } else {

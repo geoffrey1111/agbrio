@@ -18,8 +18,8 @@ import zipfile
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
-VERSION = '0.2.0'
-BUILD = '3'
+VERSION = '0.2.1'
+BUILD = '4'
 
 
 def verify_code_pages(data, start, length):
@@ -88,7 +88,8 @@ def verify_package(path):
                     'Payload/Agbrio.app/PublishedFrame.js', 'Payload/Agbrio.app/MobileInputs.css',
                     'Payload/Agbrio.app/LegacyFrame.js', 'Payload/Agbrio.app/BoardShell.html',
                     'Payload/Agbrio.app/NativeEnglish.json', 'Payload/Agbrio.app/NativeTraditional.json',
-                    'Payload/Agbrio.app/Timeline.js'}
+                    'Payload/Agbrio.app/Timeline.js', 'Payload/Agbrio.app/AvatarAtlas.png',
+                    'Payload/Agbrio.app/AvatarAtlas.json'}
         if set(archive.namelist()) != expected or archive.testzip() is not None:
             raise ValueError('Unexpected package entry or CRC failure')
         executable = archive.getinfo('Payload/Agbrio.app/Agbrio')
@@ -138,13 +139,13 @@ def main():
     temporary.mkdir()
     environment = dict(os.environ, TEMP=str(temporary), TMP=str(temporary))
     # Bundle the existing pure ordering/merge rules, never another web UI.
-    timeline = ROOT / 'src/features/workbench/chatTimeline.ts'
+    timeline = SOURCE / 'presentation.ts'
     esbuild = ROOT / 'node_modules/esbuild/bin/esbuild'
     node = shutil.which('node')
     if not node or not esbuild.is_file():
         parser.error('Existing local Node/esbuild is required; no download is attempted')
     subprocess.run([node, str(esbuild), str(timeline), '--bundle', '--format=iife', '--target=safari17',
-                    '--global-name=AGTimeline', '--platform=neutral',
+                    '--global-name=AGTimeline', '--platform=neutral', '--define:process.env.NODE_ENV="production"',
                     '--outfile='+str(app / 'Timeline.js')], check=True,
                    capture_output=True, env=environment)
     version = subprocess.run([str(clang), '--version'], check=True, capture_output=True,
@@ -155,7 +156,7 @@ def main():
                '-o', str(app / 'Agbrio'), '-framework', 'UIKit', '-framework', 'Foundation',
                '-framework', 'WebKit', '-framework', 'CoreGraphics',
                '-framework', 'UniformTypeIdentifiers', '-framework', 'QuickLook',
-               '-framework', 'PhotosUI',
+               '-framework', 'PhotosUI', '-framework', 'ImageIO', '-framework', 'QuartzCore',
                '-framework', 'JavaScriptCore',
                '-lobjc', '-lSystem', '-Wl,-adhoc_codesign']
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
@@ -197,6 +198,8 @@ def main():
     icon = ROOT / 'src-tauri/icons/128x128.png'
     (app / 'AppIcon.png').write_bytes(icon.read_bytes())
     for name, source in {
+        'AvatarAtlas.png': SOURCE / 'native/AvatarAtlas.png',
+        'AvatarAtlas.json': SOURCE / 'native/AvatarAtlas.json',
         'BoardHost.js': SOURCE / 'native/BoardHost.js',
         'BoardShell.html': SOURCE / 'native/BoardShell.html',
         'NativeEnglish.json': SOURCE / 'native/NativeEnglish.json',

@@ -6,12 +6,8 @@ import type {WatchChatApi,ChatHistory,ChatMessage,ClaudeTaskTree,ClaudeOwnerRequ
 import {t} from '../../i18n';
 import './claudeTaskStatus.css';
 const labels:Record<string,string>={RUNNING:'正在执行',WAITING_DECISION:'等待确认',WAITING_REPLY:'等待你的选择',FAILED:'执行失败',INTERRUPTED:'已中断',TURN_ENDED:'本轮已结束',IDLE:'空闲',UNKNOWN:'状态待确认',LIMITED:'状态待确认',ARCHIVED:'已归档'};
-export function claudeTaskSummary(tree:ClaudeTaskTree){
- if(tree.attention)return t('子对话有 {0} 项需要处理',tree.attention);
- if(tree.running)return t('子对话执行中 · {0} 项',tree.running);
- if(tree.unknown||tree.limited)return t('子对话状态尚未全部确认');
- return tree.nodes.length?t('子对话本轮均已结束'):null;
-}
+import {claudeTaskSummary} from './claudeTaskSummary';
+export {claudeTaskSummary} from './claudeTaskSummary';
 /** Native relationships only. Opening this disclosure never controls a task. */
 type Props={tree:ClaudeTaskTree;api?:WatchChatApi;threadId?:string;generation?:number;notificationsEnabled?:boolean;onNotificationsChanged?:()=>Promise<void>;expanded?:boolean;onOpenChild?:(node:ClaudeTaskTree["nodes"][number])=>void};
 export function ClaudeChildReader({node,api,threadId,generation,standalone=false}:{node:ClaudeTaskTree['nodes'][number];standalone?:boolean}&Props){

@@ -476,6 +476,8 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 // Private implementation units share declarations in dependency order.
 // clang-format off
 #import "native/AGCore.m"
+#import "native/AGPresentation.m"
+#import "native/AGRichContent.m"
 #import "native/AGChat.m"
 #import "native/AGBoardContent.m"
 #import "native/AGWorkbench.m"

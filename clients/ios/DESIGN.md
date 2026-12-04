@@ -1,3 +1,34 @@
+# Incumbent PWA fidelity in UIKit (owner correction, 2026-12-04)
+
+The incumbent PWA is the visual/content/interaction authority. Version 0.2.0's
+settings-style conversation rows and reorganized information were rejected.
+UIKit supplies the controls; it does not authorize a new information architecture.
+
+Conversations retain their original DiceBear avatars/provider marks, title,
+relative message time, two-line plain preview, execution state and model/effort.
+Execution-first groups, neutral unread-result dots, child trees and the older
+conversation fold follow the same presentation functions as the PWA. The mobile
+header keeps management, always-visible search and filters in that order, sized
+by Auto Layout after the real width is available. Use a compact system navigation
+bar here to avoid the excessive empty space observed on the owner's device.
+
+Chat retains right-aligned owner prompts, readable assistant content, native text
+selection, inline local-file links, native scrollable tables and lazy thumbnails.
+Use the existing message identity and media scope. The composer keeps text above
+attachment/permission/follow-up/options/send controls, above the keyboard.
+Settings retain the incumbent groups and visible quota information. Management
+retains region selection, manager/member state and an optional native relation map.
+All charts and tables remain navigation/read surfaces; they grant no command power.
+
+Only rendered data differences trigger list relayout. Observation timestamps and
+callback identities do not. Cache parsed blocks/attributed text and downsample
+visible images; bound requests, decoded image memory and unsuccessful read cooldowns.
+No source, login or business payload goes to a rendering/build service.
+
+PWA browser screenshots are baseline evidence only. No UIKit screenshot or
+physical-device performance acceptance is available from this Windows build.
+The remaining material describes historical implementation and container details.
+
 # iPhone client extension
 
 Version 0.2.0 uses UIKit navigation bars and one system tab bar for Conversations,

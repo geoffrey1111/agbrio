@@ -1,8 +1,13 @@
-@interface AGHome : AGList <UISearchResultsUpdating>
+@interface AGHome : AGList <UISearchBarDelegate>
 @property NSString *kind;
 @property NSArray *watches;
 @property NSArray *bridges;
-@property UISearchController *search;
+@property UISearchBar *search;
+@property UIView *directoryHeader;
+@property UILabel *readStatus;
+@property NSMutableSet *expanded;
+@property BOOL quietExpanded;
+@property NSDictionary *activity;
 @property UISegmentedControl *filter;
 - (void)buildRows;
 @end
@@ -14,29 +19,107 @@
   }
   [super resume];
 }
+- (instancetype)init {
+  return [super initWithStyle:UITableViewStylePlain];
+}
 - (void)viewDidLoad {
   [super viewDidLoad];
-  if ([self.kind isEqual:@"conversations"]) {
-    self.search =
-        [[UISearchController alloc] initWithSearchResultsController:nil];
-    self.search.searchResultsUpdater = self;
-    self.search.obscuresBackgroundDuringPresentation = NO;
-    self.search.searchBar.placeholder = AGT(@"搜索对话、子对话或项目");
-    self.navigationItem.searchController = self.search;
-    self.definesPresentationContext = YES;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
-                             target:self
-                             action:@selector(create)];
-    self.filter = [[UISegmentedControl alloc]
-        initWithItems:@[ AGT(@"全部"), AGT(@"执行中"), @"Bridge" ]];
-    self.filter.selectedSegmentIndex = 0;
-    [self.filter addTarget:self
-                    action:@selector(buildRows)
-          forControlEvents:UIControlEventValueChanged];
-    self.filter.frame =
-        CGRectMake(16, 8, self.tableView.bounds.size.width - 32, 36);
-    self.filter.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  self.tableView.backgroundColor = AGSurface();
+  self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+  self.navigationItem.largeTitleDisplayMode =
+      UINavigationItemLargeTitleDisplayModeNever;
+  self.expanded =
+      [NSMutableSet setWithArray:AGArray(AGPreference(@"expanded"))];
+  if (![self.kind isEqual:@"conversations"])
+    return;
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+      initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                           target:self
+                           action:@selector(create)];
+  self.search = [UISearchBar new];
+  self.search.delegate = (id)self;
+  self.search.placeholder = AGT(@"搜索对话、子对话或项目");
+  self.search.searchBarStyle = UISearchBarStyleMinimal;
+  self.filter = [[UISegmentedControl alloc]
+      initWithItems:@[ AGT(@"全部"), AGT(@"执行中"), @"Bridge" ]];
+  self.filter.selectedSegmentIndex = 0;
+  [self.filter addTarget:self
+                  action:@selector(buildRows)
+        forControlEvents:UIControlEventValueChanged];
+  UIButton *management = [UIButton buttonWithType:UIButtonTypeSystem];
+  UIButtonConfiguration *config =
+      [UIButtonConfiguration tintedButtonConfiguration];
+  config.title = AGT(@"管理区");
+  config.image =
+      [UIImage systemImageNamed:@"point.3.connected.trianglepath.dotted"];
+  config.imagePadding = 10;
+  config.contentInsets = NSDirectionalEdgeInsetsMake(12, 14, 12, 14);
+  management.configuration = config;
+  management.contentHorizontalAlignment =
+      UIControlContentHorizontalAlignmentLeading;
+  [management addTarget:self
+                 action:@selector(openManagement)
+       forControlEvents:UIControlEventTouchUpInside];
+  self.readStatus = AGLabelView(UIFontTextStyleFootnote, 0);
+  self.readStatus.textColor = UIColor.secondaryLabelColor;
+  self.readStatus.hidden = YES;
+  UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
+    management, self.search, self.filter, self.readStatus
+  ]];
+  stack.axis = UILayoutConstraintAxisVertical;
+  stack.spacing = 10;
+  stack.translatesAutoresizingMaskIntoConstraints = NO;
+  self.directoryHeader = [UIView new];
+  [self.directoryHeader addSubview:stack];
+  [NSLayoutConstraint activateConstraints:@[
+    [stack.leadingAnchor
+        constraintEqualToAnchor:self.directoryHeader.leadingAnchor
+                       constant:18],
+    [stack.trailingAnchor
+        constraintEqualToAnchor:self.directoryHeader.trailingAnchor
+                       constant:-18],
+    [stack.topAnchor constraintEqualToAnchor:self.directoryHeader.topAnchor
+                                    constant:12],
+    [stack.bottomAnchor
+        constraintEqualToAnchor:self.directoryHeader.bottomAnchor
+                       constant:-12],
+    [management.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+    [self.filter.heightAnchor constraintGreaterThanOrEqualToConstant:36]
+  ]];
+  self.tableView.tableHeaderView = self.directoryHeader;
+}
+- (void)openManagement {
+  AGOpenZones(self);
+}
+- (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
+  [self buildRows];
+}
+- (void)viewDidLayoutSubviews {
+  [super viewDidLayoutSubviews];
+  if (!self.directoryHeader)
+    return;
+  CGFloat width = self.tableView.bounds.size.width;
+  CGFloat height =
+      [self.directoryHeader
+            systemLayoutSizeFittingSize:CGSizeMake(width,
+                                                   UILayoutFittingCompressedSize
+                                                       .height)
+          withHorizontalFittingPriority:UILayoutPriorityRequired
+                verticalFittingPriority:UILayoutPriorityFittingSizeLevel]
+          .height;
+  if (width > 0 && (!CGSizeEqualToSize(self.directoryHeader.frame.size,
+                                       CGSizeMake(width, height)))) {
+    self.directoryHeader.frame = CGRectMake(0, 0, width, height);
+    self.tableView.tableHeaderView = self.directoryHeader;
+  }
+}
+- (void)render {
+  [super render];
+  if (self.directoryHeader) {
+    self.readStatus.text = self.statusText;
+    self.readStatus.hidden = !self.statusText.length;
+    self.tableView.tableHeaderView = self.directoryHeader;
+    [self.view setNeedsLayout];
   }
 }
 - (void)create {
@@ -109,10 +192,6 @@
       self.navigationItem.rightBarButtonItem;
   [self presentViewController:a animated:YES completion:nil];
 }
-- (void)updateSearchResultsForSearchController:
-    (UISearchController *)controller {
-  [self buildRows];
-}
 - (void)reload {
   if (self.loading)
     return;
@@ -121,87 +200,321 @@
                    body:nil
              completion:^(id x, NSError *e) {
                self.loading = NO;
-               if (e) {
+               if (!e) {
+                 self.watches = AGArray(x);
+                 self.statusText = nil;
+               } else
                  self.statusText = AGT(@"暂时无法更新，保留上次列表。");
-                 [self render];
-                 return;
-               }
-               self.watches = AGArray(x);
-               self.statusText = nil;
                [self buildRows];
              }];
-  if ([self.kind isEqual:@"conversations"])
-    [AGAPI.shared request:@"/workstreams"
-                     body:nil
-               completion:^(id x, NSError *e) {
-                 if (!e) {
-                   self.bridges = AGArray(x);
-                   [self buildRows];
-                 }
-               }];
+  [AGAPI.shared
+         request:@"/workstreams"
+            body:nil
+      completion:^(id x, NSError *e) {
+        if (e)
+          return;
+        NSMutableArray *bridges = [NSMutableArray array];
+        for (NSDictionary *raw in AGArray(x)) {
+          NSMutableDictionary *bridge = [raw mutableCopy];
+          bridge[@"lifecycle"] = [raw[@"trashedAt"] longLongValue] ? @"TRASHED"
+                                 : [raw[@"status"] isEqual:@"ARCHIVED"]
+                                     ? @"ARCHIVED"
+                                     : @"ACTIVE";
+          if ([bridge[@"lifecycle"] isEqual:@"ACTIVE"])
+            [bridges addObject:bridge];
+        }
+        self.bridges = bridges;
+        [self buildRows];
+        // Read-only activity API, restricted to displayed active Bridge
+        // identities.
+        NSArray *ids = [bridges valueForKey:@"id"];
+        if (!ids.count)
+          return;
+        [AGAPI.shared
+               request:@"/bridge-activity"
+                  body:@{@"workstreamIds" : ids}
+            completion:^(id result, NSError *error) {
+              if (error)
+                return;
+              NSMutableDictionary *activity = [NSMutableDictionary dictionary];
+              for (NSDictionary *row in AGArray(result))
+                activity[AGString(row[@"workstreamId"])] = @{
+                  @"row" : row,
+                  @"receivedAt" : @(NSDate.date.timeIntervalSince1970 * 1000)
+                };
+              self.activity = activity;
+              [self buildRows];
+            }];
+      }];
 }
-- (void)buildRows {
-  NSMutableArray *rows = [NSMutableArray array];
-  BOOL inbox = [self.kind isEqual:@"inbox"];
-  if (!inbox)
-    [rows addObject:AGRow(AGT(@"管理区"), AGT(@"负责人、成员和汇报设置"), ^{
-            AGOpenZones(self);
-          })];
-  NSString *query = self.search.searchBar.text.lowercaseString ?: @"";
-  for (NSDictionary *watch in self.watches) {
-    NSDictionary *s = AGDict(watch[@"snapshot"]);
-    NSString *label = AGString(watch[@"label"]),
-             *summary = AGString(s[@"text"]);
-    BOOL attention =
-        [@[ @"ACTION_REQUIRED", @"FAILED", @"UNKNOWN", @"INCOMPLETE" ]
-            containsObject:AGString(s[@"state"])];
-    if (inbox && !attention)
-      continue;
-    if (!inbox && self.filter.selectedSegmentIndex == 2)
-      continue;
-    if (!inbox && self.filter.selectedSegmentIndex == 1 &&
-        ![AGString(s[@"state"]) isEqual:@"RUNNING"])
-      continue;
-    if (query.length &&
-        ![[NSString
-              stringWithFormat:@"%@ %@ %@", label, AGString(watch[@"cwd"]),
-                               summary].lowercaseString containsString:query])
-      continue;
-    if ([watch[@"removedAt"] longLongValue])
-      continue;
-    NSDictionary *runtime = AGDict(watch[@"runtime"]);
-    NSString *detail =
-        [NSString stringWithFormat:@"%@ · %@\n%@", AGState(s[@"state"]),
-                                   AGString(runtime[@"modelLabel"]), summary];
-    [rows addObject:AGRow(label, detail, ^{
-            AGOpenChat(self, watch);
-          })];
-  }
-  if (!inbox && self.filter.selectedSegmentIndex != 1)
-    for (NSDictionary *bridge in self.bridges) {
-      NSString *name = AGString(bridge[@"name"]);
-      if (query.length && ![name.lowercaseString containsString:query])
-        continue;
-      if ([bridge[@"trashedAt"] longLongValue])
-        continue;
-      [rows addObject:AGRow(name,
-                            [@"Bridge · "
-                                stringByAppendingString:
-                                    AGString(bridge[@"bindingSummary"])],
-                            ^{
-                              AGOpenBridge(self, bridge);
+- (void)openWatch:(NSDictionary *)watch child:(NSDictionary *)child {
+  NSString *thread = AGString(watch[@"threadId"]);
+  NSMutableArray *seen = [AGArray(AGPreference(@"seen")) mutableCopy];
+  NSIndexSet *prior = [seen
+      indexesOfObjectsPassingTest:^BOOL(id row, NSUInteger index, BOOL *stop) {
+        return [AGArray(row).firstObject isEqual:thread];
+      }];
+  [seen removeObjectsAtIndexes:prior];
+  [seen addObject:@[
+    thread,
+    watch[@"lastMessageAt"] ?: @(NSDate.date.timeIntervalSince1970 * 1000)
+  ]];
+  if (seen.count > 512)
+    [seen removeObjectsInRange:NSMakeRange(0, seen.count - 512)];
+  AGSavePreference(@"seen", seen);
+  // Mark-read is presentation only, never an answer or a delivery
+  // acknowledgment.
+  if (watch[@"unreadResult"] && !child)
+    [AGAPI.shared
+           request:@"/codex-watches"
+              body:@{@"action" : @"MARK_THREAD_READ", @"threadId" : thread}
+        completion:^(id x, NSError *e){
+        }];
+  NSMutableDictionary *original = [watch mutableCopy];
+  if (child)
+    original[@"nativeInitialChild"] = child;
+  AGOpenChat(self, original);
+}
+- (void)appendConversation:(NSDictionary *)r to:(NSMutableArray *)rows {
+  NSDictionary *watch = AGDict(r[@"watch"]), *bridge = AGDict(r[@"bridge"]);
+  NSDictionary *row = AGRow(AGString(r[@"title"]), AGString(r[@"preview"]), ^{
+    if (watch.count)
+      [self openWatch:watch child:nil];
+    else
+      AGOpenBridge(self, bridge);
+  });
+  [rows addObject:AGVisualRow(row, r)];
+  NSArray *children = AGArray(r[@"children"]);
+  if (!children.count)
+    return;
+  NSString *key = r[@"key"];
+  BOOL open = [self.expanded containsObject:key] || [r[@"childHit"] boolValue];
+  [rows
+      addObject:AGRow([NSString stringWithFormat:@"%@ %@", open ? @"⌄" : @"›",
+                                                 r[@"treeSummary"]],
+                      @"", ^{
+                        if ([self.expanded containsObject:key])
+                          [self.expanded removeObject:key];
+                        else
+                          [self.expanded addObject:key];
+                        AGSavePreference(@"expanded", self.expanded.allObjects);
+                        [self buildRows];
+                      })];
+  if (open)
+    for (NSDictionary *child in children) {
+      NSDictionary *node = AGDict(child[@"node"]),
+                   *pi = AGDict(child[@"watch"]);
+      [rows addObject:AGRow([@"    "
+                                stringByAppendingString:AGString(
+                                                            child[@"title"])],
+                            AGString(child[@"label"]), ^{
+                              if (pi.count)
+                                [self openWatch:pi child:nil];
+                              else
+                                [self openWatch:watch child:node];
                             })];
     }
-  if (inbox && !rows.count)
-    self.statusText = AGT(@"当前没有需要你处理的对话。");
+}
+- (void)buildRows {
+  NSDictionary *input = @{
+    @"watches" : self.watches ?: @[],
+    @"bridges" : self.bridges ?: @[],
+    @"activity" : self.activity ?: @{},
+    @"now" : @(NSDate.date.timeIntervalSince1970 * 1000),
+    @"filter" : @(self.filter.selectedSegmentIndex),
+    @"query" : self.search.text ?: @"",
+    @"seen" : AGPreference(@"seen") ?: @[],
+    @"dismissed" : AGPreference(@"dismissed") ?: @[],
+    @"avatars" : AGPreference(@"avatars") ?: @{},
+    @"language" :
+            [NSUserDefaults.standardUserDefaults stringForKey:@"AGUILanguage"]
+        ?: @"zh-CN"
+  };
+  NSDictionary *view =
+      AGDict(AGReduce(@"nativeDirectory", @[ input ]).firstObject);
+  if (!view.count) {
+    self.statusText = AGT(@"对话目录暂不可读，请下拉重新读取。");
+    [self render];
+    return;
+  }
+  AGSavePreference(@"avatars",
+                   AGDict(AGReduce(@"avatarAssignments", @[]).firstObject));
+  NSMutableArray *rows = [NSMutableArray array];
+  BOOL inbox = [self.kind isEqual:@"inbox"];
+  NSArray *todos = AGArray(view[@"todos"]);
+  UINavigationController *inboxNav =
+      self.tabBarController.viewControllers.count > 2
+          ? self.tabBarController.viewControllers[2]
+          : nil;
+  inboxNav.tabBarItem.badgeValue =
+      todos.count
+          ? [NSString stringWithFormat:@"%lu", (unsigned long)todos.count]
+          : nil;
+  if (inbox) {
+    NSString *group;
+    for (NSDictionary *card in todos) {
+      if (![group isEqual:card[@"group"]]) {
+        group = card[@"group"];
+        [rows addObject:AGSection(@{
+                @"OWNER" : AGT(@"需要你处理"),
+                @"ANSWER" : AGT(@"等你回答"),
+                @"SEND" : AGT(@"待确认的发送"),
+                @"FAILED" : AGT(@"执行失败")
+              }[group]
+                                      ?: group)];
+      }
+      NSString *detail = [@[
+        AGString(card[@"text"]), AGString(card[@"detail"]),
+        AGString(card[@"next"])
+      ] componentsJoinedByString:@"\n"];
+      NSMutableDictionary *visual = [card mutableCopy];
+      visual[@"avatar"] = card[@"avatarName"];
+      visual[@"avatarKind"] = AGDict(card[@"avatar"])[@"kind"];
+      visual[@"tone"] = @"wait";
+      visual[@"state"] = card[@"action"];
+      visual[@"preview"] = detail;
+      [rows addObject:
+                AGVisualRow(
+                    AGRow(card[@"title"], detail,
+                          ^{
+                            if (AGString(card[@"bridgeId"]).length) {
+                              for (NSDictionary *bridge in self.bridges)
+                                if ([bridge[@"id"] isEqual:card[@"bridgeId"]])
+                                  AGOpenBridge(self, bridge);
+                            } else {
+                              NSDictionary *node;
+                              for (NSDictionary *n in AGArray(AGDict(AGDict(
+                                       card[@"watch"])[@"taskTree"])[@"nodes"]))
+                                if ([n[@"sessionId"] isEqual:card[@"childId"]])
+                                  node = n;
+                              [self openWatch:AGDict(card[@"watch"])
+                                        child:node];
+                            }
+                          }),
+                    visual)];
+      if (card[@"dismissKey"])
+        [rows addObject:AGRow(AGT(@"知道了"), @"", ^{
+                NSMutableArray *dismissed =
+                    [AGArray(AGPreference(@"dismissed")) mutableCopy];
+                [dismissed addObject:card[@"dismissKey"]];
+                AGSavePreference(@"dismissed", dismissed);
+                [self buildRows];
+              })];
+    }
+    if (!todos.count)
+      [rows addObject:
+                AGRow(AGT(@"没有等你处理的事"),
+                      AGT(@"有提问、待确认的发送或执行失败时，会出现在这里。"),
+                      nil)];
+    [rows addObject:AGRow(AGT(@"看板审批"), @"", ^{
+            self.tabBarController.selectedIndex = 1;
+          })];
+    [rows addObject:AGRow(AGT(@"通知记录"), @"", ^{
+            AGOpenNotificationLog(self);
+          })];
+  } else {
+    [self.filter setTitle:[NSString
+                              stringWithFormat:AGT(@"执行中 %@"),
+                                               [view[@"runCount"] intValue]
+                                                   ? AGString(view[@"runCount"])
+                                                   : @""]
+        forSegmentAtIndex:1];
+    for (NSDictionary *r in AGArray(view[@"active"]))
+      [self appendConversation:r to:rows];
+    if (AGArray(view[@"rest"]).count)
+      [rows addObject:AGSection(AGArray(view[@"active"]).count ? AGT(@"其他")
+                                                               : AGT(@"最近"))];
+    for (NSDictionary *r in AGArray(view[@"rest"]))
+      [self appendConversation:r to:rows];
+    NSArray *quiet = AGArray(view[@"quiet"]);
+    if (quiet.count) {
+      [rows addObject:AGRow([NSString
+                                stringWithFormat:AGT(@"较早的对话 · %lu"),
+                                                 (unsigned long)quiet.count],
+                            AGT(@"三天未更新的对话收在这里，仍会继续监听。"), ^{
+                              self.quietExpanded = !self.quietExpanded;
+                              [self buildRows];
+                            })];
+      if (self.quietExpanded)
+        for (NSDictionary *r in quiet) {
+          [self appendConversation:r to:rows];
+          [rows addObject:AGRow(AGT(@"移回最近"), @"", ^{
+                  [self mutate:@"/codex-watches"
+                            body:@{
+                              @"action" : @"SHOW",
+                              @"threadId" : AGDict(r[@"watch"])[@"threadId"]
+                            }
+                      completion:nil];
+                })];
+        }
+    }
+    if (!rows.count)
+      [rows addObject:AGRow(AGT(@"没有找到对话"),
+                            AGT(@"尝试其他搜索，或点右上角添加对话。"), nil)];
+  }
   self.rows = rows;
   [self render];
-  if (!inbox) {
-    UIView *header = [[UIView alloc]
-        initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 52)];
-    [header addSubview:self.filter];
-    self.tableView.tableHeaderView = header;
+}
+- (UITableViewCell *)tableView:(UITableView *)table
+         cellForRowAtIndexPath:(NSIndexPath *)index {
+  NSDictionary *row = self.rows[index.row], *visual = AGDict(row[@"visual"]);
+  if ([visual[@"type"] isEqual:@"section"])
+    return AGHeadingCell(table, row);
+  if (visual[@"avatar"]) {
+    AGConversationCell *cell =
+        [table dequeueReusableCellWithIdentifier:@"conversation"]
+            ?: [[AGConversationCell alloc]
+                     initWithStyle:UITableViewCellStyleDefault
+                   reuseIdentifier:@"conversation"];
+    [cell apply:row];
+    return cell;
   }
+  UITableViewCell *cell = [super tableView:table cellForRowAtIndexPath:index];
+  cell.backgroundColor = AGSurface();
+  return cell;
+}
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)table
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)index {
+  NSDictionary *v = AGDict(self.rows[index.row][@"visual"]),
+               *watch = AGDict(v[@"watch"]), *bridge = AGDict(v[@"bridge"]);
+  if (!watch.count && !bridge.count)
+    return nil;
+  UIContextualAction *remove = [UIContextualAction
+      contextualActionWithStyle:UIContextualActionStyleDestructive
+                          title:AGT(@"停止监听")
+                        handler:^(UIContextualAction *a, UIView *view,
+                                  void (^done)(BOOL)) {
+                          if (watch.count)
+                            [self mutate:@"/codex-watches"
+                                body:@{
+                                  @"action" : @"REMOVE",
+                                  @"kind" : @"WATCH",
+                                  @"id" : watch[@"threadId"],
+                                  @"removed" : @YES
+                                }
+                                completion:^(id x, NSError *e) {
+                                  done(!e);
+                                  [self reload];
+                                }];
+                          else
+                            [self
+                                mutate:[NSString
+                                           stringWithFormat:@"/workstreams/%@/"
+                                                            @"lifecycle/trash",
+                                                            AGEscape(
+                                                                bridge[@"id"])]
+                                body:@{}
+                                completion:^(id x, NSError *e) {
+                                  done(!e);
+                                  [self reload];
+                                }];
+                        }];
+  if (bridge.count)
+    remove.title = AGT(@"移入回收站");
+  UISwipeActionsConfiguration *configuration =
+      [UISwipeActionsConfiguration configurationWithActions:@[ remove ]];
+  configuration.performsFirstActionWithFullSwipe = NO;
+  return configuration;
 }
 @end
 

@@ -1,5 +1,9 @@
 @interface AGZones : AGList
 @property NSDictionary *snapshot;
+@property UISegmentedControl *zoneTabs;
+@property UISegmentedControl *zoneMode;
+@property NSInteger zoneIndex;
+@property BOOL showsMap;
 @end
 @implementation AGZones
 - (void)viewDidLoad {
@@ -14,37 +18,171 @@
   if (self.loading)
     return;
   self.loading = YES;
-  [AGAPI.shared
-         request:@"/management-zones"
-            body:nil
-      completion:^(id x, NSError *e) {
-        self.loading = NO;
-        if (e) {
-          self.statusText = e.localizedDescription;
-          [self render];
-          return;
-        }
-        self.snapshot = AGDict(x);
-        NSMutableArray *rows = [NSMutableArray array];
-        for (NSDictionary *z in AGArray(self.snapshot[@"zones"]))
-          [rows
-              addObject:AGRow(
-                            AGString(z[@"name"]),
-                            [NSString
-                                stringWithFormat:AGT(@"%@ · %lu 个成员"),
-                                                 AGString(AGDict(
-                                                     z[@"manager"])[@"label"]),
-                                                 (unsigned long)AGArray(
-                                                     z[@"members"])
-                                                     .count],
-                            ^{
-                              [self zone:z];
-                            })];
-        self.rows = rows;
-        self.statusText =
-            rows.count ? nil : AGT(@"还没有管理区。点右上角创建。");
-        [self render];
-      }];
+  [AGAPI.shared request:@"/management-zones"
+                   body:nil
+             completion:^(id x, NSError *e) {
+               self.loading = NO;
+               if (e) {
+                 self.statusText = e.localizedDescription;
+                 [self render];
+                 return;
+               }
+               self.snapshot = AGDict(x);
+               [self buildZones];
+             }];
+}
+- (void)buildZones {
+  NSArray *zones = AGArray(self.snapshot[@"zones"]);
+  NSMutableArray *rows = [NSMutableArray array];
+  if (!zones.count) {
+    self.statusText = AGT(@"还没有管理区。点右上角创建。");
+    self.rows = @[];
+    [self render];
+    return;
+  }
+  self.zoneIndex = MIN(MAX(0, self.zoneIndex), (NSInteger)zones.count - 1);
+  self.zoneTabs =
+      [[UISegmentedControl alloc] initWithItems:[zones valueForKey:@"name"]];
+  self.zoneTabs.selectedSegmentIndex = self.zoneIndex;
+  [self.zoneTabs addTarget:self
+                    action:@selector(changeZone)
+          forControlEvents:UIControlEventValueChanged];
+  CGFloat width = MAX(100, self.tableView.bounds.size.width);
+  UIScrollView *scroll =
+      [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, width, 56)];
+  scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  self.zoneTabs.frame =
+      CGRectMake(16, 10, MAX(width - 32, zones.count * 110), 36);
+  scroll.contentSize = CGSizeMake(self.zoneTabs.frame.size.width + 32, 56);
+  [scroll addSubview:self.zoneTabs];
+  UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 104)];
+  [header addSubview:scroll];
+  self.zoneMode = [[UISegmentedControl alloc]
+      initWithItems:@[ AGT(@"列表"), AGT(@"关系图") ]];
+  self.zoneMode.selectedSegmentIndex = self.showsMap ? 1 : 0;
+  self.zoneMode.frame = CGRectMake(16, 60, width - 32, 34);
+  self.zoneMode.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  [self.zoneMode addTarget:self
+                    action:@selector(changeZoneMode)
+          forControlEvents:UIControlEventValueChanged];
+  [header addSubview:self.zoneMode];
+  NSDictionary *zone = zones[self.zoneIndex],
+               *manager = AGDict(zone[@"manager"]);
+  if (self.showsMap && manager.count) {
+    NSMutableArray *nodes = [NSMutableArray array],
+                   *actions = [NSMutableArray array],
+                   *members = [NSMutableArray array];
+    for (NSDictionary *m in AGArray(zone[@"members"]))
+      if (AGDict(m[@"conversation"]).count)
+        [members addObject:m[@"conversation"]];
+    NSMutableDictionary *middle =
+        [[self managedRow:manager role:AGT(@"负责人")][@"visual"] mutableCopy];
+    middle[@"label"] = manager[@"label"];
+    middle[@"x"] = @50;
+    middle[@"y"] = @50;
+    [nodes addObject:middle];
+    [actions addObject:[^{
+               AGOpenChat(self, manager);
+             } copy]];
+    for (NSDictionary *position in AGReduce(@"nativeConstellation",
+                                            @[ members ])) {
+      NSDictionary *member = AGDict(position[@"row"]);
+      NSMutableDictionary *node =
+          [[self managedRow:member role:AGT(@"成员")][@"visual"] mutableCopy];
+      node[@"label"] = member[@"label"];
+      node[@"x"] = position[@"x"];
+      node[@"y"] = position[@"y"];
+      [nodes addObject:node];
+      [actions addObject:[^{
+                 AGOpenChat(self, member);
+               } copy]];
+    }
+    NSMutableDictionary *graph =
+        [AGVisualRow(AGRow(@"", @"", nil),
+                     @{@"type" : @"graph", @"nodes" : nodes}) mutableCopy];
+    graph[@"graphActions"] = actions;
+    [rows addObject:graph];
+  }
+  [rows addObject:AGSection(AGT(@"负责人"))];
+  if (manager.count)
+    [rows addObject:[self managedRow:manager role:AGT(@"负责人")]];
+  else
+    [rows addObject:AGRow(AGT(@"尚未任命负责人"), @"", ^{
+            [self zone:zone];
+          })];
+  NSDictionary *delivery = AGDict(zone[@"notificationDelivery"]);
+  if ([delivery[@"pending"] integerValue] ||
+      [delivery[@"unconfirmed"] integerValue])
+    [rows addObject:AGRow(AGT(@"通知状态"),
+                          [NSString
+                              stringWithFormat:AGT(@"排队 %@ · 未确认 %@"),
+                                               delivery[@"pending"] ?: @0,
+                                               delivery[@"unconfirmed"] ?: @0],
+                          nil)];
+  [rows addObject:AGSection([NSString
+                      stringWithFormat:AGT(@"成员 · %lu"),
+                                       (unsigned long)AGArray(zone[@"members"])
+                                           .count])];
+  for (NSDictionary *member in AGArray(zone[@"members"])) {
+    NSDictionary *conversation = AGDict(member[@"conversation"]);
+    if (conversation.count)
+      [rows addObject:[self managedRow:conversation role:AGT(@"执行对话")]];
+  }
+  [rows addObject:AGRow(AGT(@"管理区设置"),
+                        AGT(@"任命、添加、转移、成员通知与汇报设置"), ^{
+                          [self zone:zone];
+                        })];
+  [rows addObject:AGRow(AGT(@"自动巡检"), AGT(@"检查范围和唤醒负责人"), ^{
+          AGOpenPatrol(self);
+        })];
+  NSDictionary *report = AGDict(zone[@"reporting"]);
+  NSString *mode = AGString(report[@"mode"]);
+  [rows addObject:AGRow(AGT(@"向上汇报"),
+                        [mode isEqual:@"IMPORTANT"] ? AGT(@"只报要事")
+                        : [mode isEqual:@"ALL"]     ? AGT(@"全部汇报")
+                                                    : AGT(@"关闭"),
+                        ^{
+                          [self zone:zone];
+                        })];
+  self.rows = rows;
+  self.statusText = nil;
+  [self render];
+  self.tableView.tableHeaderView = header;
+}
+- (void)changeZoneMode {
+  self.showsMap = self.zoneMode.selectedSegmentIndex == 1;
+  [self buildZones];
+}
+- (void)changeZone {
+  self.zoneIndex = self.zoneTabs.selectedSegmentIndex;
+  [self buildZones];
+}
+- (NSDictionary *)managedRow:(NSDictionary *)conversation
+                        role:(NSString *)role {
+  NSMutableDictionary *visual =
+      [AGDict(AGReduce(@"nativeManaged", @[ conversation ]).firstObject)
+          mutableCopy];
+  BOOL stale = [conversation[@"checkedAt"] doubleValue] > 0 &&
+               NSDate.date.timeIntervalSince1970 * 1000 -
+                       [conversation[@"checkedAt"] doubleValue] >
+                   90000;
+  visual[@"state"] = ![conversation[@"available"] boolValue]
+                         ? AGT(@"暂时无法读取")
+                     : stale && [visual[@"tone"] isEqual:@"run"]
+                         ? AGT(@"执行状态待确认")
+                         : AGState(conversation[@"state"]);
+  if (stale)
+    visual[@"tone"] = @"done";
+  visual[@"preview"] = [NSString
+      stringWithFormat:@"%@ · %@", role,
+                       AGString(conversation[@"cwd"]).lastPathComponent];
+  visual[@"source"] = AGProvider(conversation[@"threadId"]);
+  visual[@"at"] = conversation[@"lastActivityAt"] ?: @0;
+  return AGVisualRow(AGRow(AGString(conversation[@"label"]), @"",
+                           ^{
+                             AGOpenChat(self, conversation);
+                           }),
+                     visual);
 }
 - (NSArray *)candidates {
   NSMutableArray *choices = [NSMutableArray array];
@@ -402,15 +540,38 @@ static void AGOpenPatrol(UIViewController *vc) {
 
 @interface AGQuota : AGList
 @property NSString *provider;
+@property BOOL forceOnce;
+@property NSDictionary *lastSnapshot;
 @end
 @implementation AGQuota
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+      initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
+                           target:self
+                           action:@selector(forceRefresh)];
+  [self.refreshControl removeTarget:self
+                             action:@selector(reload)
+                   forControlEvents:UIControlEventValueChanged];
+  [self.refreshControl addTarget:self
+                          action:@selector(forceRefresh)
+                forControlEvents:UIControlEventValueChanged];
+}
+- (void)forceRefresh {
+  if (self.loading)
+    return;
+  self.forceOnce = YES;
+  [self reload];
+}
 - (void)reload {
   if (self.loading)
     return;
   self.loading = YES;
+  BOOL force = self.forceOnce;
+  self.forceOnce = NO;
   [AGAPI.shared
-         request:[@"/" stringByAppendingFormat:@"%@-quota", self.provider]
-            body:nil
+         request:[NSString stringWithFormat:@"/%@-quota", self.provider]
+            body:force && [self.provider isEqual:@"antigravity"] ? @{} : nil
       completion:^(id x, NSError *e) {
         self.loading = NO;
         if (e) {
@@ -419,29 +580,57 @@ static void AGOpenPatrol(UIViewController *vc) {
           return;
         }
         NSDictionary *v = AGDict(x);
+        BOOL stale = ![v[@"status"] isEqual:@"AVAILABLE"] &&
+                     [self.lastSnapshot[@"status"] isEqual:@"AVAILABLE"];
+        if (stale)
+          v = self.lastSnapshot;
+        else
+          self.lastSnapshot = v;
         NSMutableArray *rows = [NSMutableArray array];
         for (NSDictionary *bucket in AGArray(v[@"buckets"]))
-          for (NSDictionary *w in AGArray(bucket[@"windows"])) {
+          for (NSDictionary *window in AGArray(bucket[@"windows"])) {
             NSString *reset =
-                [w[@"resetsAt"] doubleValue] > 0
+                [window[@"resetsAt"] doubleValue] > 0
                     ? [NSDateFormatter
                           localizedStringFromDate:
-                              [NSDate dateWithTimeIntervalSince1970:
-                                          [w[@"resetsAt"] doubleValue] / 1000]
+                              [NSDate
+                                  dateWithTimeIntervalSince1970:
+                                      [window[@"resetsAt"] doubleValue] / 1000]
                                         dateStyle:NSDateFormatterShortStyle
                                         timeStyle:NSDateFormatterShortStyle]
                     : AGT(@"未知");
-            [rows addObject:AGRow(AGString(bucket[@"id"]),
+            NSString *remaining =
+                AGValue(window[@"usedTokens"])
+                    ? [NSString stringWithFormat:AGT(@"已用 %@ tokens"),
+                                                 window[@"usedTokens"]]
+                : [window[@"remainingPercent"] isKindOfClass:NSNumber.class]
+                    ? [NSString stringWithFormat:AGT(@"剩余 %.1f%%"),
+                                                 [window[@"remainingPercent"]
+                                                     doubleValue]]
+                    : AGT(@"暂不可读取");
+            id meter = AGValue(window[@"usedTokens"]) ||
+                               [v[@"reason"] isEqual:@"LOCAL_ESTIMATE"]
+                           ? NSNull.null
+                           : (window[@"remainingPercent"] ?: NSNull.null);
+            [rows
+                addObject:AGVisualRow(
+                              AGRow(
                                   [NSString
-                                      stringWithFormat:
-                                          AGT(@"剩余 %.1f%% · 重置 %@"),
-                                          [w[@"remainingPercent"] doubleValue],
-                                          reset],
-                                  nil)];
+                                      stringWithFormat:@"%@ · %@",
+                                                       AGString(bucket[@"id"]),
+                                                       AGQuotaPeriod(window)],
+                                  [NSString
+                                      stringWithFormat:@"%@ · %@ %@", remaining,
+                                                       AGT(@"重置"), reset],
+                                  nil),
+                              @{@"type" : @"quota", @"meter" : meter})];
           }
         self.rows = rows;
         self.statusText =
-            [AGString(v[@"status"]) isEqual:@"AVAILABLE"]
+            stale ? AGT(@"连接暂不可用，以下为上次读取结果。")
+            : [v[@"reason"] isEqual:@"LOCAL_ESTIMATE"]
+                ? AGT(@"等待 Claude 更新额度")
+            : [v[@"status"] isEqual:@"AVAILABLE"]
                 ? AGT(@"自动低频读取电脑端缓存；不会启动模型任务。")
                 : AGT(@"电脑端暂时无法读取额度，请稍后下拉重读。");
         [self render];
@@ -733,15 +922,17 @@ static NSString *AGLabel(NSString *key) {
       ![web.URL.path isEqual:@"/v1/mobile/auth/session"])
     return;
   [AGAPI.shared importOwnWebSession:^{
-    AGAPI.shared.initialized = YES;
-    [AGAPI.shared request:@"/auth/session"
-                     body:nil
-               completion:^(id x, NSError *e) {
-                 if (!e) {
-                   self.completed = YES;
-                   [self.navigationController popViewControllerAnimated:YES];
-                 }
-               }];
+    AGImportPreferences(^{
+      AGAPI.shared.initialized = YES;
+      [AGAPI.shared request:@"/auth/session"
+                       body:nil
+                 completion:^(id x, NSError *e) {
+                   if (!e) {
+                     self.completed = YES;
+                     [self.navigationController popViewControllerAnimated:YES];
+                   }
+                 }];
+    });
   }];
 }
 @end
@@ -880,6 +1071,8 @@ static NSString *AGLabel(NSString *key) {
 @end
 
 @interface AGSettings : AGList
+@property NSMutableDictionary *quotas;
+@property NSDate *lastQuota;
 @end
 @implementation AGSettings
 - (void)language {
@@ -911,7 +1104,8 @@ static NSString *AGLabel(NSString *key) {
 }
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.interval = 0;
+  self.interval = 300;
+  self.quotas = [NSMutableDictionary dictionary];
   self.title = AGT(@"设置");
 }
 - (void)reload {
@@ -941,13 +1135,14 @@ static NSString *AGLabel(NSString *key) {
          @[ @"claude", AGT(@"Claude Code 额度") ],
          @[ @"antigravity", AGT(@"Antigravity 额度") ]
        ])
-    [rows addObject:AGRow(provider[1], AGT(@"低频读取缓存"), ^{
-            AGQuota *q = [AGQuota new];
-            q.provider = provider[0];
-            q.title = provider[1];
-            q.interval = 60;
-            [self push:q];
-          })];
+    [rows addObject:AGRow(provider[1],
+                          AGQuotaSummary(AGDict(self.quotas[provider[0]])), ^{
+                            AGQuota *q = [AGQuota new];
+                            q.provider = provider[0];
+                            q.title = provider[1];
+                            q.interval = 300;
+                            [self push:q];
+                          })];
   [rows
       addObject:AGRow(AGT(@"Claude 管理对话接收"),
                       AGT(@"恢复被 Desktop 回收的管理对话"), ^{
@@ -1000,7 +1195,7 @@ static NSString *AGLabel(NSString *key) {
               AGT(@"关于 Agbrio"),
               AGT(@"UIKit 原生预览 "
                   @"0.2."
-                  @"0\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。"),
+                  @"1\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。"),
               nil)];
   [rows addObject:AGRow(AGT(@"退出此设备"),
                         AGT(@"只退出当前 Agbrio 服务器的设备会话。"), ^{
@@ -1017,10 +1212,134 @@ static NSString *AGLabel(NSString *key) {
                                     }];
                               });
                         })];
+  NSMutableDictionary *byTitle = [NSMutableDictionary dictionary];
+  for (NSDictionary *row in rows) {
+    NSDictionary *entry = row;
+    for (NSArray *p in @[
+           @[ @"codex", AGT(@"Codex 额度") ],
+           @[ @"claude", AGT(@"Claude Code 额度") ],
+           @[ @"antigravity", AGT(@"Antigravity 额度") ]
+         ])
+      if ([row[@"title"] isEqual:p[1]]) {
+        NSDictionary *snapshot = AGDict(self.quotas[p[0]]),
+                     *window =
+                         AGDict(AGArray(AGDict(AGArray(snapshot[@"buckets"])
+                                                   .firstObject)[@"windows"])
+                                    .firstObject);
+        id meter = [snapshot[@"status"] isEqual:@"AVAILABLE"] &&
+                           !AGValue(window[@"usedTokens"]) &&
+                           ![snapshot[@"reason"] isEqual:@"LOCAL_ESTIMATE"]
+                       ? (window[@"remainingPercent"] ?: NSNull.null)
+                       : NSNull.null;
+        entry = AGVisualRow(row, @{@"type" : @"quota", @"meter" : meter});
+      }
+    byTitle[row[@"title"]] = entry;
+  }
+  [rows removeAllObjects];
+  NSArray *groups = @[
+    @[ AGT(@"概览"), AGT(@"运行状态") ],
+    @[
+      AGT(@"用量"), AGT(@"Codex 额度"), AGT(@"Claude Code 额度"),
+      AGT(@"Antigravity 额度")
+    ],
+    @[ AGT(@"连接"), AGT(@"MCP 助手连接"), AGT(@"Claude 管理对话接收") ],
+    @[ AGT(@"手机与设备"), AGT(@"连接与配对"), AGT(@"退出此设备") ],
+    @[ AGT(@"通知"), AGT(@"通知与邮件") ],
+    @[ AGT(@"工作区设置"), AGT(@"自动巡检"), AGT(@"回收站") ],
+    @[
+      AGT(@"应用维护"), AGT(@"语言"), AGT(@"外观"), AGT(@"缓存状态"),
+      AGT(@"关于 Agbrio")
+    ]
+  ];
+  for (NSArray *group in groups) {
+    [rows addObject:AGSection(group.firstObject)];
+    for (NSUInteger i = 1; i < group.count; i++)
+      if (byTitle[group[i]])
+        [rows addObject:byTitle[group[i]]];
+    if ([group.firstObject isEqual:AGT(@"通知")])
+      [rows addObject:AGRow(AGT(@"通知记录"),
+                            AGT(@"最近 20 条结果和状态变化，不计入待办。"), ^{
+                              AGOpenNotificationLog(self);
+                            })];
+    if ([group.firstObject isEqual:AGT(@"工作区设置")])
+      [rows addObject:AGRow(AGT(@"看板管理"), @"", ^{
+              self.tabBarController.selectedIndex = 1;
+            })];
+  }
   self.rows = rows;
   [self render];
+  if (!self.lastQuota ||
+      [NSDate.date timeIntervalSinceDate:self.lastQuota] >= 60) {
+    self.lastQuota = NSDate.date;
+    for (NSString *provider in @[ @"codex", @"claude", @"antigravity" ])
+      [AGAPI.shared
+             request:[NSString stringWithFormat:@"/%@-quota", provider]
+                body:nil
+          completion:^(id x, NSError *e) {
+            if (!e) {
+              NSDictionary *next = AGDict(x),
+                           *prior = AGDict(self.quotas[provider]);
+              BOOL unavailable = ![next[@"status"] isEqual:@"AVAILABLE"];
+              if (!unavailable || ![prior[@"status"] isEqual:@"AVAILABLE"])
+                self.quotas[provider] = next;
+              [self reload];
+            }
+          }];
+  }
 }
 @end
+
+@interface AGNotificationLog : AGList
+@end
+@implementation AGNotificationLog
+- (void)reload {
+  [AGAPI.shared
+         request:@"/codex-watches/events?after=0"
+            body:nil
+      completion:^(id x, NSError *e) {
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        NSMutableArray *rows = [NSMutableArray array];
+        NSArray *events =
+            [x isKindOfClass:NSArray.class] ? x : AGArray(AGDict(x)[@"events"]);
+        for (NSDictionary *event in [events reverseObjectEnumerator]) {
+          if (rows.count >= 20)
+            break;
+          [rows
+              addObject:AGRow(AGString(event[@"label"]),
+                              [NSString stringWithFormat:
+                                            @"%@ · %@",
+                                            AGState(AGDict(
+                                                event[@"snapshot"])[@"state"]),
+                                            AGWhen(event[@"observedAt"])],
+                              ^{
+                                [AGAPI.shared
+                                       request:@"/codex-watches"
+                                          body:nil
+                                    completion:^(id watches, NSError *error) {
+                                      for (NSDictionary *w in AGArray(watches))
+                                        if ([w[@"threadId"]
+                                                isEqual:event[@"threadId"]]) {
+                                          AGOpenChat(self, w);
+                                          break;
+                                        }
+                                    }];
+                              })];
+        }
+        self.rows = rows;
+        self.statusText = AGT(@"最近 20 条结果和状态变化，不计入待办。");
+        [self render];
+      }];
+}
+@end
+static void AGOpenNotificationLog(UIViewController *vc) {
+  AGNotificationLog *p = [AGNotificationLog new];
+  p.title = AGT(@"通知记录");
+  [vc.navigationController pushViewController:p animated:YES];
+}
 
 @interface AGTabs : UITabBarController
 @property BOOL checkedSession;
@@ -1032,22 +1351,24 @@ static NSString *AGLabel(NSString *key) {
     return;
   self.checkedSession = YES;
   [AGAPI.shared importOwnWebSession:^{
-    AGAPI.shared.initialized = YES;
-    [AGAPI.shared request:@"/auth/session"
-                     body:nil
-               completion:^(id x, NSError *e) {
-                 if (!e && ![AGDict(x)[@"authenticated"] boolValue]) {
-                   UINavigationController *nav =
-                       self.viewControllers.lastObject;
-                   self.selectedIndex = 3;
-                   [nav pushViewController:[AGConnection new] animated:YES];
-                 } else {
-                   UINavigationController *nav = self.selectedViewController;
-                   AGList *p = (id)nav.topViewController;
-                   if ([p isKindOfClass:AGList.class])
-                     [p resume];
-                 }
-               }];
+    AGImportPreferences(^{
+      AGAPI.shared.initialized = YES;
+      [AGAPI.shared request:@"/auth/session"
+                       body:nil
+                 completion:^(id x, NSError *e) {
+                   if (!e && ![AGDict(x)[@"authenticated"] boolValue]) {
+                     UINavigationController *nav =
+                         self.viewControllers.lastObject;
+                     self.selectedIndex = 3;
+                     [nav pushViewController:[AGConnection new] animated:YES];
+                   } else {
+                     UINavigationController *nav = self.selectedViewController;
+                     AGList *p = (id)nav.topViewController;
+                     if ([p isKindOfClass:AGList.class])
+                       [p resume];
+                   }
+                 }];
+    });
   }];
 }
 @end
@@ -1076,7 +1397,7 @@ static UIViewController *AGNativeRoot(void) {
     page.title = spec[1];
     UINavigationController *nav =
         [[UINavigationController alloc] initWithRootViewController:page];
-    nav.navigationBar.prefersLargeTitles = YES;
+    nav.navigationBar.prefersLargeTitles = NO;
     nav.tabBarItem =
         [[UITabBarItem alloc] initWithTitle:spec[1]
                                       image:[UIImage systemImageNamed:spec[2]]

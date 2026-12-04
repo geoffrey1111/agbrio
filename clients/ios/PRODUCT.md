@@ -4,6 +4,21 @@ This client extends Agbrio; the existing PWA and Host remain the product authori
 The owner requested an installable iPhone app retaining **all existing PWA
 functions**, not a reduced conversation-only replacement (2026-12-04).
 
+Owner correction 2026-12-04 after trying 0.2.0: replacing widgets with UIKit
+is not authorization to redesign the app. Preserve the incumbent PWA's content,
+information hierarchy, avatars, status semantics, grouping, page structure and
+interactions as closely as native controls permit. The owner rejected 0.2.0 for
+missing information, different layouts and interaction defects. Compilation and
+unit tests did not establish parity or acceptance.
+
+Version 0.2.1 restores that baseline using shared presentation rules and native
+conversation/message/table/image views. Its physical-device comparison remains
+open; never describe the owner-rejected 0.2.0 as an accepted native baseline.
+See PWA_FIDELITY.md for the per-surface mapping and explicit evidence limits.
+The free native + PWA push brief is queued in PUSH_VALIDATION.md. It must not
+interrupt the current restoration, and no push/deep-link claim is accepted
+without the owner's minimum physical-device test.
+
 Current development: version 0.2.0 replaces the app-owned shell and screens with
 UIKit, using existing authenticated mobile endpoints. The owner authorized this
 full interface migration after installing the container. The native build has

@@ -1,3 +1,8 @@
+Owner correction: 0.2.0 was rejected on the physical phone for changed layout,
+missing information and interactions. The implementation inventory below did
+not establish feature parity. Current restoration and acceptance boundaries are
+recorded in [PWA_FIDELITY.md](PWA_FIDELITY.md) for 0.2.1.
+
 # UIKit implementation and validation — 0.2.0 preview
 
 The native entry point is `AGNativeRoot()`, not `/mobile`. All rows below have

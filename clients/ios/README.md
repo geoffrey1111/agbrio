@@ -1,6 +1,12 @@
+Owner rejected the 0.2.0 layout and information loss. The 0.2.1 restoration
+follows [PWA_FIDELITY.md](PWA_FIDELITY.md), preserving the incumbent PWA's
+structure, content and interactions with UIKit controls. Free PWA push/deep-link
+verification is queued separately in [PUSH_VALIDATION.md](PUSH_VALIDATION.md).
+Physical acceptance remains open.
+
 # Agbrio iPhone UIKit preview
 
-Version 0.2.0 starts a native `UITabBarController` and UIKit navigation stacks.
+Version 0.2.1 starts a native `UITabBarController` and UIKit navigation stacks.
 The app-owned conversation directory, chat/composer, native text/file readers,
 creation, management, patrol, quota, pairing, notification/MCP settings and Bridge
 forms no longer mount `/mobile` as their presentation. See
@@ -23,7 +29,7 @@ changes are made.
 
 ```powershell
 python clients/ios/build.py --output D:/desktop/临时处理/Agbrio_UIKit全界面_1204/rebuild-001
-python clients/ios/build.py --verify D:/desktop/临时处理/Agbrio_UIKit全界面_1204/rebuild-001/Agbrio-iPhone-0.2.0-preview.ipa
+python clients/ios/build.py --verify D:/desktop/临时处理/Agbrio_UIKit全界面_1204/rebuild-001/Agbrio-iPhone-0.2.1-preview.ipa
 ```
 
 Optional `--clang` and `--sdk` select exact existing toolchain paths. The output

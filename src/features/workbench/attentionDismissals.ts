@@ -25,9 +25,4 @@ export function useDismissedAttention(){const [,rerender]=useState(0);useEffect(
 export const replyAttentionKey=(threadId:string,id:string)=>JSON.stringify(['reply',threadId,id]);
 export const asyncQuestionAttentionKey=(threadId:string,id:string,revision:number)=>JSON.stringify(['async-question',threadId,id,revision]);
 export const decisionAttentionKey=(threadId:string,childId:string|undefined,id:string,revision:number)=>JSON.stringify(['decision',threadId,childId??null,id,revision]);
-export function failedAttentionKey(w:{threadId:string;generation:number;lastMessageAt?:number|null;changedAt?:number|null;snapshot:{state:string;turnId:string|null;itemId:string|null}}){
- const {state,turnId,itemId}=w.snapshot;
- const identity=['failure',w.threadId,w.generation,state,turnId,itemId];
- if(w.threadId.startsWith('claude_code:')&&state==='FAILED'&&turnId&&itemId)return JSON.stringify(identity);
- return JSON.stringify([...identity,w.lastMessageAt??null,w.changedAt??null]);
-}
+export {failedAttentionKey} from './attentionIdentity';
