@@ -8,6 +8,7 @@ import settings from '../../../clients/ios/native/AGSettings.m?raw';
 import document from '../../../clients/ios/native/AGBoardContent.m?raw';
 import entry from '../../../clients/ios/Agbrio.m?raw';
 import commandSchema from '../../../src-tauri/src/watch_chat.rs?raw';
+import deliverySchema from '../../../src-tauri/src/watch_notifications.rs?raw';
 import managementSchema from '../../../crates/router-core/src/store/management_zones.rs?raw';
 import english from '../../../clients/ios/native/NativeEnglish.json';
 
@@ -24,6 +25,15 @@ it('keeps management actions aligned with the real CAS owner protocol',()=>{
  for(const action of actions.filter(a=>['CREATE','APPOINT','ADD','REMOVE','RENAME','DELETE','REPORTING','MEMBER_REPORTING','MOVE'].includes(a)))expect(managementSchema).toContain(`"${action}"`);
  expect(settings).not.toContain('@"MEMBER_NOTIFICATIONS"');
  expect(settings).toContain('@"fromRevision"');expect(settings).toContain('@"generation"');
+});
+it('retains delivery controls using the actual notification command protocol',()=>{
+ const schema=deliverySchema.split('pub enum DeliveryCommand {')[1].split('\n}')[0];
+ const variants=[...schema.matchAll(/^\s*(\w+)(?:\s*\{|,)/gm)].map(m=>m[1].replace(/[A-Z]/g,(c,i)=>`${i?'_':''}${c}`).toUpperCase());
+ const page=settings.split('@implementation AGNotifications')[1].split('\n@end')[0];
+ const used=[...page.matchAll(/@"action"\s*:\s*@"([A-Z_]+)"/g)].map(m=>m[1]);
+ for(const action of ['CHANNEL','NOTIFICATION_TYPES','EMAIL','TEST','FORGET_PASSWORD']) {
+  expect(used,action).toContain(action);expect(variants,action).toContain(action);
+ }
 });
 it('packages the native entry in dependency order rather than a web workbench root',()=>{
  const paths=['AGCore','AGPresentation','AGRichContent','AGChat','AGBoardContent','AGWorkbench','AGSettings'];let previous=-1;

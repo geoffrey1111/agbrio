@@ -9,6 +9,9 @@
 @property BOOL quietExpanded;
 @property NSDictionary *activity;
 @property UISegmentedControl *filter;
+@property BOOL watchReadFailed;
+@property BOOL bridgeReadFailed;
+@property BOOL activityReadFailed;
 - (void)buildRows;
 @end
 @implementation AGHome
@@ -16,6 +19,8 @@
   if (!AGSameOrigin(self.boundOrigin, AGAPI.shared.origin)) {
     self.watches = nil;
     self.bridges = nil;
+    self.activity = nil;
+    self.watchReadFailed = self.bridgeReadFailed = self.activityReadFailed = NO;
   }
   [super resume];
 }
@@ -202,17 +207,19 @@
                self.loading = NO;
                if (!e) {
                  self.watches = AGArray(x);
-                 self.statusText = nil;
-               } else
-                 self.statusText = AGT(@"暂时无法更新，保留上次列表。");
+               }
+               self.watchReadFailed = e != nil;
                [self buildRows];
              }];
   [AGAPI.shared
          request:@"/workstreams"
             body:nil
       completion:^(id x, NSError *e) {
-        if (e)
+        self.bridgeReadFailed = e != nil;
+        if (e) {
+          [self buildRows];
           return;
+        }
         NSMutableArray *bridges = [NSMutableArray array];
         for (NSDictionary *raw in AGArray(x)) {
           NSMutableDictionary *bridge = [raw mutableCopy];
@@ -228,14 +235,20 @@
         // Read-only activity API, restricted to displayed active Bridge
         // identities.
         NSArray *ids = [bridges valueForKey:@"id"];
-        if (!ids.count)
+        if (!ids.count) {
+          self.activityReadFailed = NO;
+          [self buildRows];
           return;
+        }
         [AGAPI.shared
                request:@"/bridge-activity"
                   body:@{@"workstreamIds" : ids}
             completion:^(id result, NSError *error) {
-              if (error)
+              self.activityReadFailed = error != nil;
+              if (error) {
+                [self buildRows];
                 return;
+              }
               NSMutableDictionary *activity = [NSMutableDictionary dictionary];
               for (NSDictionary *row in AGArray(result))
                 activity[AGString(row[@"workstreamId"])] = @{
@@ -316,6 +329,9 @@
     }
 }
 - (void)buildRows {
+  BOOL failed =
+      self.watchReadFailed || self.bridgeReadFailed || self.activityReadFailed;
+  self.statusText = failed ? AGT(@"列表暂不可读取，请稍后刷新。") : nil;
   NSDictionary *input = @{
     @"watches" : self.watches ?: @[],
     @"bridges" : self.bridges ?: @[],
@@ -346,10 +362,13 @@
       self.tabBarController.viewControllers.count > 2
           ? self.tabBarController.viewControllers[2]
           : nil;
-  inboxNav.tabBarItem.badgeValue =
-      todos.count
-          ? [NSString stringWithFormat:@"%lu", (unsigned long)todos.count]
-          : nil;
+  BOOL directoryReady =
+      self.watches && self.bridges && (!self.bridges.count || self.activity);
+  if (directoryReady && !failed)
+    inboxNav.tabBarItem.badgeValue =
+        todos.count
+            ? [NSString stringWithFormat:@"%lu", (unsigned long)todos.count]
+            : nil;
   if (inbox) {
     NSString *group;
     for (NSDictionary *card in todos) {
@@ -368,6 +387,16 @@
         AGString(card[@"next"])
       ] componentsJoinedByString:@"\n"];
       NSMutableDictionary *visual = [card mutableCopy];
+      visual[@"type"] = @"todo";
+      if (card[@"dismissKey"])
+        visual[@"dismissAction"] = [^{
+          NSMutableArray *dismissed =
+              [AGArray(AGPreference(@"dismissed")) mutableCopy];
+          if (![dismissed containsObject:card[@"dismissKey"]])
+            [dismissed addObject:card[@"dismissKey"]];
+          AGSavePreference(@"dismissed", dismissed);
+          [self buildRows];
+        } copy];
       visual[@"avatar"] = card[@"avatarName"];
       visual[@"avatarKind"] = AGDict(card[@"avatar"])[@"kind"];
       visual[@"tone"] = @"wait";
@@ -392,20 +421,14 @@
                             }
                           }),
                     visual)];
-      if (card[@"dismissKey"])
-        [rows addObject:AGRow(AGT(@"知道了"), @"", ^{
-                NSMutableArray *dismissed =
-                    [AGArray(AGPreference(@"dismissed")) mutableCopy];
-                [dismissed addObject:card[@"dismissKey"]];
-                AGSavePreference(@"dismissed", dismissed);
-                [self buildRows];
-              })];
     }
-    if (!todos.count)
+    if (!todos.count && directoryReady && !failed)
       [rows addObject:
                 AGRow(AGT(@"没有等你处理的事"),
                       AGT(@"有提问、待确认的发送或执行失败时，会出现在这里。"),
                       nil)];
+    else if (!todos.count && !failed)
+      [rows addObject:AGRow(AGT(@"正在读取待办…"), @"", nil)];
     [rows addObject:AGRow(AGT(@"看板审批"), @"", ^{
             self.tabBarController.selectedIndex = 1;
           })];
@@ -448,7 +471,7 @@
                 })];
         }
     }
-    if (!rows.count)
+    if (!rows.count && directoryReady && !failed)
       [rows addObject:AGRow(AGT(@"没有找到对话"),
                             AGT(@"尝试其他搜索，或点右上角添加对话。"), nil)];
   }
@@ -460,6 +483,14 @@
   NSDictionary *row = self.rows[index.row], *visual = AGDict(row[@"visual"]);
   if ([visual[@"type"] isEqual:@"section"])
     return AGHeadingCell(table, row);
+  if ([visual[@"type"] isEqual:@"todo"]) {
+    AGTodoCell *cell =
+        [table dequeueReusableCellWithIdentifier:@"todo"]
+            ?: [[AGTodoCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                 reuseIdentifier:@"todo"];
+    [cell apply:row];
+    return cell;
+  }
   if (visual[@"avatar"]) {
     AGConversationCell *cell =
         [table dequeueReusableCellWithIdentifier:@"conversation"]
@@ -680,9 +711,39 @@ static void AGOpenCreation(UIViewController *vc) {
 }
 
 @interface AGBoards : AGList
+@property BOOL managementMode;
+@property UIViewController *legacyPage;
+@property NSURL *legacyOrigin;
 @end
 @implementation AGBoards
+- (void)removeBoard:(NSDictionary *)board {
+  AGConfirm(self, AGT(@"取消接入"),
+            AGT(@"只取消 Agbrio 接入，不删除电脑上的文件。"), ^{
+              if (self.loading ||
+                  !AGSameOrigin(self.boundOrigin, AGAPI.shared.origin))
+                return;
+              self.loading = YES;
+              [AGAPI.shared
+                     request:[@"/boards/"
+                                 stringByAppendingString:AGEscape(board[@"id"])]
+                      method:@"DELETE"
+                        body:nil
+                  completion:^(id value, NSError *error) {
+                    self.loading = NO;
+                    if (error)
+                      AGAlert(self, AGT(@"操作结果需要核对"),
+                              AGT(@"不会自动重试。请刷新看板列表核对原接入。"));
+                    [self reload];
+                  }];
+            });
+}
 - (void)openLegacyBoard {
+  if (self.legacyPage && AGSameOrigin(self.legacyOrigin, AGAPI.shared.origin)) {
+    [self push:self.legacyPage];
+    return;
+  }
+  self.legacyPage = nil;
+  self.legacyOrigin = AGAPI.shared.origin;
   [AGAPI.shared
          request:@"/board-source"
             body:nil
@@ -700,9 +761,11 @@ static void AGOpenCreation(UIViewController *vc) {
             return;
           }
           AGBrowser *page = [AGBrowser new];
+          page.documentMode = YES;
           page.title = AGT(@"角色与美术看板");
           page.initialURL = url.URL;
           page.hidesBottomBarWhenPushed = YES;
+          self.legacyPage = page;
           [self push:page];
           return;
         }
@@ -719,6 +782,7 @@ static void AGOpenCreation(UIViewController *vc) {
               p.snapshot = AGDict(value);
               p.legacy = YES;
               p.hidesBottomBarWhenPushed = YES;
+              self.legacyPage = p;
               [self push:p];
             }];
       }];
@@ -733,7 +797,7 @@ static void AGOpenCreation(UIViewController *vc) {
       completion:^(id x, NSError *e) {
         self.loading = NO;
         NSMutableArray *rows = [NSMutableArray array];
-        for (NSDictionary *b in AGArray(x))
+        for (NSDictionary *b in AGArray(x)) {
           [rows
               addObject:AGRow(
                             AGString(b[@"title"]),
@@ -742,6 +806,8 @@ static void AGOpenCreation(UIViewController *vc) {
                             ^{
                               if ([AGString(b[@"kind"]) isEqual:@"REVIEW"]) {
                                 AGBrowser *p = [AGBrowser new];
+                                p.documentMode = YES;
+                                p.title = AGString(b[@"title"]);
                                 p.initialURL =
                                     [NSURL
                                         URLWithString:
@@ -775,6 +841,11 @@ static void AGOpenCreation(UIViewController *vc) {
                                       [self push:p];
                                     }];
                             })];
+          if (self.managementMode)
+            [rows addObject:AGRow(AGT(@"取消接入"), AGString(b[@"title"]), ^{
+                    [self removeBoard:b];
+                  })];
+        }
         [rows addObject:AGRow(AGT(@"角色与美术看板"),
                               AGT(@"原看板内容与批复记录"), ^{
                                 [self openLegacyBoard];

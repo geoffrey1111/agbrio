@@ -319,6 +319,144 @@ static void AGImportPreferences(void (^done)(void)) {
 }
 @end
 
+// A to-do is a card with its own source, body, context, next step and actions;
+// it must not inherit the compact conversation-row presentation.
+@interface AGTodoCell : UITableViewCell
+@property UIImageView *avatar;
+@property UILabel *heading;
+@property UILabel *source;
+@property UILabel *stamp;
+@property UILabel *body;
+@property UILabel *detail;
+@property UILabel *next;
+@property UIButton *openButton;
+@property UIButton *dismissButton;
+@property(copy) void (^openAction)(void);
+@property(copy) void (^dismissAction)(void);
+- (void)apply:(NSDictionary *)row;
+@end
+@implementation AGTodoCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)identifier {
+  if (!(self = [super initWithStyle:style reuseIdentifier:identifier]))
+    return nil;
+  self.backgroundColor = AGSurface();
+  self.selectionStyle = UITableViewCellSelectionStyleNone;
+  UIView *card = [UIView new];
+  card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+  card.layer.cornerRadius = 16;
+  card.layer.borderWidth = 0.5;
+  card.layer.borderColor = UIColor.separatorColor.CGColor;
+  self.avatar = [UIImageView new];
+  self.avatar.contentMode = UIViewContentModeScaleAspectFit;
+  self.heading = AGLabelView(UIFontTextStyleHeadline, 0);
+  self.source = AGLabelView(UIFontTextStyleCaption1, 0);
+  self.source.textColor = UIColor.secondaryLabelColor;
+  self.stamp = AGLabelView(UIFontTextStyleCaption1, 1);
+  self.stamp.textColor = UIColor.secondaryLabelColor;
+  [self.stamp
+      setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                      forAxis:UILayoutConstraintAxisHorizontal];
+  UIStackView *identity = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ self.heading, self.source ]];
+  identity.axis = UILayoutConstraintAxisVertical;
+  identity.spacing = 3;
+  UIStackView *header = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ self.avatar, identity, self.stamp ]];
+  header.spacing = 10;
+  header.alignment = UIStackViewAlignmentTop;
+  self.body = AGLabelView(UIFontTextStyleBody, 3);
+  self.detail = AGLabelView(UIFontTextStyleSubheadline, 0);
+  self.detail.textColor = UIColor.secondaryLabelColor;
+  self.next = AGLabelView(UIFontTextStyleSubheadline, 0);
+  self.openButton = [UIButton buttonWithType:UIButtonTypeSystem];
+  self.openButton.configuration =
+      [UIButtonConfiguration tintedButtonConfiguration];
+  [self.openButton addTarget:self
+                      action:@selector(open)
+            forControlEvents:UIControlEventTouchUpInside];
+  self.dismissButton = [UIButton buttonWithType:UIButtonTypeSystem];
+  for (UIButton *button in @[ self.openButton, self.dismissButton ]) {
+    [button setContentHuggingPriority:UILayoutPriorityRequired
+                              forAxis:UILayoutConstraintAxisHorizontal];
+    [button
+        setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                        forAxis:
+                                            UILayoutConstraintAxisHorizontal];
+  }
+  [self.dismissButton setTitle:AGT(@"知道了") forState:UIControlStateNormal];
+  [self.dismissButton addTarget:self
+                         action:@selector(dismiss)
+               forControlEvents:UIControlEventTouchUpInside];
+  UIStackView *footer = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ self.dismissButton, self.openButton ]];
+  footer.spacing = 8;
+  [footer setContentHuggingPriority:UILayoutPriorityRequired
+                            forAxis:UILayoutConstraintAxisHorizontal];
+  UIStackView *bodyRow =
+      [[UIStackView alloc] initWithArrangedSubviews:@[ self.body, footer ]];
+  bodyRow.alignment = UIStackViewAlignmentCenter;
+  bodyRow.spacing = 12;
+  UIStackView *content = [[UIStackView alloc]
+      initWithArrangedSubviews:@[ header, bodyRow, self.detail, self.next ]];
+  content.axis = UILayoutConstraintAxisVertical;
+  content.spacing = 8;
+  for (UIView *v in @[ card, content ])
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.contentView addSubview:card];
+  [card addSubview:content];
+  [NSLayoutConstraint activateConstraints:@[
+    [card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor
+                                       constant:18],
+    [card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor
+                                        constant:-18],
+    [card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor
+                                   constant:6],
+    [card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor
+                                      constant:-6],
+    [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor
+                                          constant:16],
+    [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor
+                                           constant:-16],
+    [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
+    [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor
+                                         constant:-16],
+    [self.avatar.widthAnchor constraintEqualToConstant:36],
+    [self.avatar.heightAnchor constraintEqualToConstant:36],
+    [self.openButton.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+    [self.dismissButton.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+  ]];
+  return self;
+}
+- (void)open {
+  if (self.openAction)
+    self.openAction();
+}
+- (void)dismiss {
+  if (self.dismissAction)
+    self.dismissAction();
+}
+- (void)apply:(NSDictionary *)row {
+  NSDictionary *v = AGDict(row[@"visual"]);
+  self.avatar.image = AGAvatar(v[@"avatar"]);
+  self.heading.text = AGString(row[@"title"]);
+  self.source.text = AGString(v[@"source"]);
+  self.stamp.text = AGWhen(v[@"at"]);
+  self.body.text = AGString(v[@"text"]);
+  self.detail.text = [NSString
+      stringWithFormat:@"%@%@", AGT(@"上游原话："), AGString(v[@"detail"])];
+  self.detail.hidden = !AGString(v[@"detail"]).length;
+  self.next.text = [NSString
+      stringWithFormat:@"%@%@", AGT(@"下一步："), AGString(v[@"next"])];
+  self.next.hidden = !AGString(v[@"next"]).length;
+  [self.openButton setTitle:AGString(v[@"action"])
+                   forState:UIControlStateNormal];
+  self.openAction = row[@"action"];
+  self.dismissAction = v[@"dismissAction"];
+  self.dismissButton.hidden = !self.dismissAction;
+}
+@end
+
 // A readable native message, preserving user/assistant alignment, original rich
 // text, selection, links, and the current receipt. No settings-cell truncation.
 @interface AGMessageCell : UITableViewCell <UITextViewDelegate>
@@ -609,6 +747,14 @@ static UITableViewCell *AGHeadingCell(UITableView *table, NSDictionary *row) {
 @end
 static UITableViewCell *AGDecoratedCell(UITableView *table, NSDictionary *row) {
   NSDictionary *visual = AGDict(row[@"visual"]);
+  if ([visual[@"type"] isEqual:@"todo"]) {
+    AGTodoCell *cell =
+        [table dequeueReusableCellWithIdentifier:@"todo"]
+            ?: [[AGTodoCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                 reuseIdentifier:@"todo"];
+    [cell apply:row];
+    return cell;
+  }
   if ([visual[@"type"] isEqual:@"quota"]) {
     AGQuotaMeterCell *c =
         [table dequeueReusableCellWithIdentifier:@"quotaMeter"]

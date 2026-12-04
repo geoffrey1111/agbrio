@@ -49,12 +49,8 @@
                                                     withString:host ?: @""];
   [self.web loadHTMLString:html baseURL:nil];
 }
-- (void)viewDidDisappear:(BOOL)animated {
-  [super viewDidDisappear:animated];
-  if (!self.navigationController)
-    [self.web.configuration.userContentController
-        removeScriptMessageHandlerForName:@"boardAsset"];
-}
+// The proxy holds a weak target. Keeping the document alive while navigating
+// back preserves its tab/scroll state and its asset channel for the next visit.
 - (void)webView:(WKWebView *)web
     didFinishNavigation:(WKNavigation *)navigation {
   if (self.injected || !AGString(self.snapshot[@"html"]).length)

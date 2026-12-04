@@ -349,6 +349,10 @@ static void AGPrompt(UIViewController *vc, NSString *title, NSString *value,
 - (void)request:(NSString *)path
            body:(NSDictionary *)body
      completion:(AGDone)done;
+- (void)request:(NSString *)path
+         method:(NSString *)method
+           body:(NSDictionary *)body
+     completion:(AGDone)done;
 - (void)download:(NSURL *)url completion:(void (^)(NSURL *, NSError *))done;
 - (void)importOwnWebSession:(void (^)(void))done;
 - (NSString *)scope:(NSString *)key;
@@ -405,7 +409,15 @@ static void AGPrompt(UIViewController *vc, NSString *title, NSString *value,
 - (void)request:(NSString *)path
            body:(NSDictionary *)body
      completion:(AGDone)done {
+  [self request:path method:body ? @"POST" : @"GET" body:body completion:done];
+}
+- (void)request:(NSString *)path
+         method:(NSString *)method
+           body:(NSDictionary *)body
+     completion:(AGDone)done {
   NSAssert(NSThread.isMainThread, @"UI API calls are serialized on main");
+  NSAssert(([@[ @"GET", @"POST", @"DELETE" ] containsObject:method]),
+           @"Unsupported API method");
   NSURL *origin = self.origin;
   NSURL *url = [NSURL URLWithString:[@"/v1/mobile" stringByAppendingString:path]
                       relativeToURL:origin]
@@ -419,7 +431,7 @@ static void AGPrompt(UIViewController *vc, NSString *title, NSString *value,
                               }]);
     return;
   }
-  BOOL read = body == nil;
+  BOOL read = [method isEqual:@"GET"];
   NSString *key = [origin.absoluteString stringByAppendingString:path];
   if (read && self.inflight[key]) {
     [self.inflight[key] addObject:[done copy]];
@@ -428,7 +440,7 @@ static void AGPrompt(UIViewController *vc, NSString *title, NSString *value,
   if (read)
     self.inflight[key] = [NSMutableArray arrayWithObject:[done copy]];
   NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:url];
-  r.HTTPMethod = read ? @"GET" : @"POST";
+  r.HTTPMethod = method;
   r.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
   [r setValue:@"application/json" forHTTPHeaderField:@"Accept"];
   [r setValue:origin.absoluteString forHTTPHeaderField:@"Origin"];
@@ -555,10 +567,12 @@ static void AGPrompt(UIViewController *vc, NSString *title, NSString *value,
 @property NSTimer *timer;
 @property NSTimeInterval interval;
 @property BOOL loading;
+@property BOOL retiring;
 @property NSArray *renderedRows;
 @property NSURL *boundOrigin;
 - (void)reload;
 - (void)render;
+- (void)releaseRows;
 - (void)push:(UIViewController *)controller;
 - (void)mutate:(NSString *)path
           body:(NSDictionary *)body
@@ -640,17 +654,26 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
 }
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  self.retiring = NO;
   [self resume];
 }
 - (void)viewWillDisappear:(BOOL)animated {
   [super viewWillDisappear:animated];
   [self suspend];
-  if (self.isMovingFromParentViewController ||
-      self.navigationController.isBeingDismissed) {
-    self.rows = @[];
-    self.renderedRows = nil;
-    [self.tableView reloadData];
-  }
+  self.retiring = self.isMovingFromParentViewController ||
+                  self.navigationController.isBeingDismissed;
+}
+- (void)viewDidDisappear:(BOOL)animated {
+  [super viewDidDisappear:animated];
+  if (self.retiring)
+    [self releaseRows];
+}
+- (void)releaseRows {
+  // UIKit still asks the outgoing page for cells during a Back transition.
+  // Release action closures only after it disappears, without reloading a
+  // half-cleared subclass data source into the active navigation animation.
+  self.rows = @[];
+  self.renderedRows = nil;
 }
 - (void)dealloc {
   [self.timer invalidate];
@@ -694,6 +717,10 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
   [self.refreshControl endRefreshing];
 }
 - (void)render {
+  if (self.retiring && !self.view.window) {
+    [self releaseRows];
+    return;
+  }
   [self.refreshControl endRefreshing];
   self.tableView.backgroundView = nil;
   NSMutableArray *display =
@@ -739,6 +766,9 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
   if (!c)
     c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"row"];
+  // Form switches share this reuse identifier with ordinary navigation rows.
+  // Clear the old view, not only accessoryType, before configuring this row.
+  c.accessoryView = nil;
   NSDictionary *r = self.rows[index.row];
   c.textLabel.text = r[@"title"];
   c.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];

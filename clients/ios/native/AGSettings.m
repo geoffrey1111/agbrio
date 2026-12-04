@@ -660,6 +660,12 @@ static NSString *AGLabel(NSString *key) {
     @"windowsStatus" : AGT(@"桌面提醒"),
     @"account" : AGT(@"发件邮箱"),
     @"recipient" : AGT(@"收件邮箱"),
+    @"uploadCount" : AGT(@"临时附件数量"),
+    @"eligibleBytes" : AGT(@"预计可清理（字节）"),
+    @"eligibleCount" : AGT(@"预计可清理数量"),
+    @"protectedBytes" : AGT(@"对话附件保留（字节）"),
+    @"protectedCount" : AGT(@"对话附件保留数量"),
+    @"removedCount" : AGT(@"已清理数量"),
     @"count" : AGT(@"数量")
   }[key];
 }
@@ -686,6 +692,16 @@ static NSString *AGLabel(NSString *key) {
                         [v isKindOfClass:NSNumber.class]))
             [rows addObject:AGRow(label, AGState(v), nil)];
         }
+        if ([self.path isEqual:@"/cache"])
+          [rows
+              addObject:
+                  AGRow(AGT(@"清理此设备图片与接口缓存"),
+                        AGT(@"只清理可重新读取的预览，不改草稿、登录或回执。"),
+                        ^{
+                          [AGAPI.shared.cache removeAllObjects];
+                          [AGThumbnails.shared.cache removeAllObjects];
+                          [self reload];
+                        })];
         if ([self.path isEqual:@"/cache"])
           [rows
               addObject:
@@ -735,30 +751,41 @@ static NSString *AGLabel(NSString *key) {
         self.snapshot = AGDict(x);
         NSMutableArray *rows = [NSMutableArray array];
         NSString *url = AGString(self.snapshot[@"mcpUrl"]);
+        [rows addObject:AGRow(AGT(@"连接助手"),
+                              AGT(@"先添加授权，再到助手中连接 "
+                                  @"MCP。原始对话和回执会保留。"),
+                              nil)];
         if (url.length)
           [rows addObject:AGRow(AGT(@"复制 MCP 地址"), url, ^{
                   UIPasteboard.generalPasteboard.string = url;
                 })];
         for (NSDictionary *g in AGArray(self.snapshot[@"grants"]))
           [rows
-              addObject:AGRow(AGString(g[@"label"]),
-                              AGInteger(g[@"revokedAt"]) ? AGT(@"已撤销")
-                                                         : AGT(@"已授权"),
-                              ^{
-                                if (AGInteger(g[@"revokedAt"]))
-                                  return;
-                                AGConfirm(
-                                    self, AGT(@"撤销这个助手授权？"),
-                                    AGString(g[@"label"]), ^{
-                                      [self mutate:[NSString
-                                                       stringWithFormat:
+              addObject:
+                  AGRow(AGString(g[@"label"]),
+                        [NSString
+                            stringWithFormat:
+                                @"%@ · %@\n%@",
+                                AGInteger(g[@"revokedAt"]) ? AGT(@"已撤销")
+                                                           : AGT(@"已授权"),
+                                AGWhen(g[@"expiresAt"]),
+                                [g[@"scope"] isEqual:@"INSTANCE"]
+                                    ? AGT(@"整个 Agbrio，包含以后新建的 Bridge")
+                                    : AGT(@"旧版单 Bridge 授权")],
+                        ^{
+                          if (AGInteger(g[@"revokedAt"]))
+                            return;
+                          AGConfirm(
+                              self, AGT(@"撤销这个助手授权？"),
+                              AGString(g[@"label"]), ^{
+                                [self mutate:[NSString stringWithFormat:
                                                            @"/assistant/grants/"
                                                            @"%@/revoke",
                                                            AGEscape(g[@"id"])]
-                                                body:@{}
-                                          completion:nil];
-                                    });
-                              })];
+                                          body:@{}
+                                    completion:nil];
+                              });
+                        })];
         self.rows = rows;
         [self render];
       }];
@@ -791,63 +818,138 @@ static NSString *AGLabel(NSString *key) {
 
 @interface AGNotifications : AGList
 @property NSDictionary *snapshot;
+@property BOOL settingsReady;
 @end
 @implementation AGNotifications
+- (void)toggle:(UISwitch *)sender {
+  if (self.loading || !self.settingsReady || sender.tag >= self.rows.count)
+    return;
+  void (^action)(void) = self.rows[sender.tag][@"action"];
+  if (action) {
+    sender.enabled = NO;
+    action();
+  }
+}
+- (UITableViewCell *)tableView:(UITableView *)table
+         cellForRowAtIndexPath:(NSIndexPath *)index {
+  UITableViewCell *cell = [super tableView:table cellForRowAtIndexPath:index];
+  NSDictionary *row = self.rows[index.row];
+  if (row[@"toggle"]) {
+    UISwitch *toggle = [UISwitch new];
+    toggle.on = AGBool(row[@"toggle"]);
+    toggle.enabled = !self.loading && self.settingsReady;
+    toggle.tag = index.row;
+    toggle.accessibilityLabel = row[@"title"];
+    [toggle addTarget:self
+                  action:@selector(toggle:)
+        forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = toggle;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+  }
+  return cell;
+}
+- (void)render {
+  [super render];
+  for (NSIndexPath *index in self.tableView.indexPathsForVisibleRows) {
+    if (index.row >= self.rows.count || !self.rows[index.row][@"toggle"])
+      continue;
+    UISwitch *toggle =
+        (id)[self.tableView cellForRowAtIndexPath:index].accessoryView;
+    if ([toggle isKindOfClass:UISwitch.class]) {
+      toggle.on = AGBool(self.rows[index.row][@"toggle"]);
+      toggle.enabled = !self.loading && self.settingsReady;
+    }
+  }
+}
+- (void)tableView:(UITableView *)table
+    didSelectRowAtIndexPath:(NSIndexPath *)index {
+  if (!self.loading && self.settingsReady)
+    [super tableView:table didSelectRowAtIndexPath:index];
+}
 - (void)reload {
+  if (self.loading)
+    return;
+  self.loading = YES;
   [AGAPI.shared
          request:@"/codex-watches/delivery"
             body:nil
       completion:^(id x, NSError *e) {
+        self.loading = NO;
         if (e) {
+          self.settingsReady = NO;
           self.statusText = e.localizedDescription;
           [self render];
           return;
         }
         self.snapshot = AGDict(x);
+        self.settingsReady = YES;
+        self.statusText = nil;
         NSMutableArray *rows = [NSMutableArray array];
         [rows addObject:AGRow(AGT(@"手机通知"),
                               AGT(@"此免费签名预览尚未接入 APNs；请保留原 PWA "
                                   @"接收系统推送。"),
                               nil)];
-        for (NSDictionary *c in AGArray(self.snapshot[@"channels"]))
-          [rows addObject:AGRow(AGString(c[@"channel"]),
-                                AGBool(c[@"enabled"]) ? AGT(@"已开启")
-                                                      : AGT(@"已关闭"),
-                                ^{
-                                  [self mutate:@"/codex-watches/delivery"
-                                            body:@{
-                                              @"action" : @"CHANNEL",
-                                              @"channel" : c[@"channel"],
-                                              @"enabled" :
-                                                  @(!AGBool(c[@"enabled"]))
-                                            }
-                                      completion:nil];
-                                })];
-        [rows
-            addObject:
-                AGRow(AGT(@"提醒类型"), AGT(@"任务完成、失败、提问或决策"), ^{
-                  NSDictionary *types =
-                      AGDict(self.snapshot[@"notificationTypes"]);
-                  [self
-                      push:AGMakeForm(
-                               AGT(@"提醒类型"),
-                               @[
-                                 AGField(@"completed", AGT(@"任务完成"),
-                                         @"bool", nil),
-                                 AGField(@"failed", AGT(@"任务执行失败"),
-                                         @"bool", nil),
-                                 AGField(@"actionRequired",
-                                         AGT(@"需要你回答或决策"), @"bool", nil)
-                               ],
-                               types, ^(NSDictionary *v, AGForm *f) {
-                                 [f mutate:@"/codex-watches/delivery"
-                                           body:@{
-                                             @"action" : @"NOTIFICATION_TYPES",
-                                             @"types" : v
-                                           }
-                                     completion:nil];
-                               })];
-                })];
+        for (NSDictionary *c in AGArray(self.snapshot[@"channels"])) {
+          NSString *name = @{
+            @"WEB" : AGT(@"浏览器推送"),
+            @"WINDOWS" : @"Windows",
+            @"EMAIL" : AGT(@"邮件提醒设置")
+          }[AGString(c[@"channel"])]
+                               ?: AGString(c[@"channel"]);
+          NSMutableDictionary *row = [AGRow(
+              name, AGBool(c[@"enabled"]) ? AGT(@"已开启") : AGT(@"已关闭"), ^{
+                [self mutate:@"/codex-watches/delivery"
+                    body:@{
+                      @"action" : @"CHANNEL",
+                      @"channel" : c[@"channel"],
+                      @"enabled" : @(!AGBool(c[@"enabled"]))
+                    }
+                    completion:^(id value, NSError *error) {
+                      [self reload];
+                    }];
+              }) mutableCopy];
+          row[@"toggle"] = @(AGBool(c[@"enabled"]));
+          [rows addObject:row];
+        }
+        NSDictionary *types = AGDict(self.snapshot[@"notificationTypes"]);
+        for (NSArray *kind in @[
+               @[ @"completed", AGT(@"任务完成") ],
+               @[ @"failed", AGT(@"任务执行失败") ],
+               @[ @"actionRequired", AGT(@"需要你回答或决策") ]
+             ]) {
+          if (![types[kind[0]] isKindOfClass:NSNumber.class])
+            continue;
+          NSMutableDictionary *row = [AGRow(
+              kind[1], AGBool(types[kind[0]]) ? AGT(@"已开启") : AGT(@"已关闭"),
+              ^{
+                NSMutableDictionary *next =
+                    [AGDict(self.snapshot[@"notificationTypes"]) mutableCopy];
+                next[kind[0]] = @(!AGBool(next[kind[0]]));
+                [self mutate:@"/codex-watches/delivery"
+                          body:@{
+                            @"action" : @"NOTIFICATION_TYPES",
+                            @"types" : next
+                          }
+                    completion:^(id value, NSError *error) {
+                      [self reload];
+                    }];
+              }) mutableCopy];
+          row[@"toggle"] = @(AGBool(types[kind[0]]));
+          [rows addObject:row];
+        }
+        [rows addObject:AGRow(AGT(@"Gmail 发件账号"),
+                              AGString(self.snapshot[@"account"]), nil)];
+        [rows addObject:AGRow(AGT(@"收件邮箱"),
+                              AGString(self.snapshot[@"recipient"]), nil)];
+        [rows addObject:AGRow(AGT(@"应用专用密码"),
+                              AGBool(self.snapshot[@"hasSecret"])
+                                  ? AGT(@"已保存；留空保留")
+                                  : AGT(@"未填写"),
+                              nil)];
+        if ([self.snapshot[@"windowsStatus"] isKindOfClass:NSString.class])
+          [rows
+              addObject:AGRow(AGT(@"桌面提醒"),
+                              AGString(self.snapshot[@"windowsStatus"]), nil)];
         [rows
             addObject:
                 AGRow(
@@ -886,8 +988,72 @@ static NSString *AGLabel(NSString *key) {
                                          completion:nil];
                                    })];
                     })];
+        if (AGBool(self.snapshot[@"hasSecret"])) {
+          [rows addObject:AGRow(AGT(@"发送测试邮件"),
+                                AGT(@"只在你点击确认后发送一次。"), ^{
+                                  AGConfirm(
+                                      self, AGT(@"发送测试邮件"),
+                                      AGString(self.snapshot[@"recipient"]), ^{
+                                        [self mutate:@"/codex-watches/delivery"
+                                                  body:@{
+                                                    @"action" : @"TEST",
+                                                    @"channel" : @"EMAIL"
+                                                  }
+                                            completion:^(id value,
+                                                         NSError *error) {
+                                              [self reload];
+                                            }];
+                                      });
+                                })];
+          [rows
+              addObject:AGRow(AGT(@"移除保存的密码"),
+                              AGT(@"同时关闭邮件提醒，不删除对话。"), ^{
+                                AGConfirm(
+                                    self, AGT(@"移除保存的密码"),
+                                    AGT(@"同时关闭邮件提醒，不删除对话。"), ^{
+                                      [self mutate:@"/codex-watches/delivery"
+                                                body:@{
+                                                  @"action" : @"FORGET_PASSWORD"
+                                                }
+                                          completion:^(id value,
+                                                       NSError *error) {
+                                            [self reload];
+                                          }];
+                                    });
+                              })];
+        }
+        [rows addObject:AGRow(AGT(@"通知记录"),
+                              AGT(@"最近 20 条结果和状态变化，不计入待办。"), ^{
+                                AGOpenNotificationLog(self);
+                              })];
+        [rows addObject:AGRow(AGT(@"Dot 与其他助手"),
+                              AGT(@"让助手检查通知页并读取原文；仅打开网页不保"
+                                  @"证自动唤醒。"),
+                              nil)];
+        for (NSArray *entry in @[
+               @[ AGT(@"复制通知页地址"), @"/mobile/notifications" ],
+               @[
+                 AGT(@"复制通知读取接口"),
+                 @"/v1/mobile/codex-watches/events?after=0&waitSeconds=20"
+               ]
+             ]) {
+          NSString *address = [NSURL URLWithString:entry[1]
+                                     relativeToURL:AGAPI.shared.origin]
+                                  .absoluteURL.absoluteString;
+          [rows addObject:AGRow(entry[0], address, ^{
+                  UIPasteboard.generalPasteboard.string = address;
+                })];
+        }
         for (NSDictionary *h in AGArray(self.snapshot[@"history"]))
-          [rows addObject:AGRow(AGString(h[@"channel"]), AGState(h[@"status"]),
+          [rows addObject:AGRow([NSString
+                                    stringWithFormat:@"#%@ · %@",
+                                                     h[@"eventSequence"] ?: @"",
+                                                     AGString(h[@"channel"])],
+                                [NSString
+                                    stringWithFormat:@"%@ · %@ · %@",
+                                                     AGState(h[@"status"]),
+                                                     h[@"attempts"] ?: @0,
+                                                     AGString(h[@"errorCode"])],
                                 nil)];
         self.rows = rows;
         [self render];
@@ -1078,8 +1244,14 @@ static NSString *AGLabel(NSString *key) {
 @property NSString *category;
 @property NSDictionary *overview;
 @property NSDate *lastOverview;
+@property NSDictionary *wakeStatus;
+@property NSDate *lastWakeStatus;
 @end
 @implementation AGSettings
+- (void)releaseRows {
+  self.settingsGroups = @[];
+  [super releaseRows];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
   return self.settingsGroups.count;
 }
@@ -1402,8 +1574,50 @@ static NSString *AGLabel(NSString *key) {
                              })];
     if ([group.firstObject isEqual:AGT(@"工作区设置")])
       [items addObject:AGRow(AGT(@"看板管理"), @"", ^{
-               self.tabBarController.selectedIndex = 1;
+               AGBoards *page = [AGBoards new];
+               page.managementMode = YES;
+               page.title = AGT(@"看板管理");
+               [self push:page];
              })];
+    if ([group.firstObject isEqual:AGT(@"连接")] && self.category.length) {
+      [items
+          addObject:
+              AGRow(
+                  AGT(@"后台接收说明"),
+                  AGT(@"原管理会话被回收且有通知等待时，按已保存设置恢复原会话"
+                      @"。打开成功不等于通知送达；仍按原身份和原回执核对。"),
+                  nil)];
+      if ([self.wakeStatus[@"enabled"] isKindOfClass:NSNumber.class])
+        [items addObject:AGRow(AGT(@"Claude 管理对话接收"),
+                               AGBool(self.wakeStatus[@"enabled"])
+                                   ? AGT(@"已开启")
+                                   : AGT(@"已关闭"),
+                               nil)];
+      for (NSDictionary *attempt in AGArray(self.wakeStatus[@"attempts"]))
+        [items
+            addObject:AGRow(AGWhen(attempt[@"at"]),
+                            [NSString
+                                stringWithFormat:@"%@\n%@",
+                                                 AGString(attempt[@"status"]),
+                                                 AGString(
+                                                     attempt[@"receiverId"])],
+                            nil)];
+    }
+    if ([group.firstObject isEqual:AGT(@"应用维护")] && self.category.length) {
+      [items addObject:AGRow(AGT(@"头像来源"),
+                             @"DiceBear Sprouts · Critters · CC0 1.0", nil)];
+      [items addObject:AGRow(AGT(@"联系作者"), @"geoffreyzjx@qq.com", ^{
+               UIActivityViewController *share =
+                   [[UIActivityViewController alloc]
+                       initWithActivityItems:@[ @"geoffreyzjx@qq.com" ]
+                       applicationActivities:nil];
+               share.popoverPresentationController.sourceView = self.view;
+               share.popoverPresentationController.sourceRect =
+                   CGRectMake(self.view.bounds.size.width / 2,
+                              self.view.bounds.size.height / 2, 1, 1);
+               [self presentViewController:share animated:YES completion:nil];
+             })];
+    }
     [sections addObject:@{
       @"title" : group.firstObject,
       @"rows" : items,
@@ -1452,14 +1666,8 @@ static NSString *AGLabel(NSString *key) {
                                                        watches[@"enabled"],
                                                        watches[@"total"]],
                             nil)];
-    for (NSString *name in @[
-           AGT(@"Codex 额度"), AGT(@"Claude Code 额度"),
-           AGT(@"Antigravity 额度")
-         ]) {
-      NSDictionary *row = byTitle[name];
-      [rows addObject:AGVisualRow(AGRow(row[@"title"], row[@"subtitle"], nil),
-                                  AGDict(row[@"visual"]))];
-    }
+    // Provider windows belong to Usage. Keep Overview for connection/runtime
+    // readings rather than presenting the same quota controls twice.
     sections = [NSMutableArray arrayWithObject:@{
       @"title" : self.category,
       @"rows" : [rows copy],
@@ -1508,8 +1716,25 @@ static NSString *AGLabel(NSString *key) {
   self.settingsGroups = sections;
   self.rows = rows;
   [self render];
-  if (!self.lastQuota ||
-      [NSDate.date timeIntervalSinceDate:self.lastQuota] >= 60) {
+  if ([self.category isEqual:AGT(@"连接")] &&
+      (!self.lastWakeStatus ||
+       [NSDate.date timeIntervalSinceDate:self.lastWakeStatus] >= 60)) {
+    self.lastWakeStatus = NSDate.date;
+    [AGAPI.shared request:@"/claude-manager-wake"
+                     body:nil
+               completion:^(id value, NSError *error) {
+                 if (!error) {
+                   self.wakeStatus = AGDict(value);
+                   [self reload];
+                 } else {
+                   self.statusText = error.localizedDescription;
+                   [self render];
+                 }
+               }];
+  }
+  if ([self.category isEqual:AGT(@"用量")] &&
+      (!self.lastQuota ||
+       [NSDate.date timeIntervalSinceDate:self.lastQuota] >= 60)) {
     self.lastQuota = NSDate.date;
     for (NSString *provider in @[ @"codex", @"claude", @"antigravity" ])
       [AGAPI.shared
@@ -1584,9 +1809,42 @@ static void AGOpenNotificationLog(UIViewController *vc) {
 @interface AGTabs : UITabBarController
 @property BOOL checkedSession;
 @property BOOL navigationReading;
+@property NSUInteger navigationRetries;
+@property NSString *navigationRetryID;
 - (void)consumeNavigation;
+- (void)retryNavigation:(NSDictionary *)intent;
 @end
 @implementation AGTabs
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(consumeNavigation)
+             name:UIApplicationDidBecomeActiveNotification
+           object:nil];
+}
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+- (void)retryNavigation:(NSDictionary *)intent {
+  if (self.navigationRetries >= 2)
+    return;
+  self.navigationRetries++;
+  __weak AGTabs *weak = self;
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW,
+                    (int64_t)(self.navigationRetries * 2 * NSEC_PER_SEC)),
+      dispatch_get_main_queue(), ^{
+        AGTabs *tabs = weak;
+        if (tabs && tabs.view.window &&
+            UIApplication.sharedApplication.applicationState ==
+                UIApplicationStateActive &&
+            [AGString([NSUserDefaults.standardUserDefaults
+                dictionaryForKey:@"AGNavigationIntent"][@"id"])
+                isEqual:intent[@"id"]])
+          [tabs consumeNavigation];
+      });
+}
 - (void)openNavigationTarget:(NSDictionary *)target
                       intent:(NSDictionary *)intent {
   if (![AGAPI.shared.origin.absoluteString isEqual:intent[@"origin"]]) {
@@ -1598,26 +1856,33 @@ static void AGOpenNotificationLog(UIViewController *vc) {
     self.navigationReading = NO;
     return;
   }
+  NSString *endpoint = [thread hasPrefix:@"claude_code:"]
+                           ? @"/claude-code/chat/"
+                           : @"/codex-watches/chat/";
   [AGAPI.shared
-         request:@"/codex-watches"
+         request:[endpoint stringByAppendingString:AGEscape(thread)]
             body:nil
       completion:^(id value, NSError *error) {
         self.navigationReading = NO;
-        if (error ||
-            ![AGString([NSUserDefaults.standardUserDefaults
+        if (![AGString([NSUserDefaults.standardUserDefaults
                 dictionaryForKey:@"AGNavigationIntent"][@"id"])
                 isEqual:intent[@"id"]] ||
             ![AGAPI.shared.origin.absoluteString isEqual:intent[@"origin"]])
           return;
-        [NSUserDefaults.standardUserDefaults
-            removeObjectForKey:@"AGNavigationIntent"];
-        for (NSDictionary *watch in AGArray(value)) {
-          if (![AGString(watch[@"threadId"]) isEqual:thread])
-            continue;
-          self.selectedIndex = 0;
+        if (error) {
+          [self retryNavigation:intent];
+          return;
+        }
+        NSDictionary *watch = AGDict(AGDict(value)[@"watch"]);
+        if ([AGString(watch[@"threadId"]) isEqual:thread]) {
           UINavigationController *navigation = self.viewControllers.firstObject;
-          if (navigation.topViewController.presentedViewController)
+          UINavigationController *current = self.selectedViewController;
+          if (current.topViewController.presentedViewController ||
+              navigation.topViewController.presentedViewController)
             return;
+          [NSUserDefaults.standardUserDefaults
+              removeObjectForKey:@"AGNavigationIntent"];
+          self.selectedIndex = 0;
           [navigation popToRootViewControllerAnimated:NO];
           AGChat *chat = [AGChat new];
           chat.watch = watch;
@@ -1627,6 +1892,8 @@ static void AGOpenNotificationLog(UIViewController *vc) {
           [navigation pushViewController:chat animated:YES];
           return;
         }
+        [NSUserDefaults.standardUserDefaults
+            removeObjectForKey:@"AGNavigationIntent"];
         AGAlert(self, AGT(@"原对话暂不可用"),
                 AGT(@"请在 PWA 中打开原通知核对。"));
       }];
@@ -1639,6 +1906,10 @@ static void AGOpenNotificationLog(UIViewController *vc) {
       dictionaryForKey:@"AGNavigationIntent"];
   if (!intent.count)
     return;
+  if (![self.navigationRetryID isEqual:intent[@"id"]]) {
+    self.navigationRetryID = intent[@"id"];
+    self.navigationRetries = 0;
+  }
   if (![AGString(intent[@"origin"])
           isEqual:AGAPI.shared.origin.absoluteString] ||
       NSDate.date.timeIntervalSince1970 - AGDouble(intent[@"at"]) > 600) {
@@ -1653,6 +1924,8 @@ static void AGOpenNotificationLog(UIViewController *vc) {
       completion:^(id session, NSError *error) {
         if (error || !AGBool(AGDict(session)[@"authenticated"])) {
           self.navigationReading = NO;
+          if (error)
+            [self retryNavigation:intent];
           return;
         }
         if (![AGAPI.shared.origin.absoluteString isEqual:intent[@"origin"]]) {
@@ -1666,6 +1939,7 @@ static void AGOpenNotificationLog(UIViewController *vc) {
                      completion:^(id value, NSError *failure) {
                        if (failure) {
                          self.navigationReading = NO;
+                         [self retryNavigation:intent];
                          return;
                        }
                        NSDictionary *event = AGDict(value),
@@ -1704,7 +1978,7 @@ static void AGOpenNotificationLog(UIViewController *vc) {
                      AGList *p = (id)nav.topViewController;
                      if ([p isKindOfClass:AGList.class])
                        [p resume];
-                     if (!e && AGBool(AGDict(x)[@"authenticated"]))
+                     if (e || AGBool(AGDict(x)[@"authenticated"]))
                        [self consumeNavigation];
                    }
                  }];
@@ -1757,6 +2031,51 @@ static BOOL AGNativeOpenURL(UIViewController *root, NSURL *url) {
   return YES;
 }
 static UIViewController *AGNativeRoot(void) {
+  if ([NSProcessInfo.processInfo.environment[@"AGBRIO_IOS_UI_FIXTURE"]
+          isEqual:@"todo"]) {
+    // Exercise the production UIKit cell with static edge data. No account,
+    // watch, send, dismissal preference or server route is read or changed.
+    AGList *page = [[AGList alloc] initWithStyle:UITableViewStylePlain];
+    page.title = @"UI fixture · pending cards";
+    page.interval = 0;
+    [page loadViewIfNeeded];
+    page.tableView.backgroundColor = AGSurface();
+    page.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    __weak AGList *weakPage = page;
+    void (^inspect)(void) = ^{
+      AGAlert(weakPage, @"UI fixture",
+              @"Local interaction only; no production action.");
+    };
+    page.statusText =
+        @"Developer fixture · actual UIKit cell · no server calls";
+    page.rows = @[
+      AGVisualRow(
+          AGRow(@"很长的对话标题：原生待办卡片的正文、上下文和操作不能相互遮挡",
+                @"", inspect),
+          @{
+            @"type" : @"todo",
+            @"avatar" : @"sprouts-01",
+            @"source" : @"Codex",
+            @"text" : @"这是用于检查三行摘要的长文本。实际正文必须能够换行，操"
+                      @"作按钮不能挤掉文字。更多内容通过原始对话查看，不能把未"
+                      @"读取的数据显示成没有待办。",
+            @"detail" : @"这段上游原话需要保留，并且能够在窄屏中正常换行。",
+            @"next" : @"核对原始提问后再决定，不会因为打开卡片自动发送或审批。",
+            @"action" : @"去回答",
+            @"dismissAction" : inspect,
+            @"at" : @(NSDate.date.timeIntervalSince1970 * 1000)
+          }),
+      AGVisualRow(AGRow(@"待确认的发送", @"", inspect), @{
+        @"type" : @"todo",
+        @"avatar" : @"critters-01",
+        @"source" : @"Antigravity",
+        @"text" : @"原回执仍然需要核对。打开只导航，不会重发。",
+        @"action" : @"核对发送"
+      })
+    ];
+    [page render];
+    return [[UINavigationController alloc] initWithRootViewController:page];
+  }
   if ([NSProcessInfo.processInfo.environment[@"AGBRIO_IOS_UI_FIXTURE"]
           isEqual:@"route-validation"]) {
     // Run the actual NSURL parser on the phone, without starting authenticated

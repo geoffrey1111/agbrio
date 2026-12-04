@@ -38,6 +38,7 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 @property(nonatomic, strong) NSURL *initialURL;
 @property(nonatomic, strong) UIProgressView *progress;
 @property(nonatomic, strong) UILabel *status;
+@property BOOL documentMode;
 @property(nonatomic, strong) NSMutableDictionary<NSValue *, NSURL *> *downloads;
 - (BOOL)handleShortcut:(NSString *)type;
 @end
@@ -45,7 +46,8 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 @implementation AGBrowser
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.title = @"Agbrio";
+  if (!self.title.length)
+    self.title = @"Agbrio";
   self.view.backgroundColor = [UIColor colorWithRed:0.969
                                               green:0.965
                                                blue:0.957
@@ -91,10 +93,14 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
                                                constant:-16],
     // The existing web layout owns env(safe-area-inset-*). Cover the entire
     // window here rather than reserving the same safe areas a second time.
-    [self.web.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+    [self.web.topAnchor constraintEqualToAnchor:self.documentMode
+                                                    ? safe.topAnchor
+                                                    : self.view.topAnchor],
     [self.web.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
     [self.web.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-    [self.web.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+    [self.web.bottomAnchor constraintEqualToAnchor:self.documentMode
+                                                       ? safe.bottomAnchor
+                                                       : self.view.bottomAnchor]
   ]];
   [self.web addObserver:self
              forKeyPath:@"estimatedProgress"
@@ -251,7 +257,8 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
 - (void)foreground {
   // Notify the incumbent passive-read lifecycle. Never reload, submit a task,
   // mutate credentials, or replay a pending write on foreground entry.
-  if (AGSameOrigin(self.web.URL, self.origin))
+  if (!self.documentMode && self.view.window &&
+      AGSameOrigin(self.web.URL, self.origin))
     [self.web evaluateJavaScript:@"window.dispatchEvent(new Event('pageshow'))"
                completionHandler:nil];
 }
@@ -501,14 +508,16 @@ static BOOL AGLocalDocument(NSURL *url, NSURL *origin) {
   self.window.rootViewController = AGNativeRoot();
   [self.window makeKeyAndVisible];
   if (options.URLContexts.count == 1)
-    AGNativeOpenURL(self.window.rootViewController, options.URLContexts.anyObject.URL);
+    AGNativeOpenURL(self.window.rootViewController,
+                    options.URLContexts.anyObject.URL);
   if (options.shortcutItem)
     dispatch_async(dispatch_get_main_queue(), ^{
       AGNativeShortcut(self.window.rootViewController,
                        options.shortcutItem.type);
     });
 }
-- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
+- (void)scene:(UIScene *)scene
+    openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
   if (contexts.count == 1)
     AGNativeOpenURL(self.window.rootViewController, contexts.anyObject.URL);
 }

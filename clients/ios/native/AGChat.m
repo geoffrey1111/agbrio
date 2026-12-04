@@ -11,6 +11,9 @@ static void AGOpenChild(AGChat *, NSDictionary *);
 @property NSMutableArray *attachments;
 @property NSString *cursor;
 @property NSString *historyRevision;
+@property BOOL historyLoading;
+@property BOOL historyRefreshQueued;
+@property NSString *historyError;
 @property NSString *mode;
 @property NSDictionary *mediaScope;
 @property NSString *model;
@@ -80,11 +83,8 @@ static void AGOpenChild(AGChat *, NSDictionary *);
     [self.attemptIDs addObject:self.pendingID];
   self.navigationItem.largeTitleDisplayMode =
       UINavigationItemLargeTitleDisplayModeNever;
-  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-      initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"]
-              style:UIBarButtonItemStylePlain
-             target:self
-             action:@selector(options)];
+  // Match the phone composer: one options entry beside Send. The navigation
+  // bar previously opened the very same sheet and duplicated this control.
   self.composerBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 140)];
   self.composerBar.backgroundColor = AGSurface();
   self.composerBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -285,7 +285,6 @@ static void AGOpenChild(AGChat *, NSDictionary *);
         self.readReady = YES;
         BOOL changed = ![self.historyRevision isEqual:[self revision:state]];
         if (changed || !self.messages.count) {
-          self.historyRevision = [self revision:state];
           [self loadHistory:NO];
         } else
           [self buildRows];
@@ -302,6 +301,15 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                        (unsigned long)AGString(s[@"text"]).hash];
 }
 - (void)loadHistory:(BOOL)older {
+  if (self.historyLoading) {
+    if (!older)
+      self.historyRefreshQueued = YES;
+    return;
+  }
+  if (older && !self.cursor.length)
+    return;
+  self.historyLoading = YES;
+  NSString *requestedRevision = [self revision:self.state ?: @{}];
   NSUInteger scrollEpoch = self.scrollEpoch;
   CGFloat oldHeight = self.tableView.contentSize.height;
   CGPoint oldOffset = self.tableView.contentOffset;
@@ -314,8 +322,11 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                : (id)NSNull.null
            }
       completion:^(id value, NSError *error) {
+        self.historyLoading = NO;
+        BOOL refreshQueued = self.historyRefreshQueued;
+        self.historyRefreshQueued = NO;
         if (error) {
-          self.statusText = error.localizedDescription;
+          self.historyError = error.localizedDescription;
           [self buildRows];
           return;
         }
@@ -327,10 +338,15 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                                : @[ self.messages, incoming ])
                               : nil;
         if (!merged) {
-          self.statusText = AGT(@"读取未完成，请检查网络与电脑上的 Agbrio。");
-          [self render];
+          self.historyError = AGT(@"读取未完成，请检查网络与电脑上的 Agbrio。");
+          [self buildRows];
           return;
         }
+        self.historyError = nil;
+        // A failed/in-flight page is not an accepted revision. The next normal
+        // read will retry it; latest and older pages never race one another.
+        if (!older)
+          self.historyRevision = requestedRevision;
         self.messages = [merged mutableCopy];
         if (older)
           self.olderPagesLoaded = YES;
@@ -350,7 +366,13 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                                inSection:0]
                     atScrollPosition:UITableViewScrollPositionBottom
                             animated:NO];
-        if (self.navigationItemID.length)
+        BOOL visible = self.isViewLoaded && self.view.window &&
+                       self.navigationController.topViewController == self &&
+                       UIApplication.sharedApplication.applicationState ==
+                           UIApplicationStateActive;
+        if (refreshQueued && visible)
+          [self loadHistory:NO];
+        else if (self.navigationItemID.length && visible)
           [self locateNavigationItem];
       }];
 }
@@ -422,6 +444,9 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                      .lastPathComponent,
                                  AGString(state[@"host"]), activity,
                                  phase ? @" · " : @"", phase ?: @""];
+  if (self.historyError.length)
+    self.statusText =
+        [self.statusText stringByAppendingFormat:@"\n%@", self.historyError];
   NSMutableArray *rows = [NSMutableArray array];
   if (self.cursor)
     [rows addObject:AGRow(AGT(@"加载更早消息"), AGT(@"保留当前对话位置"), ^{

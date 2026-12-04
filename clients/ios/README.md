@@ -1,7 +1,15 @@
-Prepared build: 0.2.13 / 16, not installed. Inline form editing and Overview/refresh
+Current cover-installed build: **0.2.22 / 25**. The owner rejected full UI parity on 0.2.18;
+see PRODUCT.md and DEVICE_VALIDATION.md for the exact corrections, installed
+readbacks and remaining gaps. Current desktop rc.207 is signed/prechecked locally
+only; it has not replaced running rc.205. No public release was performed.
+
+Historical preparation note: 0.2.14 / 17 was not installed. It also fixes overlapping history reads
+and retaining an unaccepted revision after failed history fetches.
+Inline form editing and Overview/refresh
 refinements have compile/regression checks; real phone inspection waits for the
-owner to free the device. APNs is deferred; no notification-only PWA is required
-as the accepted final architecture. See PRODUCT.md for the latest direction.
+owner to free the device. Latest decision: native + complete PWA coexist;
+notification handoff is opt-in and awaits physical verification. APNs is out
+of scope. See PRODUCT.md for the phased distribution/update direction.
 
 Physically inspected UI build: 0.2.11 / 14. Settings categories open
 flat pages; see [PRODUCT.md](PRODUCT.md) and [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md).

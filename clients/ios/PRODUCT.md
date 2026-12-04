@@ -1,10 +1,68 @@
-Current work 0.2.13 (not installed): short form fields use inline native input,
+## Current correction: preserve the actual phone interaction (2026-12-04)
+
+The owner rejected 0.2.18 / 21 as a finished PWA-to-UIKit conversion. A current
+installed version is not a UI acceptance result. Reconcile the original phone
+page's information, controls, hierarchy, layout and interaction rather than
+inventing generic table rows or adding duplicate entry points.
+
+The current cover-installed build is 0.2.22 / 25. Overview owns runtime/connection readings;
+Usage alone owns provider windows and their reads. Chat options have one entry
+beside the composer, not a second navigation-bar button opening the same sheet.
+To-do cards retain separate source/avatar/time, body, upstream context, next step
+and inline actions using UIKit. Their body preview follows the PWA's three-line
+presentation; the original conversation remains the complete-content destination.
+Incomplete or failed directory reads must not claim that there are no pending
+tasks or clear the badge. Keep the existing read frequency and retry fences.
+
+The existing HTML review board remains its original document, not a replacement
+UIKit UI. Its embedded document must respect native navigation safe areas and
+retain selected tabs/scroll on a return visit. Physical 0.2.19 checking exposed
+the original clipped tab bar; UI-resource and motion tabs and motion-page return
+were then observed. Directory failure on installed desktop rc.205 is a separate
+backend issue; rc.207 is prepared with the existing registry fix, not installed.
+All original board import/approval/permission flows and full owner visual
+acceptance remain open. Do not mark the entire conversion complete.
+
+Knowledge receipt: Level 2, PRINCIPLE-JUDGMENT-005 (experimental), used only to
+keep a control conversion separate from adoption of a changed layout. Capture:
+no new Candidate; this feedback refines this project's existing preservation rule.
+
+## Current owner decision: native + complete PWA, P0 first (2026-12-04)
+
+Latest Settings clarification: all original phone PWA information and controls
+must remain. Grouping and fewer taps do not authorize omission. Related readings
+and controls belong on the category page; minimize child pages. SETTINGS_PARITY.md
+tracks the actual mobile baseline separately from desktop-only authorities.
+
+The native iOS app is the daily interaction client; the complete PWA remains a
+supported cross-platform client. The owner now accepts both installed on iPhone.
+For native users only, an optional PWA notification handoff mode may navigate to
+the exact native conversation/message after physical verification, retaining PWA
+message details and fallback. Ordinary PWA users keep the existing behavior.
+No paid Apple Developer Program, App Store work, third-party signing, Bark or
+native APNs service in this stage. This supersedes the preceding one-app-only
+decision and its rejected PWA-relay constraint.
+
+P0: stable native UI/interaction, message loading/sync/performance, existing PWA
+Web Push and experimentally verified notification navigation. P1 starts only
+after this is stable: evaluate GitHub Releases plus a compatible AltStore Classic /
+SideStore Source for user-side signing, cover installs and updates. Keep public
+stable and development previews separate. P2 update hints are optional; signing
+and installation stay with the sideloading tool. No duplicate updater or download
+service, UDID collection, residency service or commercial infrastructure.
+Public publication still needs its own explicit release authorization.
+See DISTRIBUTION.md for the source/release inspection and compatibility gates.
+
+Current prepared work 0.2.14 (not installed): latest/older history requests are
+serialized; failed history pages retain the previous revision so ordinary reads
+can retry. History errors remain visible and late responses do not schedule
+additional reads after leaving/backgrounding. The 0.2.13 short form fields use inline native input,
 integer fields validate before saving, settings entry heights follow wrapped
 Dynamic Type, and Overview displays actual nested Host/connection/watch readings.
 Visible-page refresh is guarded against duplicate resume and hidden navigation
 pages. No new phone use or cover update until the owner makes the phone available.
-APNs is deferred to the owner's account work. One final installed native app is
-the target; retaining a notification-only PWA is not an accepted final solution.
+APNs is out of current scope. The latest decision above supersedes the earlier
+single-installed-app constraint. Phone availability remains required for device use.
 
 Current owner correction after 0.2.5: the category index replaces quick navigation.
 Do not retain the quick-guide strip or accordion. One category tap opens its

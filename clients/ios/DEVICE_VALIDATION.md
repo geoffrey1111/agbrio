@@ -1,4 +1,77 @@
-Current development build 0.2.13 / 16 has not been installed or visually checked.
+## Latest device checkpoint 2026-12-04
+
+The owner made the unlocked/trusted phone available. Readback confirmed native
+0.2.18 / 21, then AltStore cover-install confirmed 0.2.19 / 22. UIKit compiler
+output is not visual acceptance. 0.2.20 / 23 was subsequently cover-installed;
+0.2.21 / 24 and final 0.2.22 / 25 were subsequently cover-installed and read back.
+The 63 affected native/PWA regressions passed; compilation/package integrity
+passed. Installation and final screenshots are recorded below when observed.
+
+Observed 0.2.19: the board's original header and three tabs are visible below
+the native navigation bar; UI-resource and motion tabs opened. Back to directory
+and re-entry retained motion selection. No approval, refresh/retry-save button or
+business message was used. Native to-do rows were observed as distinct source,
+body/context/next-step and actions; a follow-up layout correction follows the
+PWA's outlined card, three-line preview and action beside the body.
+0.2.20 also exposed a failed cold-start read incorrectly presented as no tasks.
+0.2.21 distinguishes incomplete/error/confirmed-empty states and retains the
+badge on incomplete/error reads, without changing the polling frequency.
+Its developer `todo` launch fixture reuses AGTodoCell with static long text and
+local-only button actions; it never loads an account or sends server commands.
+On 0.2.22 the actual UIKit cell was observed with a long title, three-line body,
+retained context/next step, two adjacent actions and a one-action second card.
+The final button hugging fix prevents the single action from stretching across
+the card and unnecessarily squeezing its text. This is controlled static data,
+not a claim that a live failed send/permission/dismissal was resolved.
+The fixture button opened its local-only alert on the phone. Normal launch then
+restored the real app. Overview showed native 0.2.22, running desktop rc.205 and
+actual connection/watch readings without quota duplicates. Usage separately
+showed Codex/Claude windows and unavailable AGY. Back from both pages worked.
+The exact maintenance conversation was filtered/opened read-only: its navigation
+bar had no duplicate options button; the composer retained its options control.
+
+Evidence retained outside Git in the device tool root: `todo-0222-fixture.png`,
+`todo-0222-local-action.png`, `overview-0222-first.png`, `usage-0222-first.png`,
+`own-chat-options-0222.png` and the 0.2.19 board tab/return frames. The static
+fixture is not live provider acceptance. No business message, dismissal, approval,
+notification setting, email or remote cache cleanup was submitted.
+
+Cleanup: 30 exact disposable artifact targets (168,573,542 logical bytes) moved
+to the designated D `_trash/20261204/01a22f5c/ios-parity-0222` quarantine; a
+same-volume move frees zero bytes. Retained 0.2.22 deliverables, 0.2.18 recovery,
+current rc.207 signed package/preflight, source and selected evidence. Temporary
+Ego space closed, its localhost preference restored off and its Vite server
+stopped. Only the separate probe's three files were moved from installed dist;
+the production PWA service worker and installed Host were untouched.
+
+Earlier 0.2.14 reproduced a Back-transition NSRangeException. Outgoing grouped
+and flat table data now release together after disappearance. 0.2.15 and 0.2.17
+Back checks passed. Inline short form typing/Done without Save was checked;
+reopening retained the original server value. Reused accessory switches were
+cleared, and 0.2.17 ordinary link rows no longer carried a ghost switch.
+0.2.16 flat notification controls were observed without toggling or test email.
+
+Board directory is still refused by installed desktop rc.205. Signed rc.207's
+registry fix remains uninstalled. All mutation flows, interrupted-network history,
+larger text and full visual parity are not accepted. See PUSH_VALIDATION.md for
+the separately bounded notification trials. No device control remains running
+between the one-shot CLI commands.
+
+### Historical preparation notes (superseded by the checkpoint above)
+
+Prepared build 0.2.14 / 17 had not been installed or visually checked at that time.
+It includes the 0.2.13 changes below plus serialized latest/older history reads,
+revision acceptance only after a successful history page and visible history
+read errors. Late read completions do not schedule more work after leaving the
+page/backgrounding. Phone/network failure and rapid-pagination checks remain open.
+The native navigation intent now survives a presented confirmation instead of
+being silently discarded. OS-level link dispatch/anchoring remains unverified.
+The latest owner brief accepts native + full PWA coexistence, superseding the
+single-app-only request. Resume the isolated handoff trial when phone use is
+available; APNs is outside scope. Probe worker unit checks cover rejected native
+URLs and exact PWA fallback, not actual iOS notification delivery.
+
+Previous prepared build 0.2.13 / 16 has not been installed or visually checked.
 The owner has reserved the phone; do not use it until made available. This build
 adds inline short/secret/integer form editing, integer validation, category header
 wrapping at larger text sizes, actual nested Overview readings and visible-page
@@ -9,7 +82,8 @@ The last phone cover update was 0.2.12 / 15. Its real Foundation route-validatio
 fixture passed ten parser/rejection cases, but did not prove iOS URL dispatch,
 authenticated message anchoring or notification delivery. The PWA probe observed
 existing notification permission = granted; no synthetic notification was issued.
-The owner subsequently rejected retaining a PWA and will resolve APNs separately.
+The owner temporarily rejected retaining a PWA; the later coexistence brief above
+supersedes that direction. APNs is no longer a dependency for this stage.
 
 Phone build 0.2.11 / 14 was physically inspected for category entry, flat
 Overview/Usage, chat/history, management, pending-task listing and the configured
