@@ -2043,11 +2043,5 @@
   "其它待核对状态": "Other state requiring review",
   "点击刷新读取本机 AGY 额度。自动检查只读缓存；查询失败不代表登录失效。": "Refresh to read local AGY usage. Automatic checks only read the cache; a failed query does not mean your login expired.",
   "查看只读缓存；手动刷新使用独立低优先级查询，5 分钟内复用结果。": "Viewing only reads the cache. Manual refresh runs a separate low-priority query and reuses results for 5 minutes.",
-  "以下为上次读取结果，可手动刷新。": "This is the last reading. Refresh manually to update it.",
-  "原生客户端": "Native client",
-  "通知优先打开原生 App": "Prefer the native app for notifications",
-  "仅影响这台手机。对话通知可跳转原生客户端；Bridge 通知仍在 PWA 打开。": "Applies only to this phone. Conversation notifications can open the native client; Bridge notifications still open in the PWA.",
-  "原生 App 不可用时，可在中转页继续使用 PWA。请保留此主屏幕应用接收通知。": "If the native app is unavailable, continue in the PWA from the handoff page. Keep this Home Screen app to receive notifications.",
-  "暂时无法读取通知打开方式。": "Notification opening preferences are temporarily unavailable.",
-  "未能保存，请确认电脑在线后重试。": "Could not save. Check that your computer is online and try again."
+  "以下为上次读取结果，可手动刷新。": "This is the last reading. Refresh manually to update it."
 }

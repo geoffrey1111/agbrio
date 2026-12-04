@@ -1,3 +1,13 @@
+# Owner decision 2026-12-04: native iOS cancelled; mobile uses PWA
+
+The owner cancelled the entire native iOS client and requested retirement of all
+its packages/versions. Do not resume UIKit/IPA development, native-app notification
+handoff, APNs or AltStore/SideStore distribution from the superseded briefs.
+The existing complete PWA and Web Push are the mobile product. Preserve its
+subscriptions, authentication, conversations and controls. Keep independently
+useful desktop fixes; do not roll back the repository wholesale.
+See docs/IOS_NATIVE_RETIRED.md for the local retirement and device boundary.
+
 # Local update preparation is mandatory
 
 Owner decision 2026-12-02: implement the independent AGY MCP OAuth broker and
