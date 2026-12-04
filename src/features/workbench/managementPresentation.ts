@@ -15,4 +15,3 @@ export function constellation(members:ManagedConversation[],compact=false){
  counts.forEach((count,ring)=>{const [rx,ry]=radii[ring];const offset=-Math.PI/2+(ring%2?Math.PI/Math.max(count,1):Math.PI/Math.max(count,1)/2);for(let i=0;i<count&&index<n;i++,index++){const angle=offset+i*2*Math.PI/count;placed.push({row:sorted[index],x:50+rx*Math.cos(angle),y:50+ry*Math.sin(angle),ring});}});
  return {placed,rings,orbits:radii.filter((_,ring)=>counts[ring]>0)};
 }
-

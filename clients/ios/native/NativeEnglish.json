@@ -2390,5 +2390,6 @@
   "工具输出": "Tool output",
   "看板审批": "Board review",
   "重置": "Resets",
-  "上次读取 · %@": "Last read · %@"
+  "上次读取 · %@": "Last read · %@",
+  "UIKit 原生预览 0.2.2\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。": "UIKit preview 0.2.2\nThis preview does not provide fixed-frequency background execution or native push."
 }

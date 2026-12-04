@@ -111,8 +111,7 @@
             [self zone:zone];
           })];
   NSDictionary *delivery = AGDict(zone[@"notificationDelivery"]);
-  if ([delivery[@"pending"] integerValue] ||
-      [delivery[@"unconfirmed"] integerValue])
+  if (AGInteger(delivery[@"pending"]) || AGInteger(delivery[@"unconfirmed"]))
     [rows addObject:AGRow(AGT(@"通知状态"),
                           [NSString
                               stringWithFormat:AGT(@"排队 %@ · 未确认 %@"),
@@ -162,12 +161,11 @@
   NSMutableDictionary *visual =
       [AGDict(AGReduce(@"nativeManaged", @[ conversation ]).firstObject)
           mutableCopy];
-  BOOL stale = [conversation[@"checkedAt"] doubleValue] > 0 &&
+  BOOL stale = AGDouble(conversation[@"checkedAt"]) > 0 &&
                NSDate.date.timeIntervalSince1970 * 1000 -
-                       [conversation[@"checkedAt"] doubleValue] >
+                       AGDouble(conversation[@"checkedAt"]) >
                    90000;
-  visual[@"state"] = ![conversation[@"available"] boolValue]
-                         ? AGT(@"暂时无法读取")
+  visual[@"state"] = !AGBool(conversation[@"available"]) ? AGT(@"暂时无法读取")
                      : stale && [visual[@"tone"] isEqual:@"run"]
                          ? AGT(@"执行状态待确认")
                          : AGState(conversation[@"state"]);
@@ -500,7 +498,7 @@ static void AGOpenZones(UIViewController *vc) {
                 @"number", nil)
       ],
       values, ^(NSDictionary *v, AGForm *f) {
-        BOOL enabled = [v[@"enabled"] boolValue];
+        BOOL enabled = AGBool(v[@"enabled"]);
         NSMutableDictionary *next = [v mutableCopy];
         [next removeObjectForKey:@"enabled"];
         NSMutableArray *ids = [AGArray(next[@"zoneIds"]) mutableCopy];
@@ -590,12 +588,11 @@ static void AGOpenPatrol(UIViewController *vc) {
         for (NSDictionary *bucket in AGArray(v[@"buckets"]))
           for (NSDictionary *window in AGArray(bucket[@"windows"])) {
             NSString *reset =
-                [window[@"resetsAt"] doubleValue] > 0
+                AGDouble(window[@"resetsAt"]) > 0
                     ? [NSDateFormatter
                           localizedStringFromDate:
-                              [NSDate
-                                  dateWithTimeIntervalSince1970:
-                                      [window[@"resetsAt"] doubleValue] / 1000]
+                              [NSDate dateWithTimeIntervalSince1970:
+                                          AGDouble(window[@"resetsAt"]) / 1000]
                                         dateStyle:NSDateFormatterShortStyle
                                         timeStyle:NSDateFormatterShortStyle]
                     : AGT(@"未知");
@@ -604,9 +601,10 @@ static void AGOpenPatrol(UIViewController *vc) {
                     ? [NSString stringWithFormat:AGT(@"已用 %@ tokens"),
                                                  window[@"usedTokens"]]
                 : [window[@"remainingPercent"] isKindOfClass:NSNumber.class]
-                    ? [NSString stringWithFormat:AGT(@"剩余 %.1f%%"),
-                                                 [window[@"remainingPercent"]
-                                                     doubleValue]]
+                    ? [NSString
+                          stringWithFormat:AGT(@"剩余 %.1f%%"),
+                                           AGDouble(
+                                               window[@"remainingPercent"])]
                     : AGT(@"暂不可读取");
             id meter = AGValue(window[@"usedTokens"]) ||
                                [v[@"reason"] isEqual:@"LOCAL_ESTIMATE"]
@@ -741,10 +739,10 @@ static NSString *AGLabel(NSString *key) {
         for (NSDictionary *g in AGArray(self.snapshot[@"grants"]))
           [rows
               addObject:AGRow(AGString(g[@"label"]),
-                              [g[@"revokedAt"] longLongValue] ? AGT(@"已撤销")
-                                                              : AGT(@"已授权"),
+                              AGInteger(g[@"revokedAt"]) ? AGT(@"已撤销")
+                                                         : AGT(@"已授权"),
                               ^{
-                                if ([g[@"revokedAt"] longLongValue])
+                                if (AGInteger(g[@"revokedAt"]))
                                   return;
                                 AGConfirm(
                                     self, AGT(@"撤销这个助手授权？"),
@@ -777,7 +775,7 @@ static NSString *AGLabel(NSString *key) {
                          @"expiresAt" :
                              @((long long)(NSDate.date.timeIntervalSince1970 *
                                            1000) +
-                               [v[@"days"] longLongValue] * 86400000)
+                               AGInteger(v[@"days"]) * 86400000)
                        }
                        completion:^(id x, NSError *e) {
                          if (!e)
@@ -810,15 +808,15 @@ static NSString *AGLabel(NSString *key) {
                               nil)];
         for (NSDictionary *c in AGArray(self.snapshot[@"channels"]))
           [rows addObject:AGRow(AGString(c[@"channel"]),
-                                [c[@"enabled"] boolValue] ? AGT(@"已开启")
-                                                          : AGT(@"已关闭"),
+                                AGBool(c[@"enabled"]) ? AGT(@"已开启")
+                                                      : AGT(@"已关闭"),
                                 ^{
                                   [self mutate:@"/codex-watches/delivery"
                                             body:@{
                                               @"action" : @"CHANNEL",
                                               @"channel" : c[@"channel"],
                                               @"enabled" :
-                                                  @(![c[@"enabled"] boolValue])
+                                                  @(!AGBool(c[@"enabled"]))
                                             }
                                       completion:nil];
                                 })];
@@ -1023,7 +1021,7 @@ static NSString *AGLabel(NSString *key) {
              completion:^(id x, NSError *e) {
                self.statusText =
                    e ? e.localizedDescription
-                   : [AGDict(x)[@"authenticated"] boolValue]
+                   : AGBool(AGDict(x)[@"authenticated"])
                        ? AGT(@"已连接，可返回对话列表。")
                        : AGT(@"需要配对：请在电脑端生成新码后填写。");
                [self render];
@@ -1046,7 +1044,7 @@ static NSString *AGLabel(NSString *key) {
         }
         NSMutableArray *rows = [NSMutableArray array];
         for (NSDictionary *w in AGArray(x))
-          if ([w[@"trashedAt"] longLongValue])
+          if (AGInteger(w[@"trashedAt"]))
             [rows
                 addObject:AGRow(
                               AGString(w[@"name"]),
@@ -1195,7 +1193,7 @@ static NSString *AGLabel(NSString *key) {
               AGT(@"关于 Agbrio"),
               AGT(@"UIKit 原生预览 "
                   @"0.2."
-                  @"1\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。"),
+                  @"2\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。"),
               nil)];
   [rows addObject:AGRow(AGT(@"退出此设备"),
                         AGT(@"只退出当前 Agbrio 服务器的设备会话。"), ^{
@@ -1356,7 +1354,7 @@ static void AGOpenNotificationLog(UIViewController *vc) {
       [AGAPI.shared request:@"/auth/session"
                        body:nil
                  completion:^(id x, NSError *e) {
-                   if (!e && ![AGDict(x)[@"authenticated"] boolValue]) {
+                   if (!e && !AGBool(AGDict(x)[@"authenticated"])) {
                      UINavigationController *nav =
                          self.viewControllers.lastObject;
                      self.selectedIndex = 3;

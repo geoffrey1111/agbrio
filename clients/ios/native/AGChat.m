@@ -377,9 +377,8 @@ static void AGOpenChild(AGChat *, NSDictionary *);
     @"PLAN" : AGT(@"正在安排步骤"),
     @"ACCEPTED" : AGT(@"任务已接收")
   }[AGString(progress[@"phase"])];
-  if ([activity isEqual:AGT(@"执行中")] &&
-      ![state[@"externalBusy"] boolValue] && !AGValue(state[@"ownedTurnId"]) &&
-      !phase)
+  if ([activity isEqual:AGT(@"执行中")] && !AGBool(state[@"externalBusy"]) &&
+      !AGValue(state[@"ownedTurnId"]) && !phase)
     activity = AGT(@"执行状态待核对");
   self.statusText =
       [NSString stringWithFormat:@"%@ · %@\n%@%@%@",
@@ -445,12 +444,12 @@ static void AGOpenChild(AGChat *, NSDictionary *);
     }
   }
   for (NSDictionary *r in AGArray(state[@"requests"]))
-    if (![r[@"responseSent"] boolValue])
+    if (!AGBool(r[@"responseSent"]))
       [rows addObject:AGRow(AGT(@"需要你确认或回答"), AGString(r[@"reason"]), ^{
               [self answer:r asynchronous:NO];
             })];
   for (NSDictionary *r in AGArray(state[@"asyncQuestions"]))
-    if (![r[@"responseSent"] boolValue])
+    if (!AGBool(r[@"responseSent"]))
       [rows addObject:AGRow(AGT(@"助手提问"), AGString(r[@"reason"]), ^{
               [self answer:r asynchronous:YES];
             })];
@@ -479,7 +478,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
       uncertain = YES;
   self.sendButton.enabled =
       self.readReady && !self.loading && !self.pendingID.length && !uncertain &&
-      (!state[@"inputReady"] || [state[@"inputReady"] boolValue]);
+      (!state[@"inputReady"] || AGBool(state[@"inputReady"]));
   [self updateComposer];
   NSDictionary *identity =
       AGDict(AGReduce(@"nativeChatIdentity", @[ state ]).firstObject);
@@ -545,7 +544,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   self.mode = self.followup.selectedSegmentIndex == 1 ? @"QUEUE" : @"STEER";
 }
 - (void)updateComposer {
-  BOOL busy = [self.state[@"externalBusy"] boolValue] ||
+  BOOL busy = AGBool(self.state[@"externalBusy"]) ||
               AGValue(self.state[@"ownedTurnId"]);
   BOOL claude = [self.thread hasPrefix:@"claude_code:"],
        agy = [self.thread hasPrefix:@"antigravity:"];
@@ -602,12 +601,12 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   page.interval = 0;
   NSMutableArray *rows = [NSMutableArray array];
   for (NSDictionary *r in AGArray(self.state[@"requests"]))
-    if (![r[@"responseSent"] boolValue])
+    if (!AGBool(r[@"responseSent"]))
       [rows addObject:AGRow(AGString(r[@"reason"]), AGString(r[@"kind"]), ^{
               [self answer:r asynchronous:NO];
             })];
   for (NSDictionary *r in AGArray(self.state[@"asyncQuestions"]))
-    if (![r[@"responseSent"] boolValue])
+    if (!AGBool(r[@"responseSent"]))
       [rows addObject:AGRow(AGT(@"助手提问"), AGString(r[@"reason"]), ^{
               [self answer:r asynchronous:YES];
             })];
@@ -675,7 +674,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
   if (!self.readReady || self.loading || self.pendingID.length || !self.state ||
       (!self.composer.text.length && !self.attachments.count))
     return;
-  BOOL busy = [self.state[@"externalBusy"] boolValue] ||
+  BOOL busy = AGBool(self.state[@"externalBusy"]) ||
               AGValue(self.state[@"ownedTurnId"]) != nil;
   BOOL claude = [self.thread hasPrefix:@"claude_code:"];
   BOOL agy = [self.thread hasPrefix:@"antigravity:"];
@@ -811,13 +810,13 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                                            // through the
                                                            // editor.
     [choices addObject:AGOption(@"__ag_freeform__", AGT(@"填写其他回答"))];
-    NSMutableDictionary *field = [AGField(
-        AGString(q[@"id"]), AGString(q[@"label"]),
-        [q[@"isSecret"] boolValue] ? @"secret"
-        : choices.count > 1        ? @"choice"
-                                   : @"text",
-        [q[@"isSecret"] boolValue] || choices.count < 2 ? nil : choices)
-        mutableCopy];
+    NSMutableDictionary *field =
+        [AGField(AGString(q[@"id"]), AGString(q[@"label"]),
+                 AGBool(q[@"isSecret"]) ? @"secret"
+                 : choices.count > 1    ? @"choice"
+                                        : @"text",
+                 AGBool(q[@"isSecret"]) || choices.count < 2 ? nil : choices)
+            mutableCopy];
     field[@"required"] = q[@"required"] ?: @NO;
     [fields addObject:field];
   }
@@ -949,10 +948,9 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                                              AGString(o[@"description"])])];
     [options addObject:AGOption(@"__ag_freeform__", AGT(@"填写其他回答"))];
     NSString *question = AGString(q[@"question"]);
-    [fields
-        addObject:AGField(question, question,
-                          [q[@"multiSelect"] boolValue] ? @"multi" : @"choice",
-                          options)];
+    [fields addObject:AGField(question, question,
+                              AGBool(q[@"multiSelect"]) ? @"multi" : @"choice",
+                              options)];
     [hints addObject:question];
   }
   AGForm *form = AGMakeForm(
@@ -1066,7 +1064,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
           })];
     for (NSString *op in @[ @"PAUSE_GOAL", @"RESUME_GOAL" ]) {
       BOOL pause = [op isEqual:@"PAUSE_GOAL"];
-      if ([controls[pause ? @"canPause" : @"canResume"] boolValue])
+      if (AGBool(controls[pause ? @"canPause" : @"canResume"]))
         [rows addObject:AGRow(pause ? AGT(@"暂停目标") : AGT(@"恢复目标"),
                               AGString(goal[@"status"]), ^{
                                 AGConfirm(p,
@@ -1099,15 +1097,14 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                         AGT(@"查看 Claude 子任务与跨助手子任务。"), ^{
                           [self children:p];
                         })];
-  [rows addObject:AGRow([AGDict(self.state[@"watch"])[@"enabled"] boolValue]
+  [rows addObject:AGRow(AGBool(AGDict(self.state[@"watch"])[@"enabled"])
                             ? AGT(@"暂停此对话监听")
                             : AGT(@"恢复监听"),
                         AGT(@"不停止原生任务。"), ^{
                           [p mutate:@"/codex-watches"
                                     body:@{
-                                      @"action" : [AGDict(
-                                          self.state[@"watch"])[@"enabled"]
-                                          boolValue]
+                                      @"action" : AGBool(AGDict(
+                                          self.state[@"watch"])[@"enabled"])
                                           ? @"PAUSE"
                                           : @"ENABLE",
                                       @"threadId" : self.thread
@@ -1176,7 +1173,7 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                          AGOpenChat(p, AGDict(n[@"watch"]));
                        })];
   [r addObject:AGRow(AGT(@"推送子对话结果"),
-                     [self.state[@"childResultsEnabled"] boolValue]
+                     AGBool(self.state[@"childResultsEnabled"])
                          ? AGT(@"已开启")
                          : AGT(@"已关闭"),
                      ^{
@@ -1185,8 +1182,8 @@ static void AGOpenChild(AGChat *, NSDictionary *);
                              @"generation" :
                                      AGDict(self.state[@"watch"])[@"generation"]
                                  ?: @0,
-                             @"enabled" : @(![self.state[@"childResultsEnabled"]
-                                 boolValue])
+                             @"enabled" :
+                                 @(!AGBool(self.state[@"childResultsEnabled"]))
                            }
                            completion:^(id x, NSError *e) {
                              if (e)

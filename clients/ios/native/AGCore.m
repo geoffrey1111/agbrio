@@ -107,6 +107,24 @@ static NSString *AGString(id x) {
              ? x
              : ([x isKindOfClass:NSNumber.class] ? [x stringValue] : @"");
 }
+#import "AGScalar.h"
+static AGScalar AGScalarValue(id value) {
+  if (![value isKindOfClass:NSNumber.class])
+    return AGFiniteScalar(false, 0);
+  return AGFiniteScalar(true, [(NSNumber *)value doubleValue]);
+}
+static double AGDouble(id value) { return AGScalarValue(value).value; }
+static NSInteger AGInteger(id value) {
+  AGScalar v = AGScalarValue(value);
+  if (!v.known || v.value >= (double)NSIntegerMax ||
+      v.value < (double)NSIntegerMin)
+    return 0;
+  return (NSInteger)v.value;
+}
+static BOOL AGBool(id value) {
+  AGScalar v = AGScalarValue(value);
+  return v.known && v.value != 0;
+}
 static NSString *AGEscape(NSString *x) {
   return [x stringByAddingPercentEncodingWithAllowedCharacters:
                  NSCharacterSet.alphanumericCharacterSet]
@@ -570,7 +588,7 @@ static NSDictionary *AGVisualSignature(NSDictionary *visual) {
       identity[key] = message[key];
   if (identity.count)
     signature[@"message"] = identity;
-  if ([visual[@"at"] doubleValue] > 0 || [visual[@"timestamp"] doubleValue] > 0)
+  if (AGDouble(visual[@"at"]) > 0 || AGDouble(visual[@"timestamp"]) > 0)
     signature[@"minute"] =
         @((long long)(NSDate.date.timeIntervalSince1970 / 60));
   return signature;
@@ -933,8 +951,7 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
   if (self.loading)
     return;
   for (NSDictionary *f in self.fields)
-    if ([f[@"required"] boolValue] &&
-        !AGString(self.values[f[@"key"]]).length) {
+    if (AGBool(f[@"required"]) && !AGString(self.values[f[@"key"]]).length) {
       AGAlert(self, AGT(@"请填写完整"), f[@"label"]);
       return;
     }
@@ -1014,7 +1031,7 @@ static NSArray *AGModelEfforts(NSArray *models, NSString *selected) {
   cell.accessoryView = nil;
   if ([field[@"type"] isEqual:@"bool"]) {
     UISwitch *toggle = [UISwitch new];
-    toggle.on = [self.values[field[@"key"]] boolValue];
+    toggle.on = AGBool(self.values[field[@"key"]]);
     toggle.accessibilityLabel = field[@"label"];
     __weak AGForm *weak = self;
     [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {

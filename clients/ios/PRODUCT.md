@@ -61,3 +61,13 @@ would replace Agbrio-owned screens while reusing the existing authenticated Host
 APIs and business/receipt rules. Arbitrary owner-published HTML boards and web
 documents remain web content; their surrounding navigation can be native. This
 is a separate frontend migration, not a completed capability of the container.
+
+## Runtime inspection correction (owner, 2026-12-04)
+
+The owner asks whether the developer can see and operate the UIKit implementation
+while developing, not whether the owner can supply a phone for basic QA. Current
+Windows tooling compiles UIKit but has no runnable iOS simulator/native preview.
+Code knowledge, compilation and PWA browser captures are not that capability.
+Do not claim the full UI restored or shift ordinary developer QA to the owner.
+Further structural layout WIP is retained separately; 0.2.2 is a crash-only patch.
+Broad interface work requires a real native render/interaction verification path.

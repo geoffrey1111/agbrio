@@ -17,7 +17,7 @@ static UILabel *AGLabelView(UIFontTextStyle style, NSInteger lines) {
   return v;
 }
 static NSString *AGWhen(id ms) {
-  NSTimeInterval seconds = [ms doubleValue] / 1000;
+  NSTimeInterval seconds = AGDouble(ms) / 1000;
   if (seconds <= 0)
     return @"";
   NSTimeInterval minutes = (NSDate.date.timeIntervalSince1970 - seconds) / 60;
@@ -299,7 +299,7 @@ static void AGImportPreferences(void (^done)(void)) {
   self.provider.backgroundColor =
       [kind isEqual:@"claude"] ? AGAccent() : UIColor.labelColor;
   self.stamp.text = AGWhen(v[@"at"]);
-  self.dot.hidden = ![v[@"newResult"] boolValue] && ![v[@"unread"] boolValue];
+  self.dot.hidden = !AGBool(v[@"newResult"]) && !AGBool(v[@"unread"]);
   NSString *tone = AGString(v[@"tone"]);
   self.status.text =
       [NSString stringWithFormat:@"%@%@", [tone isEqual:@"run"] ? @"● " : @"",
@@ -533,8 +533,8 @@ static UITableViewCell *AGHeadingCell(UITableView *table, NSDictionary *row) {
   CGPoint center = CGPointMake(width / 2, 170);
   for (NSUInteger index = 0; index < nodes.count; index++) {
     NSDictionary *node = nodes[index];
-    CGFloat x = [node[@"x"] doubleValue] * width / 100,
-            y = [node[@"y"] doubleValue] * 3.4;
+    CGFloat x = AGDouble(node[@"x"]) * width / 100,
+            y = AGDouble(node[@"y"]) * 3.4;
     if (index > 0) {
       [lines moveToPoint:center];
       [lines addLineToPoint:CGPointMake(x, y)];
@@ -614,8 +614,9 @@ static UITableViewCell *AGDecoratedCell(UITableView *table, NSDictionary *row) {
     c.detailTextLabel.numberOfLines = 0;
     c.detailTextLabel.font =
         [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    c.meter.hidden = ![visual[@"meter"] isKindOfClass:NSNumber.class];
-    c.meter.progress = MAX(0, MIN(1, [visual[@"meter"] floatValue] / 100));
+    AGScalar meter = AGPercentFraction(AGScalarValue(visual[@"meter"]));
+    c.meter.hidden = !meter.known;
+    c.meter.progress = meter.value;
     return c;
   }
   if ([visual[@"type"] isEqual:@"graph"]) {
@@ -638,7 +639,7 @@ static UITableViewCell *AGDecoratedCell(UITableView *table, NSDictionary *row) {
     c.textLabel.numberOfLines = 0;
     c.detailTextLabel.text = row[@"subtitle"];
     c.detailTextLabel.numberOfLines = 0;
-    c.toggle.on = [visual[@"enabled"] boolValue];
+    c.toggle.on = AGBool(visual[@"enabled"]);
     c.toggle.enabled = YES;
     c.changed = row[@"action"];
     return c;
@@ -671,10 +672,11 @@ static NSString *AGQuotaSummary(NSDictionary *snapshot) {
     return AGT(@"暂不可读取");
   NSString *summary = [NSString
       stringWithFormat:@"%@ %@", AGQuotaPeriod(window),
-                       [NSString stringWithFormat:AGT(@"剩余 %.1f%%"),
-                                                  [window[@"remainingPercent"]
-                                                      doubleValue]]];
-  BOOL stale = [snapshot[@"nativeStale"] boolValue] || [@[
+                       [NSString
+                           stringWithFormat:AGT(@"剩余 %.1f%%"),
+                                            AGDouble(
+                                                window[@"remainingPercent"])]];
+  BOOL stale = AGBool(snapshot[@"nativeStale"]) || [@[
                  @"CACHED_STALE", @"REFRESH_FAILED", @"REFRESH_IN_PROGRESS",
                  @"REFRESH_COOLDOWN"
                ] containsObject:AGString(snapshot[@"reason"])];
@@ -682,7 +684,7 @@ static NSString *AGQuotaSummary(NSDictionary *snapshot) {
                : summary;
 }
 static NSString *AGQuotaPeriod(NSDictionary *window) {
-  NSInteger minutes = [window[@"windowDurationMins"] integerValue];
+  NSInteger minutes = AGInteger(window[@"windowDurationMins"]);
   if (minutes == 10080)
     return AGT(@"每周");
   if (minutes == 300)

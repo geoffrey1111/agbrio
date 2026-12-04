@@ -49,3 +49,14 @@ modals. The next physical observation decides whether that preserves the task.
 Knowledge receipt: Level 1, experimental PRINCIPLE-JUDGMENT-005 constrained the
 change to approved attributes and uses. No Candidate: this is an application of
 that existing principle; project-specific acceptance belongs here.
+
+## Subsequent owner feedback / unclosed status
+
+The owner reports remaining layout/corner differences, redundant interaction
+locations and a repeatable Settings-navigation crash. The UI restoration is NOT
+complete. A deterministic crash path exists when an absent meter is NSNull but
+the cell calls floatValue. 0.2.2 replaces unchecked JSON scalar reads with typed,
+finite projections; an unknown meter is hidden. The production scalar C header
+is executable-tested on Windows. That does not establish UIKit visual or
+interaction acceptance. Further section/corner/control reorganization is kept as
+unaccepted WIP outside the hotfix, until actual native inspection is possible.

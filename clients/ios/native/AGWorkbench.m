@@ -216,7 +216,7 @@
         NSMutableArray *bridges = [NSMutableArray array];
         for (NSDictionary *raw in AGArray(x)) {
           NSMutableDictionary *bridge = [raw mutableCopy];
-          bridge[@"lifecycle"] = [raw[@"trashedAt"] longLongValue] ? @"TRASHED"
+          bridge[@"lifecycle"] = AGInteger(raw[@"trashedAt"]) ? @"TRASHED"
                                  : [raw[@"status"] isEqual:@"ARCHIVED"]
                                      ? @"ARCHIVED"
                                      : @"ACTIVE";
@@ -288,7 +288,7 @@
   if (!children.count)
     return;
   NSString *key = r[@"key"];
-  BOOL open = [self.expanded containsObject:key] || [r[@"childHit"] boolValue];
+  BOOL open = [self.expanded containsObject:key] || AGBool(r[@"childHit"]);
   [rows
       addObject:AGRow([NSString stringWithFormat:@"%@ %@", open ? @"⌄" : @"›",
                                                  r[@"treeSummary"]],
@@ -415,7 +415,7 @@
   } else {
     [self.filter setTitle:[NSString
                               stringWithFormat:AGT(@"执行中 %@"),
-                                               [view[@"runCount"] intValue]
+                                               AGInteger(view[@"runCount"])
                                                    ? AGString(view[@"runCount"])
                                                    : @""]
         forSegmentAtIndex:1];
@@ -548,7 +548,7 @@
         self.options = AGDict(x);
         NSMutableArray *providers = [NSMutableArray array];
         for (NSDictionary *p in AGArray(self.options[@"providers"]))
-          if ([p[@"available"] boolValue])
+          if (AGBool(p[@"available"]))
             [providers addObject:AGOption(p[@"id"], p[@"label"])];
         NSMutableArray *dirs = [NSMutableArray array];
         for (NSString *p in AGArray(self.options[@"projects"]))
@@ -701,8 +701,8 @@ static void AGOpenCreation(UIViewController *vc) {
           [rows
               addObject:AGRow(
                             AGString(b[@"title"]),
-                            [b[@"available"] boolValue] ? AGT(@"打开看板")
-                                                        : AGT(@"来源暂不可用"),
+                            AGBool(b[@"available"]) ? AGT(@"打开看板")
+                                                    : AGT(@"来源暂不可用"),
                             ^{
                               if ([AGString(b[@"kind"]) isEqual:@"REVIEW"]) {
                                 AGBrowser *p = [AGBrowser new];
