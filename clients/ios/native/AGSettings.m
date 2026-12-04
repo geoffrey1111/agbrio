@@ -1,0 +1,1108 @@
+@interface AGZones : AGList
+@property NSDictionary *snapshot;
+@end
+@implementation AGZones
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.title = AGT(@"管理区");
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+      initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                           target:self
+                           action:@selector(createZone)];
+}
+- (void)reload {
+  if (self.loading)
+    return;
+  self.loading = YES;
+  [AGAPI.shared
+         request:@"/management-zones"
+            body:nil
+      completion:^(id x, NSError *e) {
+        self.loading = NO;
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        self.snapshot = AGDict(x);
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *z in AGArray(self.snapshot[@"zones"]))
+          [rows
+              addObject:AGRow(
+                            AGString(z[@"name"]),
+                            [NSString
+                                stringWithFormat:AGT(@"%@ · %lu 个成员"),
+                                                 AGString(AGDict(
+                                                     z[@"manager"])[@"label"]),
+                                                 (unsigned long)AGArray(
+                                                     z[@"members"])
+                                                     .count],
+                            ^{
+                              [self zone:z];
+                            })];
+        self.rows = rows;
+        self.statusText =
+            rows.count ? nil : AGT(@"还没有管理区。点右上角创建。");
+        [self render];
+      }];
+}
+- (NSArray *)candidates {
+  NSMutableArray *choices = [NSMutableArray array];
+  for (NSDictionary *c in AGArray(self.snapshot[@"candidates"]))
+    [choices addObject:@{
+      @"value" : c[@"threadId"],
+      @"label" : AGString(c[@"label"]),
+      @"detail" : AGString(c[@"cwd"])
+    }];
+  return choices;
+}
+- (void)change:(NSDictionary *)input page:(AGList *)page {
+  NSMutableDictionary *body = [input mutableCopy];
+  body[@"requestId"] = AGID();
+  [page mutate:@"/management-zones"
+            body:body
+      completion:^(id x, NSError *e) {
+        if (!e) {
+          [self.navigationController popToViewController:self animated:YES];
+          [self reload];
+        }
+      }];
+}
+- (void)createZone {
+  AGPrompt(self, AGT(@"新管理区名称"), @"", NO, ^(NSString *name) {
+    if (name.length)
+      [self change:@{@"action" : @"CREATE", @"name" : name} page:self];
+  });
+}
+- (void)zone:(NSDictionary *)zone {
+  AGList *page = [AGList new];
+  page.title = AGString(zone[@"name"]);
+  page.interval = 0;
+  NSMutableArray *rows = [NSMutableArray array];
+  NSDictionary *manager = AGDict(zone[@"manager"]);
+  if (manager.count)
+    [rows addObject:AGRow(AGT(@"负责人"), AGString(manager[@"label"]), ^{
+            AGOpenChat(page, manager);
+          })];
+  for (NSDictionary *m in AGArray(zone[@"members"]))
+    [rows addObject:AGRow(AGString(AGDict(m[@"conversation"])[@"label"]),
+                          AGState(AGDict(m[@"conversation"])[@"state"]), ^{
+                            [self member:m zone:zone page:page];
+                          })];
+  [rows addObject:AGRow(AGT(@"任命或换任负责人"), AGT(@"保留原生对话身份。"), ^{
+          AGChoose(page, AGT(@"选择负责人"), [self candidates], @[], NO,
+                   ^(NSArray *s) {
+                     if (s.count)
+                       [self change:@{
+                         @"action" : @"APPOINT",
+                         @"zoneId" : zone[@"id"],
+                         @"revision" : zone[@"revision"],
+                         @"managerId" : s.firstObject
+                       }
+                               page:page];
+                   });
+        })];
+  [rows
+      addObject:AGRow(AGT(@"添加成员"), AGT(@"只选择现有对话。"), ^{
+        AGChoose(
+            page, AGT(@"选择成员"), [self candidates], @[], NO, ^(NSArray *s) {
+              if (!s.count)
+                return;
+              for (NSDictionary *c in AGArray(self.snapshot[@"candidates"]))
+                if ([c[@"threadId"] isEqual:s.firstObject])
+                  [self change:@{
+                    @"action" : @"ADD",
+                    @"zoneId" : zone[@"id"],
+                    @"revision" : zone[@"revision"],
+                    @"threadId" : s.firstObject,
+                    @"generation" : c[@"generation"]
+                  }
+                          page:page];
+            });
+      })];
+  [rows addObject:AGRow(AGT(@"汇报设置"), AGT(@"关闭、只报要事或全部汇报。"), ^{
+          NSMutableArray *targets = [NSMutableArray array];
+          for (NSDictionary *z in AGArray(self.snapshot[@"zones"]))
+            if (![z[@"id"] isEqual:zone[@"id"]])
+              [targets addObject:AGOption(z[@"id"], z[@"name"])];
+          NSDictionary *r = AGDict(zone[@"reporting"]);
+          AGForm *f = AGMakeForm(
+              AGT(@"管理区汇报"),
+              @[
+                AGField(@"reportMode", AGT(@"汇报模式"), @"choice",
+                        @[
+                          AGOption(@"OFF", AGT(@"关闭")),
+                          AGOption(@"IMPORTANT", AGT(@"只报要事")),
+                          AGOption(@"ALL", AGT(@"全部"))
+                        ]),
+                AGField(@"reportTargetZoneId", AGT(@"接收管理区"), @"choice",
+                        targets)
+              ],
+              @{
+                @"reportMode" : r[@"mode"] ?: @"OFF",
+                @"reportTargetZoneId" : AGValue(r[@"targetZoneId"]) ?: @""
+              },
+              ^(NSDictionary *v, AGForm *form) {
+                NSMutableDictionary *body = [v mutableCopy];
+                body[@"action"] = @"REPORTING";
+                body[@"zoneId"] = zone[@"id"];
+                body[@"revision"] = zone[@"revision"];
+                [self change:body page:form];
+              });
+          [page push:f];
+        })];
+  [rows addObject:AGRow(AGT(@"重命名管理区"), @"", ^{
+          AGPrompt(page, AGT(@"管理区名称"), zone[@"name"], NO,
+                   ^(NSString *name) {
+                     [self change:@{
+                       @"action" : @"RENAME",
+                       @"zoneId" : zone[@"id"],
+                       @"revision" : zone[@"revision"],
+                       @"name" : name
+                     }
+                             page:page];
+                   });
+        })];
+  [rows addObject:AGRow(AGT(@"删除管理区"), AGT(@"不删除任何原生对话。"), ^{
+          AGConfirm(page, AGT(@"删除管理区？"), zone[@"name"], ^{
+            [self change:@{
+              @"action" : @"DELETE",
+              @"zoneId" : zone[@"id"],
+              @"revision" : zone[@"revision"]
+            }
+                    page:page];
+          });
+        })];
+  page.rows = rows;
+  [self push:page];
+}
+- (void)member:(NSDictionary *)member
+          zone:(NSDictionary *)zone
+          page:(AGList *)parent {
+  AGList *page = [AGList new];
+  page.title = AGString(AGDict(member[@"conversation"])[@"label"]);
+  page.interval = 0;
+  page.rows = @[
+    AGRow(AGT(@"打开原对话"), @"",
+          ^{
+            AGOpenChat(page, AGDict(member[@"conversation"]));
+          }),
+    AGRow(AGT(@"成员通知与自动继续"),
+          AGT(@"默认关闭自动继续；正常交付后才可能续一次。"),
+          ^{
+            AGForm *f = AGMakeForm(
+                AGT(@"成员通知"),
+                @[
+                  AGField(@"reportMode", AGT(@"通知模式"), @"choice",
+                          @[
+                            AGOption(@"OFF", AGT(@"关闭")),
+                            AGOption(@"IMPORTANT", AGT(@"只报要事")),
+                            AGOption(@"ALL", AGT(@"全部"))
+                          ]),
+                  AGField(@"autoContinue", AGT(@"交付后自动继续"), @"bool", nil)
+                ],
+                @{
+                  @"reportMode" :
+                          AGString(AGDict(AGArray(member[@"subscriptions"])
+                                              .firstObject)[@"reportingMode"])
+                              .length
+                      ? AGDict(AGArray(member[@"subscriptions"])
+                                   .firstObject)[@"reportingMode"]
+                      : @"ALL",
+                  @"autoContinue" : member[@"autoContinue"] ?: @NO
+                },
+                ^(NSDictionary *v, AGForm *form) {
+                  NSMutableDictionary *body = [v mutableCopy];
+                  [body addEntriesFromDictionary:@{
+                    @"action" : @"MEMBER_REPORTING",
+                    @"zoneId" : zone[@"id"],
+                    @"revision" : zone[@"revision"],
+                    @"threadId" : member[@"threadId"],
+                    @"generation" : member[@"generation"]
+                  }];
+                  [self change:body page:form];
+                });
+            [page push:f];
+          }),
+    AGRow(AGT(@"转移到另一管理区"), AGT(@"同时核对两个管理区的版本。"),
+          ^{
+            NSMutableArray *choices = [NSMutableArray array];
+            for (NSDictionary *z in AGArray(self.snapshot[@"zones"]))
+              if (![z[@"id"] isEqual:zone[@"id"]])
+                [choices addObject:AGOption(z[@"id"], z[@"name"])];
+            AGChoose(
+                page, AGT(@"选择目标管理区"), choices, @[], NO,
+                ^(NSArray *selected) {
+                  for (NSDictionary *target in AGArray(self.snapshot[@"zones"]))
+                    if ([target[@"id"] isEqual:selected.firstObject])
+                      [self change:@{
+                        @"action" : @"MOVE",
+                        @"zoneId" : target[@"id"],
+                        @"revision" : target[@"revision"],
+                        @"fromZoneId" : zone[@"id"],
+                        @"fromRevision" : zone[@"revision"],
+                        @"threadId" : member[@"threadId"],
+                        @"generation" : member[@"generation"]
+                      }
+                              page:page];
+                });
+          }),
+    AGRow(AGT(@"移出管理区"), AGT(@"保留原对话与未确认回执。"),
+          ^{
+            AGConfirm(page, AGT(@"移出成员？"), page.title, ^{
+              [self change:@{
+                @"action" : @"REMOVE",
+                @"zoneId" : zone[@"id"],
+                @"revision" : zone[@"revision"],
+                @"threadId" : member[@"threadId"],
+                @"generation" : member[@"generation"]
+              }
+                      page:page];
+            });
+          })
+  ];
+  [parent push:page];
+}
+@end
+static void AGOpenZones(UIViewController *vc) {
+  [vc.navigationController pushViewController:[AGZones new] animated:YES];
+}
+
+@interface AGPatrol : AGList
+@property NSDictionary *snapshot;
+@property NSDictionary *zones;
+@end
+@implementation AGPatrol
+- (void)reload {
+  if (self.loading)
+    return;
+  self.loading = YES;
+  [AGAPI.shared request:@"/patrol"
+                   body:nil
+             completion:^(id x, NSError *e) {
+               self.loading = NO;
+               if (e) {
+                 self.statusText = e.localizedDescription;
+                 [self render];
+                 return;
+               }
+               self.snapshot = AGDict(x);
+               [AGAPI.shared request:@"/management-zones"
+                                body:nil
+                          completion:^(id z, NSError *err) {
+                            if (!err)
+                              self.zones = AGDict(z);
+                            [self buildRows];
+                          }];
+             }];
+}
+- (void)buildRows {
+  NSMutableArray *rows = [NSMutableArray array];
+  [rows addObject:AGRow(AGT(@"自动巡检"),
+                        AGState(self.snapshot[@"actualState"]), ^{
+                          [self edit];
+                        })];
+  NSString *reason = AGString(self.snapshot[@"pauseReason"]);
+  if (reason.length)
+    [rows addObject:AGRow(AGT(@"暂停原因"), reason, nil)];
+  for (NSDictionary *c in AGArray(self.snapshot[@"recentChecks"]))
+    [rows addObject:AGRow(AGT(@"最近检查"), AGString(c[@"decision"]), nil)];
+  for (NSDictionary *b in AGArray(self.snapshot[@"blockers"]))
+    [rows addObject:AGRow(AGString(b[@"label"]), AGString(b[@"summary"]), ^{
+            AGOpenChat(self, @{
+              @"threadId" : b[@"threadId"],
+              @"label" : AGString(b[@"label"])
+            });
+          })];
+  for (NSDictionary *q in AGArray(self.snapshot[@"undeliveredQuestions"]))
+    [rows addObject:AGRow(AGT(@"未送达给管理的提问"),
+                          [NSString stringWithFormat:@"%@ · %@",
+                                                     AGString(q[@"status"]),
+                                                     AGString(q[@"summary"])],
+                          nil)];
+  self.rows = rows;
+  self.statusText = AGT(@"巡检在电脑上执行，手机退出后仍生效。原在途或 UNKNOWN "
+                        @"回执不会迁移或重发。");
+  [self render];
+}
+- (void)edit {
+  NSDictionary *config = AGDict(self.snapshot[@"config"]);
+  NSMutableArray *zones = [NSMutableArray array],
+                 *roots = [NSMutableArray array];
+  for (NSDictionary *z in AGArray(self.zones[@"zones"])) {
+    [zones addObject:AGOption(z[@"id"], z[@"name"])];
+    NSString *provider = AGString(AGDict(z[@"manager"])[@"provider"]);
+    if ([@[ @"CODEX", @"ANTIGRAVITY" ] containsObject:provider])
+      [roots
+          addObject:AGOption(
+                        z[@"id"],
+                        [NSString
+                            stringWithFormat:@"%@ · %@", z[@"name"],
+                                             AGString(AGDict(
+                                                 z[@"manager"])[@"label"])])];
+  }
+  NSDictionary *values = @{
+    @"enabled" : self.snapshot[@"enabled"] ?: @NO,
+    @"zoneIds" : AGArray(config[@"zoneIds"]),
+    @"rootZoneId" : AGString(config[@"rootZoneId"]),
+    @"intervalMinutes" : config[@"intervalMinutes"] ?: @30,
+    @"quietMinutes" : config[@"quietMinutes"] ?: @10,
+    @"blockedAlertMinutes" : config[@"blockedAlertMinutes"] ?: @30
+  };
+  AGForm *form = AGMakeForm(
+      AGT(@"巡检设置"),
+      @[
+        AGField(@"enabled", AGT(@"开启自动巡检"), @"bool", nil),
+        AGField(@"zoneIds", AGT(@"巡检范围（最多 8 个）"), @"multi", zones),
+        AGField(@"rootZoneId", AGT(@"唤醒哪个管理区的负责人"), @"choice",
+                roots),
+        AGField(@"intervalMinutes", AGT(@"检查间隔（分钟）"), @"number", nil),
+        AGField(@"quietMinutes", AGT(@"安静时间（分钟）"), @"number", nil),
+        AGField(@"blockedAlertMinutes", AGT(@"被挡多久后提醒（分钟）"),
+                @"number", nil)
+      ],
+      values, ^(NSDictionary *v, AGForm *f) {
+        BOOL enabled = [v[@"enabled"] boolValue];
+        NSMutableDictionary *next = [v mutableCopy];
+        [next removeObjectForKey:@"enabled"];
+        NSMutableArray *ids = [AGArray(next[@"zoneIds"]) mutableCopy];
+        NSString *root = AGString(next[@"rootZoneId"]);
+        if (root.length && ![ids containsObject:root])
+          [ids addObject:root];
+        if (enabled && (ids.count == 0 || ids.count > 8)) {
+          AGAlert(f, AGT(@"请核对巡检范围"),
+                  AGT(@"请选择 1 到 8 个管理区，包含接收者。"));
+          return;
+        }
+        next[@"zoneIds"] = ids;
+        for (NSDictionary *z in AGArray(self.zones[@"zones"]))
+          if ([z[@"id"] isEqual:root])
+            next[@"rootThreadId"] = z[@"managerId"] ?: @"";
+        [f mutate:@"/patrol"
+            body:@{
+              @"requestId" : AGID(),
+              @"revision" : self.snapshot[@"revision"],
+              @"enabled" : @(enabled),
+              @"config" : enabled ? (id)next : NSNull.null
+            }
+            completion:^(id x, NSError *e) {
+              if (!e)
+                [self.navigationController popToViewController:self
+                                                      animated:YES];
+            }];
+      });
+  [self push:form];
+}
+@end
+static void AGOpenPatrol(UIViewController *vc) {
+  AGPatrol *p = [AGPatrol new];
+  p.title = AGT(@"自动巡检");
+  [vc.navigationController pushViewController:p animated:YES];
+}
+
+@interface AGQuota : AGList
+@property NSString *provider;
+@end
+@implementation AGQuota
+- (void)reload {
+  if (self.loading)
+    return;
+  self.loading = YES;
+  [AGAPI.shared
+         request:[@"/" stringByAppendingFormat:@"%@-quota", self.provider]
+            body:nil
+      completion:^(id x, NSError *e) {
+        self.loading = NO;
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        NSDictionary *v = AGDict(x);
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *bucket in AGArray(v[@"buckets"]))
+          for (NSDictionary *w in AGArray(bucket[@"windows"])) {
+            NSString *reset =
+                [w[@"resetsAt"] doubleValue] > 0
+                    ? [NSDateFormatter
+                          localizedStringFromDate:
+                              [NSDate dateWithTimeIntervalSince1970:
+                                          [w[@"resetsAt"] doubleValue] / 1000]
+                                        dateStyle:NSDateFormatterShortStyle
+                                        timeStyle:NSDateFormatterShortStyle]
+                    : AGT(@"未知");
+            [rows addObject:AGRow(AGString(bucket[@"id"]),
+                                  [NSString
+                                      stringWithFormat:
+                                          AGT(@"剩余 %.1f%% · 重置 %@"),
+                                          [w[@"remainingPercent"] doubleValue],
+                                          reset],
+                                  nil)];
+          }
+        self.rows = rows;
+        self.statusText =
+            [AGString(v[@"status"]) isEqual:@"AVAILABLE"]
+                ? AGT(@"自动低频读取电脑端缓存；不会启动模型任务。")
+                : AGT(@"电脑端暂时无法读取额度，请稍后下拉重读。");
+        [self render];
+      }];
+}
+@end
+@interface AGRemoteStatus : AGList
+@property NSString *path;
+@end
+static NSString *AGLabel(NSString *key) {
+  return @{
+    @"state" : AGT(@"状态"),
+    @"status" : AGT(@"状态"),
+    @"appVersion" : AGT(@"运行版本"),
+    @"hostName" : AGT(@"电脑"),
+    @"available" : AGT(@"可用"),
+    @"enabled" : AGT(@"已开启"),
+    @"bytes" : AGT(@"大小（字节）"),
+    @"cacheBytes" : AGT(@"缓存大小"),
+    @"retentionDays" : AGT(@"保留天数"),
+    @"pending" : AGT(@"待处理"),
+    @"unconfirmed" : AGT(@"未确认"),
+    @"label" : AGT(@"名称"),
+    @"reason" : AGT(@"原因"),
+    @"mcpUrl" : AGT(@"MCP 地址"),
+    @"windowsStatus" : AGT(@"桌面提醒"),
+    @"account" : AGT(@"发件邮箱"),
+    @"recipient" : AGT(@"收件邮箱"),
+    @"count" : AGT(@"数量")
+  }[key];
+}
+@implementation AGRemoteStatus
+- (void)reload {
+  if (self.loading)
+    return;
+  self.loading = YES;
+  [AGAPI.shared
+         request:self.path
+            body:nil
+      completion:^(id x, NSError *e) {
+        self.loading = NO;
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSString *key in AGDict(x)) {
+          NSString *label = AGLabel(key);
+          id v = AGValue(x[key]);
+          if (label && ([v isKindOfClass:NSString.class] ||
+                        [v isKindOfClass:NSNumber.class]))
+            [rows addObject:AGRow(label, AGState(v), nil)];
+        }
+        if ([self.path isEqual:@"/cache"])
+          [rows
+              addObject:
+                  AGRow(AGT(@"按保留策略清理缓存"),
+                        AGT(@"仅由电脑端现有缓存规则处理，不改对话与回执。"), ^{
+                          AGConfirm(self, AGT(@"按现有规则清理缓存？"),
+                                    AGT(@"此操作由电脑端执行。"), ^{
+                                      [self mutate:@"/cache/cleanup"
+                                                body:@{}
+                                          completion:nil];
+                                    });
+                        })];
+        self.rows = rows;
+        self.statusText =
+            rows.count ? nil : AGT(@"已连接。当前没有需要展示的状态项。");
+        [self render];
+      }];
+}
+@end
+
+@interface AGAssistants : AGList
+@property NSDictionary *snapshot;
+@end
+@implementation AGAssistants
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.title = AGT(@"MCP 助手连接");
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+      initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                           target:self
+                           action:@selector(add)];
+}
+- (void)reload {
+  if (self.loading)
+    return;
+  self.loading = YES;
+  [AGAPI.shared
+         request:@"/assistant/settings"
+            body:nil
+      completion:^(id x, NSError *e) {
+        self.loading = NO;
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        self.snapshot = AGDict(x);
+        NSMutableArray *rows = [NSMutableArray array];
+        NSString *url = AGString(self.snapshot[@"mcpUrl"]);
+        if (url.length)
+          [rows addObject:AGRow(AGT(@"复制 MCP 地址"), url, ^{
+                  UIPasteboard.generalPasteboard.string = url;
+                })];
+        for (NSDictionary *g in AGArray(self.snapshot[@"grants"]))
+          [rows
+              addObject:AGRow(AGString(g[@"label"]),
+                              [g[@"revokedAt"] longLongValue] ? AGT(@"已撤销")
+                                                              : AGT(@"已授权"),
+                              ^{
+                                if ([g[@"revokedAt"] longLongValue])
+                                  return;
+                                AGConfirm(
+                                    self, AGT(@"撤销这个助手授权？"),
+                                    AGString(g[@"label"]), ^{
+                                      [self mutate:[NSString
+                                                       stringWithFormat:
+                                                           @"/assistant/grants/"
+                                                           @"%@/revoke",
+                                                           AGEscape(g[@"id"])]
+                                                body:@{}
+                                          completion:nil];
+                                    });
+                              })];
+        self.rows = rows;
+        [self render];
+      }];
+}
+- (void)add {
+  [self push:AGMakeForm(
+                 AGT(@"添加助手授权"),
+                 @[
+                   AGField(@"label", AGT(@"助手名称"), @"line", nil),
+                   AGField(@"days", AGT(@"有效天数"), @"number", nil)
+                 ],
+                 @{@"label" : AGT(@"网页助手"), @"days" : @30},
+                 ^(NSDictionary *v, AGForm *f) {
+                   [f mutate:@"/assistant/settings"
+                       body:@{
+                         @"label" : AGString(v[@"label"]),
+                         @"expiresAt" :
+                             @((long long)(NSDate.date.timeIntervalSince1970 *
+                                           1000) +
+                               [v[@"days"] longLongValue] * 86400000)
+                       }
+                       completion:^(id x, NSError *e) {
+                         if (!e)
+                           [self.navigationController popToViewController:self
+                                                                 animated:YES];
+                       }];
+                 })];
+}
+@end
+
+@interface AGNotifications : AGList
+@property NSDictionary *snapshot;
+@end
+@implementation AGNotifications
+- (void)reload {
+  [AGAPI.shared
+         request:@"/codex-watches/delivery"
+            body:nil
+      completion:^(id x, NSError *e) {
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        self.snapshot = AGDict(x);
+        NSMutableArray *rows = [NSMutableArray array];
+        [rows addObject:AGRow(AGT(@"手机通知"),
+                              AGT(@"此免费签名预览尚未接入 APNs；请保留原 PWA "
+                                  @"接收系统推送。"),
+                              nil)];
+        for (NSDictionary *c in AGArray(self.snapshot[@"channels"]))
+          [rows addObject:AGRow(AGString(c[@"channel"]),
+                                [c[@"enabled"] boolValue] ? AGT(@"已开启")
+                                                          : AGT(@"已关闭"),
+                                ^{
+                                  [self mutate:@"/codex-watches/delivery"
+                                            body:@{
+                                              @"action" : @"CHANNEL",
+                                              @"channel" : c[@"channel"],
+                                              @"enabled" :
+                                                  @(![c[@"enabled"] boolValue])
+                                            }
+                                      completion:nil];
+                                })];
+        [rows
+            addObject:
+                AGRow(AGT(@"提醒类型"), AGT(@"任务完成、失败、提问或决策"), ^{
+                  NSDictionary *types =
+                      AGDict(self.snapshot[@"notificationTypes"]);
+                  [self
+                      push:AGMakeForm(
+                               AGT(@"提醒类型"),
+                               @[
+                                 AGField(@"completed", AGT(@"任务完成"),
+                                         @"bool", nil),
+                                 AGField(@"failed", AGT(@"任务执行失败"),
+                                         @"bool", nil),
+                                 AGField(@"actionRequired",
+                                         AGT(@"需要你回答或决策"), @"bool", nil)
+                               ],
+                               types, ^(NSDictionary *v, AGForm *f) {
+                                 [f mutate:@"/codex-watches/delivery"
+                                           body:@{
+                                             @"action" : @"NOTIFICATION_TYPES",
+                                             @"types" : v
+                                           }
+                                     completion:nil];
+                               })];
+                })];
+        [rows
+            addObject:
+                AGRow(
+                    AGT(@"邮件提醒设置"), AGString(self.snapshot[@"recipient"]),
+                    ^{
+                      [self
+                          push:AGMakeForm(
+                                   AGT(@"邮件提醒"),
+                                   @[
+                                     AGField(@"account", AGT(@"Gmail 发件账号"),
+                                             @"line", nil),
+                                     AGField(@"recipient", AGT(@"收件邮箱"),
+                                             @"line", nil),
+                                     AGField(@"password",
+                                             AGT(@"应用专用密码（留空保留）"),
+                                             @"secret", nil)
+                                   ],
+                                   @{
+                                     @"account" :
+                                         AGString(self.snapshot[@"account"]),
+                                     @"recipient" :
+                                         AGString(self.snapshot[@"recipient"]),
+                                     @"password" : @""
+                                   },
+                                   ^(NSDictionary *v, AGForm *f) {
+                                     [f mutate:@"/codex-watches/delivery"
+                                               body:@{
+                                                 @"action" : @"EMAIL",
+                                                 @"account" : v[@"account"],
+                                                 @"recipient" : v[@"recipient"],
+                                                 @"password" : [AGString(
+                                                     v[@"password"]) length]
+                                                     ? v[@"password"]
+                                                     : NSNull.null
+                                               }
+                                         completion:nil];
+                                   })];
+                    })];
+        for (NSDictionary *h in AGArray(self.snapshot[@"history"]))
+          [rows addObject:AGRow(AGString(h[@"channel"]), AGState(h[@"status"]),
+                                nil)];
+        self.rows = rows;
+        [self render];
+      }];
+}
+@end
+
+@interface AGLoginBrowser : AGBrowser
+@property BOOL completed;
+@end
+@implementation AGLoginBrowser
+- (void)webView:(WKWebView *)web
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:
+                        (void (^)(WKNavigationActionPolicy))decision {
+  // Explicit browser authorization only. No native task/message bridge is
+  // exposed, and normal HTTPS authentication redirects keep their own cookies.
+  decision([action.request.URL.scheme.lowercaseString isEqual:@"https"]
+               ? WKNavigationActionPolicyAllow
+               : WKNavigationActionPolicyCancel);
+}
+- (void)webView:(WKWebView *)web
+    decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+                      decisionHandler:
+                          (void (^)(WKNavigationResponsePolicy))decision {
+  decision([response.response.URL.scheme.lowercaseString isEqual:@"https"]
+               ? WKNavigationResponsePolicyAllow
+               : WKNavigationResponsePolicyCancel);
+}
+- (void)webView:(WKWebView *)web
+    didFinishNavigation:(WKNavigation *)navigation {
+  if (self.completed || !AGSameOrigin(web.URL, self.origin) ||
+      ![web.URL.path isEqual:@"/v1/mobile/auth/session"])
+    return;
+  [AGAPI.shared importOwnWebSession:^{
+    AGAPI.shared.initialized = YES;
+    [AGAPI.shared request:@"/auth/session"
+                     body:nil
+               completion:^(id x, NSError *e) {
+                 if (!e) {
+                   self.completed = YES;
+                   [self.navigationController popViewControllerAnimated:YES];
+                 }
+               }];
+  }];
+}
+@end
+@interface AGConnection : AGForm
+@end
+@implementation AGConnection
+- (void)reload {
+  [super reload];
+  self.rows = [self.rows
+      arrayByAddingObject:AGRow(
+                              AGT(@"网页登录授权"),
+                              AGT(@"仅在网址要求 Cloudflare "
+                                  @"等网页登录时使用；完成后返回原生配对页。"),
+                              ^{
+                                AGLoginBrowser *auth = [AGLoginBrowser new];
+                                auth.initialURL =
+                                    [NSURL
+                                        URLWithString:@"/v1/mobile/auth/session"
+                                        relativeToURL:AGAPI.shared.origin]
+                                        .absoluteURL;
+                                auth.hidesBottomBarWhenPushed = YES;
+                                [self push:auth];
+                              })];
+  [self render];
+}
+- (void)viewDidLoad {
+  self.title = AGT(@"连接与配对");
+  self.fields = @[
+    AGField(@"origin", AGT(@"电脑端 HTTPS 地址"), @"line", nil),
+    AGField(@"name", AGT(@"此设备名称"), @"line", nil),
+    AGField(@"code", AGT(@"电脑端生成的配对码"), @"secret", nil),
+    AGField(@"remember", AGT(@"记住此设备"), @"bool", nil)
+  ];
+  self.values = [@{
+    @"origin" : AGAPI.shared.origin.absoluteString ?: AGDefaultOrigin,
+    @"name" : UIDevice.currentDevice.name,
+    @"code" : @"",
+    @"remember" : @YES
+  } mutableCopy];
+  self.statusText = AGT(@"已有登录会保留。只切换地址时，配对码留空。切换服务器"
+                        @"不会带走另一个服务器的登录。");
+  __weak AGConnection *weak = self;
+  self.submit = ^(NSDictionary *v, AGForm *form) {
+    NSURL *origin = AGOrigin(AGString(v[@"origin"]));
+    if (!origin) {
+      AGAlert(form, AGT(@"地址格式有误"),
+              AGT(@"请输入完整 HTTPS 主机地址，不包含路径、账号或查询参数。"));
+      return;
+    }
+    AGAPI.shared.origin = origin;
+    form.boundOrigin = origin;
+    [AGAPI.shared.cache removeAllObjects];
+    [NSUserDefaults.standardUserDefaults setObject:origin.absoluteString
+                                            forKey:AGOriginKey];
+    if (!AGString(v[@"code"]).length) {
+      [weak check];
+      return;
+    }
+    form.loading = YES;
+    [AGAPI.shared
+           request:@"/auth/pair"
+              body:@{
+                @"code" : v[@"code"],
+                @"deviceName" : v[@"name"],
+                @"remember" : v[@"remember"]
+              }
+        completion:^(id x, NSError *e) {
+          form.loading = NO;
+          form.values[@"code"] = @"";
+          if (e)
+            AGAlert(form, AGT(@"配对结果需要核对"), e.localizedDescription);
+          else {
+            for (NSHTTPCookie *c in [NSHTTPCookieStorage.sharedHTTPCookieStorage
+                     cookiesForURL:origin])
+              [WKWebsiteDataStore.defaultDataStore.httpCookieStore
+                          setCookie:c
+                  completionHandler:nil];
+            [weak check];
+          }
+        }];
+  };
+  [super viewDidLoad];
+  [self check];
+}
+- (void)check {
+  [AGAPI.shared request:@"/auth/session"
+                   body:nil
+             completion:^(id x, NSError *e) {
+               self.statusText =
+                   e ? e.localizedDescription
+                   : [AGDict(x)[@"authenticated"] boolValue]
+                       ? AGT(@"已连接，可返回对话列表。")
+                       : AGT(@"需要配对：请在电脑端生成新码后填写。");
+               [self render];
+             }];
+}
+@end
+
+@interface AGRecycle : AGList
+@end
+@implementation AGRecycle
+- (void)reload {
+  [AGAPI.shared
+         request:@"/workstreams"
+            body:nil
+      completion:^(id x, NSError *e) {
+        if (e) {
+          self.statusText = e.localizedDescription;
+          [self render];
+          return;
+        }
+        NSMutableArray *rows = [NSMutableArray array];
+        for (NSDictionary *w in AGArray(x))
+          if ([w[@"trashedAt"] longLongValue])
+            [rows
+                addObject:AGRow(
+                              AGString(w[@"name"]),
+                              AGT(@"点击恢复；原生对话没有被删除。"), ^{
+                                AGConfirm(
+                                    self, AGT(@"恢复这个 Bridge？"),
+                                    AGString(w[@"name"]), ^{
+                                      [self mutate:[NSString
+                                                       stringWithFormat:
+                                                           @"/workstreams/%@/"
+                                                           @"lifecycle/restore",
+                                                           AGEscape(w[@"id"])]
+                                                body:@{}
+                                          completion:nil];
+                                    });
+                              })];
+        self.rows = rows;
+        self.statusText = rows.count ? nil : AGT(@"回收站为空。");
+        [self render];
+      }];
+}
+@end
+
+@interface AGSettings : AGList
+@end
+@implementation AGSettings
+- (void)language {
+  AGChoose(
+      self, AGT(@"语言"),
+      @[
+        AGOption(@"SYSTEM", AGT(@"跟随系统")),
+        AGOption(@"zh-CN", AGT(@"简体中文")),
+        AGOption(@"zh-TW", AGT(@"繁體中文")), AGOption(@"en", @"English")
+      ],
+      @[ [NSUserDefaults.standardUserDefaults stringForKey:@"AGUILanguage"]
+             ?: @"SYSTEM" ],
+      NO, ^(NSArray *values) {
+        NSString *language = values.firstObject ?: @"SYSTEM";
+        [NSUserDefaults.standardUserDefaults setObject:language
+                                                forKey:@"AGUILanguage"];
+        if ([language isEqual:@"SYSTEM"])
+          [NSUserDefaults.standardUserDefaults
+              removeObjectForKey:@"AppleLanguages"];
+        else
+          [NSUserDefaults.standardUserDefaults setObject:@[
+            [@{@"zh-CN" : @"zh-Hans", @"zh-TW" : @"zh-Hant", @"en" : @"en"}
+                objectForKey:language]
+          ]
+                                                  forKey:@"AppleLanguages"];
+        AGAlert(self, AGT(@"语言"),
+                AGT(@"关闭并重新打开 App 后生效；草稿和回执会保留。"));
+      });
+}
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.interval = 0;
+  self.title = AGT(@"设置");
+}
+- (void)reload {
+  NSMutableArray *rows = [NSMutableArray array];
+  [rows addObject:AGRow(AGT(@"连接与配对"), AGAPI.shared.origin.host, ^{
+          [self push:[AGConnection new]];
+        })];
+  [rows addObject:AGRow(AGT(@"运行状态"), AGT(@"查看电脑端与连接状态"), ^{
+          AGRemoteStatus *p = [AGRemoteStatus new];
+          p.path = @"/app/diagnostics";
+          p.title = AGT(@"运行状态");
+          [self push:p];
+        })];
+  [rows addObject:AGRow(AGT(@"自动巡检"), AGT(@"由电脑后台执行"), ^{
+          AGOpenPatrol(self);
+        })];
+  [rows addObject:AGRow(AGT(@"MCP 助手连接"), AGT(@"地址、授权与撤销"), ^{
+          [self push:[AGAssistants new]];
+        })];
+  [rows addObject:AGRow(AGT(@"通知与邮件"), AGT(@"提醒类型和投递记录"), ^{
+          AGNotifications *p = [AGNotifications new];
+          p.title = AGT(@"通知设置");
+          [self push:p];
+        })];
+  for (NSArray *provider in @[
+         @[ @"codex", AGT(@"Codex 额度") ],
+         @[ @"claude", AGT(@"Claude Code 额度") ],
+         @[ @"antigravity", AGT(@"Antigravity 额度") ]
+       ])
+    [rows addObject:AGRow(provider[1], AGT(@"低频读取缓存"), ^{
+            AGQuota *q = [AGQuota new];
+            q.provider = provider[0];
+            q.title = provider[1];
+            q.interval = 60;
+            [self push:q];
+          })];
+  [rows
+      addObject:AGRow(AGT(@"Claude 管理对话接收"),
+                      AGT(@"恢复被 Desktop 回收的管理对话"), ^{
+                        [AGAPI.shared
+                               request:@"/claude-manager-wake"
+                                  body:nil
+                            completion:^(id x, NSError *e) {
+                              if (e) {
+                                AGAlert(self, AGT(@"设置暂不可读"),
+                                        e.localizedDescription);
+                                return;
+                              }
+                              [self
+                                  push:AGMakeForm(
+                                           AGT(@"后台接收"),
+                                           @[ AGField(
+                                               @"enabled",
+                                               AGT(@"允许恢复被回收的管理对话"),
+                                               @"bool", nil) ],
+                                           @{
+                                             @"enabled" : AGDict(x)[@"enabled"]
+                                                 ?: @NO
+                                           },
+                                           ^(NSDictionary *v, AGForm *f) {
+                                             [f mutate:@"/claude-manager-wake"
+                                                       body:v
+                                                 completion:nil];
+                                           })];
+                            }];
+                      })];
+  [rows addObject:AGRow(AGT(@"回收站"), AGT(@"恢复移入回收站的 Bridge"), ^{
+          AGRecycle *p = [AGRecycle new];
+          p.title = AGT(@"回收站");
+          [self push:p];
+        })];
+  [rows addObject:AGRow(AGT(@"缓存状态"), AGT(@"缓存保留策略与用量"), ^{
+          AGRemoteStatus *p = [AGRemoteStatus new];
+          p.path = @"/cache";
+          p.title = AGT(@"缓存状态");
+          [self push:p];
+        })];
+  [rows addObject:AGRow(AGT(@"语言"), AGT(@"跟随系统"), ^{
+          [self language];
+        })];
+  [rows addObject:AGRow(AGT(@"外观"), AGT(@"跟随 iPhone 的深色模式与文字大小"),
+                        nil)];
+  [rows
+      addObject:
+          AGRow(
+              AGT(@"关于 Agbrio"),
+              AGT(@"UIKit 原生预览 "
+                  @"0.2."
+                  @"0\n免费签名版本不提供固定频率后台保活；原生推送尚未接入。"),
+              nil)];
+  [rows addObject:AGRow(AGT(@"退出此设备"),
+                        AGT(@"只退出当前 Agbrio 服务器的设备会话。"), ^{
+                          AGConfirm(
+                              self, AGT(@"退出此设备？"),
+                              AGT(@"之后需要电脑端生成新配对码。"), ^{
+                                [self mutate:@"/auth/logout"
+                                    body:@{}
+                                    completion:^(id x, NSError *e) {
+                                      if (!e) {
+                                        [AGAPI.shared.cache removeAllObjects];
+                                        [self push:[AGConnection new]];
+                                      }
+                                    }];
+                              });
+                        })];
+  self.rows = rows;
+  [self render];
+}
+@end
+
+@interface AGTabs : UITabBarController
+@property BOOL checkedSession;
+@end
+@implementation AGTabs
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  if (self.checkedSession)
+    return;
+  self.checkedSession = YES;
+  [AGAPI.shared importOwnWebSession:^{
+    AGAPI.shared.initialized = YES;
+    [AGAPI.shared request:@"/auth/session"
+                     body:nil
+               completion:^(id x, NSError *e) {
+                 if (!e && ![AGDict(x)[@"authenticated"] boolValue]) {
+                   UINavigationController *nav =
+                       self.viewControllers.lastObject;
+                   self.selectedIndex = 3;
+                   [nav pushViewController:[AGConnection new] animated:YES];
+                 } else {
+                   UINavigationController *nav = self.selectedViewController;
+                   AGList *p = (id)nav.topViewController;
+                   if ([p isKindOfClass:AGList.class])
+                     [p resume];
+                 }
+               }];
+  }];
+}
+@end
+static UIViewController *AGNativeRoot(void) {
+  if (![NSUserDefaults.standardUserDefaults stringForKey:AGOriginKey])
+    [NSUserDefaults.standardUserDefaults setObject:AGDefaultOrigin
+                                            forKey:AGOriginKey];
+  AGTabs *tabs = [AGTabs new];
+  NSMutableArray *controllers = [NSMutableArray array];
+  for (NSArray *spec in @[
+         @[ @"conversations", AGT(@"对话"), @"bubble.left.and.bubble.right" ],
+         @[ @"boards", AGT(@"看板"), @"square.grid.2x2" ],
+         @[ @"inbox", AGT(@"待办"), @"checklist" ],
+         @[ @"settings", AGT(@"设置"), @"gearshape" ]
+       ]) {
+    AGList *page;
+    if ([spec[0] isEqual:@"boards"])
+      page = [AGBoards new];
+    else if ([spec[0] isEqual:@"settings"])
+      page = [AGSettings new];
+    else {
+      AGHome *home = [AGHome new];
+      home.kind = spec[0];
+      page = home;
+    }
+    page.title = spec[1];
+    UINavigationController *nav =
+        [[UINavigationController alloc] initWithRootViewController:page];
+    nav.navigationBar.prefersLargeTitles = YES;
+    nav.tabBarItem =
+        [[UITabBarItem alloc] initWithTitle:spec[1]
+                                      image:[UIImage systemImageNamed:spec[2]]
+                                        tag:controllers.count];
+    [controllers addObject:nav];
+  }
+  tabs.viewControllers = controllers;
+  tabs.view.tintColor = AGAccent();
+  return tabs;
+}
+static BOOL AGNativeShortcut(UIViewController *root, NSString *type) {
+  if (![root isKindOfClass:AGTabs.class])
+    return NO;
+  AGTabs *tabs = (id)root;
+  UINavigationController *nav = (id)tabs.selectedViewController;
+  if ([type isEqual:@"agbrio.connection"]) {
+    tabs.selectedIndex = 3;
+    [(UINavigationController *)tabs.selectedViewController
+        pushViewController:[AGConnection new]
+                  animated:YES];
+    return YES;
+  }
+  if ([type isEqual:@"agbrio.reload"] &&
+      [nav.topViewController isKindOfClass:AGList.class]) {
+    [(AGList *)nav.topViewController reload];
+    return YES;
+  }
+  return NO;
+}

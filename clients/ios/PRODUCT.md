@@ -4,6 +4,15 @@ This client extends Agbrio; the existing PWA and Host remain the product authori
 The owner requested an installable iPhone app retaining **all existing PWA
 functions**, not a reduced conversation-only replacement (2026-12-04).
 
+Current development: version 0.2.0 replaces the app-owned shell and screens with
+UIKit, using existing authenticated mobile endpoints. The owner authorized this
+full interface migration after installing the container. The native build has
+not yet been physically accepted. The owner uses a free Apple ID for AltStore;
+this preview does not implement APNs or fixed-frequency background polling.
+Historical container details below document the installed baseline, not the
+current native entry point. Implementation/validation coverage is recorded in
+NATIVE_COVERAGE.md.
+
 The first installation preview loads the existing complete `/mobile` interface in
 a persistent WKWebView, with native navigation, HTTPS server selection, document
 download/sharing and foreground recovery. It is a container, not a rewritten

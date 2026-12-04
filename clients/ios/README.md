@@ -1,7 +1,16 @@
-# Agbrio iPhone installation preview
+# Agbrio iPhone UIKit preview
 
-This is a local Windows-built UIKit/WKWebView container for the **complete
-existing PWA interface**, not a native rewrite or an accepted performance fix.
+Version 0.2.0 starts a native `UITabBarController` and UIKit navigation stacks.
+The app-owned conversation directory, chat/composer, native text/file readers,
+creation, management, patrol, quota, pairing, notification/MCP settings and Bridge
+forms no longer mount `/mobile` as their presentation. See
+[NATIVE_COVERAGE.md](NATIVE_COVERAGE.md) for the implementation and validation map.
+Published HTML boards and browser authorization remain web documents within
+native navigation. This is a locally compiled preview awaiting physical-device
+acceptance, not a claim that every existing PWA flow has passed on iPhone.
+
+Versions 0.1.0–0.1.1 were local Windows-built WKWebView containers for the
+existing PWA. Version 0.2.0 replaces that app shell with native UIKit screens.
 It does not upload source or require Apple credentials during compilation.
 
 ## Build on the owner's existing Windows toolchain
@@ -13,8 +22,8 @@ compiler and SDK read-only; no downloads, global environment edits or Host
 changes are made.
 
 ```powershell
-python clients/ios/build.py --output D:/desktop/临时处理/Agbrio_iPhone试包_1204/build-005
-python clients/ios/build.py --verify D:/desktop/临时处理/Agbrio_iPhone试包_1204/build-005/Agbrio-iPhone-0.1.1-preview.ipa
+python clients/ios/build.py --output D:/desktop/临时处理/Agbrio_UIKit全界面_1204/rebuild-001
+python clients/ios/build.py --verify D:/desktop/临时处理/Agbrio_UIKit全界面_1204/rebuild-001/Agbrio-iPhone-0.2.0-preview.ipa
 ```
 
 Optional `--clang` and `--sdk` select exact existing toolchain paths. The output
@@ -29,9 +38,11 @@ installable without the owner's device provisioning/re-signing step.
    re-sign/install using the owner's own signing setup. Do not share credentials.
 2. Open **Agbrio预览**, keep `https://router.geoffreygroup.cc` (or the exact HTTPS
    address shown by the owner's Agbrio), and select Connect.
-3. Complete the existing phone-pairing flow with a fresh code from Agbrio. The
-   app uses its own persistent WebKit data store; it does not import Safari's
-   cookies or another device's credentials.
+3. Version 0.2.0 reuses only this installation's own WebKit cookies that already
+   match the selected server, through ordinary native cookie storage. It does not
+   read Safari or provider credentials. If pairing is required, use Settings →
+   Connection and Pairing with a fresh code from the computer. Browser-only
+   authorization, when required by the HTTPS site, returns to that native form.
 
 The Host still needs to remain online. Minimum iOS/iPadOS version: 17.0.
 Retain the existing PWA until physical-device acceptance is complete.
@@ -58,15 +69,23 @@ and existing data rather than uninstalling the working version first.
 No production chat receives an automated test message. No paid inference is
 required to compile or inspect the package.
 
+The native list uses the existing tested `chatTimeline.ts` pure data reducers,
+bundled locally for system JavaScriptCore. This is not a web UI: no DOM, network,
+credentials or native task objects are exported to that context. It preserves
+canonical turn/item identity, revisions and page merging instead of guessing
+chronology from timestamps. Long messages show a bounded list excerpt and open
+their complete original text in the native reader.
+
 ## Known scope gaps — not full parity acceptance
 
-WKWebView does not reproduce Safari-installed PWA Web Push/service-worker
-semantics. Native APNs is **not implemented**, so retain the installed PWA for
-notifications. No always-on background execution is claimed. External HTTPS
-links open outside the container; authentication flows relying on cross-domain
-browser cookies require device testing. The page is hosted, so this is not a
-fully offline bundled client. Every existing PWA function is retained as the
-scope target, but installation, each flow and responsiveness remain unverified
+Native APNs is **not implemented** in this free-Apple-ID preview, so retain the
+installed PWA for notifications. No always-on background execution is claimed.
+Native visible-page reads stop when hidden/backgrounded and resume in foreground;
+iOS does not promise a fixed background refresh frequency. External HTTPS
+links open outside the app; authentication flows relying on cross-domain browser
+cookies require device testing. Native screens are bundled, while live data and
+board content still require the computer/network. Every existing PWA function remains the scope target, but
+installation, each flow and responsiveness remain unverified
 until tested on the phone.
 
 The native layer never injects credentials, expands Host permissions, alters

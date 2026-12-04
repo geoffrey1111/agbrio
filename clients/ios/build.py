@@ -12,13 +12,14 @@ from pathlib import Path
 import plistlib
 import struct
 import subprocess
+import shutil
 import sys
 import zipfile
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
-VERSION = '0.1.1'
-BUILD = '2'
+VERSION = '0.2.0'
+BUILD = '3'
 
 
 def verify_code_pages(data, start, length):
@@ -83,7 +84,11 @@ def inspect_macho(data):
 def verify_package(path):
     with zipfile.ZipFile(path) as archive:
         expected = {'Payload/Agbrio.app/Agbrio', 'Payload/Agbrio.app/Info.plist',
-                    'Payload/Agbrio.app/AppIcon.png'}
+                    'Payload/Agbrio.app/AppIcon.png', 'Payload/Agbrio.app/BoardHost.js',
+                    'Payload/Agbrio.app/PublishedFrame.js', 'Payload/Agbrio.app/MobileInputs.css',
+                    'Payload/Agbrio.app/LegacyFrame.js', 'Payload/Agbrio.app/BoardShell.html',
+                    'Payload/Agbrio.app/NativeEnglish.json', 'Payload/Agbrio.app/NativeTraditional.json',
+                    'Payload/Agbrio.app/Timeline.js'}
         if set(archive.namelist()) != expected or archive.testzip() is not None:
             raise ValueError('Unexpected package entry or CRC failure')
         executable = archive.getinfo('Payload/Agbrio.app/Agbrio')
@@ -132,6 +137,16 @@ def main():
     temporary = out / 'compiler-temp'
     temporary.mkdir()
     environment = dict(os.environ, TEMP=str(temporary), TMP=str(temporary))
+    # Bundle the existing pure ordering/merge rules, never another web UI.
+    timeline = ROOT / 'src/features/workbench/chatTimeline.ts'
+    esbuild = ROOT / 'node_modules/esbuild/bin/esbuild'
+    node = shutil.which('node')
+    if not node or not esbuild.is_file():
+        parser.error('Existing local Node/esbuild is required; no download is attempted')
+    subprocess.run([node, str(esbuild), str(timeline), '--bundle', '--format=iife', '--target=safari17',
+                    '--global-name=AGTimeline', '--platform=neutral',
+                    '--outfile='+str(app / 'Timeline.js')], check=True,
+                   capture_output=True, env=environment)
     version = subprocess.run([str(clang), '--version'], check=True, capture_output=True,
                              text=True, env=environment).stdout.strip()
     command = [str(clang), '-target', 'arm64-apple-ios17.0', '-isysroot', str(sdk),
@@ -139,6 +154,9 @@ def main():
                '-Werror=implicit-function-declaration', str(SOURCE / 'Agbrio.m'),
                '-o', str(app / 'Agbrio'), '-framework', 'UIKit', '-framework', 'Foundation',
                '-framework', 'WebKit', '-framework', 'CoreGraphics',
+               '-framework', 'UniformTypeIdentifiers', '-framework', 'QuickLook',
+               '-framework', 'PhotosUI',
+               '-framework', 'JavaScriptCore',
                '-lobjc', '-lSystem', '-Wl,-adhoc_codesign']
     result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8',
                             errors='replace', env=environment)
@@ -152,6 +170,7 @@ def main():
         'CFBundleName': 'Agbrio', 'CFBundlePackageType': 'APPL',
         'CFBundleShortVersionString': VERSION, 'CFBundleVersion': BUILD,
         'CFBundleSupportedPlatforms': ['iPhoneOS'], 'MinimumOSVersion': '17.0',
+        'CFBundleLocalizations': ['zh-Hans', 'zh-Hant', 'en'],
         'UIDeviceFamily': [1, 2], 'LSRequiresIPhoneOS': True,
         'UIApplicationSupportsIndirectInputEvents': True, 'UILaunchScreen': {},
         'UIApplicationShortcutItems': [
@@ -177,6 +196,16 @@ def main():
     # Reuse the owner's existing app icon byte-for-byte; no new artwork is generated.
     icon = ROOT / 'src-tauri/icons/128x128.png'
     (app / 'AppIcon.png').write_bytes(icon.read_bytes())
+    for name, source in {
+        'BoardHost.js': SOURCE / 'native/BoardHost.js',
+        'BoardShell.html': SOURCE / 'native/BoardShell.html',
+        'NativeEnglish.json': SOURCE / 'native/NativeEnglish.json',
+        'NativeTraditional.json': SOURCE / 'native/NativeTraditional.json',
+        'PublishedFrame.js': ROOT / 'src/features/character-board/published-board-frame.js',
+        'LegacyFrame.js': ROOT / 'src/features/character-board/board-frame.js',
+        'MobileInputs.css': ROOT / 'src/styles/mobile-inputs.css',
+    }.items():
+        (app / name).write_bytes(source.read_bytes())
     ipa = out / f'Agbrio-iPhone-{VERSION}-preview.ipa'
     with zipfile.ZipFile(ipa, 'x', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(app.iterdir()):
@@ -188,6 +217,9 @@ def main():
     receipt.update(state='BUILT_LOCALLY_REQUIRES_OWNER_RESIGNING', compiler=version,
                    clangSha256=hashlib.sha256(clang.read_bytes()).hexdigest(), sdkPath=str(sdk),
                    sourceSha256=hashlib.sha256((SOURCE / 'Agbrio.m').read_bytes()).hexdigest(),
+                   timelineSourceSha256=hashlib.sha256(timeline.read_bytes()).hexdigest(),
+                   nativeSources={str(p.relative_to(SOURCE)): hashlib.sha256(p.read_bytes()).hexdigest()
+                                  for p in sorted((SOURCE / 'native').iterdir()) if p.is_file()},
                    sourceUpload=False, hostRestart=False)
     (out / 'build-receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     print(json.dumps({'ipa': str(ipa), **receipt}, indent=2))
