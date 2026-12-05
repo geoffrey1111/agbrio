@@ -42,6 +42,8 @@ image = { version = "=0.25.10", default-features = false, features = ["png", "jp
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 tauri-plugin-updater = "=2.12.0"
 semver = "1"
+zip = { version = "=4.6.1", default-features = false, features = ["deflate"] }
+quick-xml = "=0.41.0"
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-autostart = "2.5.1"

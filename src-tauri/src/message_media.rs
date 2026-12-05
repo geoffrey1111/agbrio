@@ -11,13 +11,13 @@ pub(crate) enum MediaScope{Watch{thread_id:String,sequence:Option<i64>,turn_id:O
 pub(crate) struct MediaInput{pub scope:MediaScope,pub source:String,#[serde(default)]pub user_requested:bool,#[serde(default)]pub document_sources:Vec<String>}
 #[derive(Serialize)]#[serde(rename_all="camelCase")]
 pub(crate) struct MediaFile{pub filename:String,pub mime:String,pub data:String}
-fn referenced(text:&str,source:&str)->bool{[format!("]({source})"),format!("](<{source}>)"),format!("`{source}`")].iter().any(|v|text.contains(v))||text.lines().any(|l|l.trim()==source)}
+fn referenced(text:&str,source:&str)->bool{[format!("]({source})"),format!("](<{source}>)"),format!("`{source}`")].iter().any(|v|text.contains(v))||text.lines().any(|l|{let l=l.trim();l==source||["文件路径：","文件路径:","Path: "].iter().any(|p|l.strip_prefix(p).is_some_and(|v|v.trim()==source))})}
 pub(crate) fn read(core:&RouterCore,input:MediaInput)->Result<MediaFile,String>{
  if let MediaScope::Watch{thread_id,turn_id,item_id,..}=&input.scope{if thread_id.starts_with("pi:"){if !input.document_sources.is_empty(){return Err("PI_MEDIA_REQUIRES_EXACT_NATIVE_IMAGE".into());}return crate::pi::media::read(core,thread_id,turn_id.as_deref(),item_id.as_deref(),&input.source);}}
  let (root,text)=source_context(core,&input)?;
  read_documents(root,text,&input.document_sources,&input.source,input.user_requested)
 }
-fn source_context(core:&RouterCore,input:&MediaInput)->Result<(String,String),String>{
+pub(crate) fn source_context(core:&RouterCore,input:&MediaInput)->Result<(String,String),String>{
  Ok(match input.scope.clone(){
   MediaScope::Watch{thread_id,sequence,turn_id,item_id}=>{
    let w=core.store.codex_watches()?.into_iter().find(|w|w.thread_id==thread_id).ok_or("MEDIA_SOURCE_MISMATCH")?;
@@ -89,15 +89,18 @@ fn decode_reference(source:&str)->String{
 fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaFile,String>{
  read_bytes(&resolve_reference(root,text,source,user_requested)?)
 }
-fn resolve_reference(root:&str,text:&str,source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
+pub(crate) fn resolve_reference(root:&str,text:&str,source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  let decoded=decode_reference(source);
  if source.len()>4096||(!referenced(text,source)&&!referenced(text,&decoded)){return Err("MEDIA_SOURCE_MISMATCH".into());}
  // A literal URL fragment is not part of the file, but percent-encoded # is.
  let decoded_path=decode_reference(source.split('#').next().unwrap_or(source));
- let local=decoded_path.strip_prefix("file:///").unwrap_or(&decoded_path);
+ // Windows canonical paths may use the local extended-length drive prefix.
+ // Admit only that drive form, never verbatim UNC/device namespaces.
+ fn local_drive(s:&str)->&str{match s.strip_prefix(r"\\?\"){Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)&&rest.as_bytes().get(1)==Some(&b':')&&rest.as_bytes().get(2).is_some_and(|b|matches!(*b,b'/'|b'\\'))=>rest,_=>s}}
+ let local=local_drive(local_reference(&decoded_path));let root=local_drive(root);
  if local.starts_with("\\\\")||local.starts_with("//")||root.starts_with("\\\\")||root.starts_with("//")||(decoded.starts_with("file://")&&!decoded.starts_with("file:///")){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
  let root=std::fs::canonicalize(root).map_err(|_|"MEDIA_ROOT_UNAVAILABLE")?;
- let raw=Path::new(local_reference(&decoded_path));
+ let raw=Path::new(local);
  let path=std::fs::canonicalize(if raw.is_absolute(){raw.to_owned()}else{root.join(raw)}).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  // A source-declared raster is previewable even when its original cwd differs.
@@ -304,3 +307,16 @@ mod native_media_http_tests {
 
 #[cfg(all(test,feature="native-board-acceptance"))]
 #[path="message_media_native_acceptance.rs"]mod native_acceptance;
+
+#[cfg(all(test,windows))]
+mod extended_drive_tests {
+ use super::*;
+ #[test] fn explicitly_referenced_verbatim_drive_is_local_but_unc_and_devices_stay_closed(){
+  let d=tempfile::tempdir().unwrap();let file=d.path().join("attachment.csv");std::fs::write(&file,"a,b\n1,2").unwrap();
+  let file=file.canonicalize().unwrap();let source=file.to_string_lossy();let root=d.path().canonicalize().unwrap();
+  assert!(resolve_reference(root.to_str().unwrap(),&format!("文件路径：{source}"),&source,true).is_ok());
+  for source in [r"\\?\UNC\remote.invalid\share\x.csv",r"\\.\PhysicalDrive0",r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\x"] {
+   assert_eq!(resolve_reference(d.path().to_str().unwrap(),&format!("`{source}`"),source,true).unwrap_err(),"MEDIA_NONLOCAL_REFERENCE");
+  }
+ }
+}

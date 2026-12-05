@@ -831,9 +831,14 @@ impl CodexAdapter {
         if self.guard.is_some() || [thread,turn,item].iter().any(|s|s.is_empty()||s.len()>256) {
             return Err("PUBLIC_CHAT_READ_UNAVAILABLE".into());
         }
-        self.public_chat_read=Some((thread.into(),1));
+        self.public_chat_read=Some((thread.into(),16));
         let result=(|| {
-            let value=self.request_with_timeout("thread/items/list",json!({"threadId":thread,"turnId":turn,"cursor":null,"limit":20,"sortDirection":"desc"}),Duration::from_secs(12))?;
+            let deadline=Instant::now()+Duration::from_secs(12);
+            let mut cursor:Option<String>=None;
+            for _ in 0..16 {
+            let remaining=deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero(){return Err("PUBLIC_CHAT_READ_UNAVAILABLE".into());}
+            let value=self.request_with_timeout("thread/items/list",json!({"threadId":thread,"turnId":turn,"cursor":cursor,"limit":20,"sortDirection":"desc"}),remaining)?;
             let rows=value["data"].as_array().filter(|r|r.len()<=20).ok_or("CHAT_HISTORY_INVALID")?;
             for row in rows {
                 if row["turnId"].as_str()!=Some(turn){return Err("CHAT_HISTORY_IDENTITY_MISMATCH".into());}
@@ -841,10 +846,18 @@ impl CodexAdapter {
                 if message["id"].as_str()!=Some(item){continue;}
                 let text=match message["type"].as_str(){
                     Some("agentMessage") if matches!(message["phase"].as_str(),Some("commentary"|"final_answer"))=>message["text"].as_str().map(str::to_owned),
-                    Some("userMessage")=>message["content"].as_array().map(|r|r.iter().filter(|c|c["type"]=="text").filter_map(|c|c["text"].as_str()).collect::<Vec<_>>().join("\n")),
+                    Some("userMessage")=>message["content"].as_array().map(|r|r.iter().filter_map(|c|match c["type"].as_str(){
+                        Some("text")=>c["text"].as_str().map(str::to_owned),
+                        Some("localImage")=>c["path"].as_str().filter(|p|!p.contains(['\n','\r','<','>'])).map(|p|format!("![selected attachment](<{p}>)")),
+                        _=>None,
+                    }).collect::<Vec<_>>().join("\n")),
                     _=>None,
                 };
                 return Ok(text.filter(|s|!s.trim().is_empty()&&s.len()<=1_000_000));
+            }
+            let next=value["nextCursor"].as_str().map(str::to_owned);
+            if next.is_none()||next==cursor {break;}
+            cursor=next;
             }
             Ok(None)
         })();
