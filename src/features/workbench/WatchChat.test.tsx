@@ -562,3 +562,11 @@ it('AGY live idle does not inherit a stale running header after Host restart',as
  expect(document.querySelector('.v4-chat-live')).not.toHaveTextContent('正在执行');
  expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
 });
+
+it('explains an interrupted queue and cancels the original without sending',async()=>{
+ const queued={...response('interrupted-head','QUEUED'),mode:'QUEUE' as const,turnId:null,text:'旧队首未发送'};
+ let current:WatchChatState={...state,watch:{...state.watch,snapshot:{...state.watch.snapshot,state:'INTERRUPTED'}},replies:[queued]};
+ const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='HISTORY')return {messages:[],nextCursor:null};if(input.action==='CANCEL'){expect(input.id).toBe(queued.id);current={...current,replies:[]};return {ok:true};}throw Error('Unexpected mutation '+input.action);});
+ render(<WatchChat original={original} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'已排队'}));expect(await screen.findByText('上一轮已中断。请先核对这条排队消息；过时的消息可取消排队。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'取消排队'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='CANCEL')).toBe(true));expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);
+});

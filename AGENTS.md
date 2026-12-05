@@ -10,6 +10,17 @@ See docs/IOS_NATIVE_RETIRED.md for the local retirement and device boundary.
 
 # Local update preparation is mandatory
 
+Owner correction 2026-12-05 after rc.210 interrupted five native Codex turns:
+updates must wait for an idle window. Busy/uncertain native work cannot be
+overridden by the former desktop force-confirmation path. Pin the original Host,
+list blockers before Stop, preserve pre/post task observations, and use the
+atomic shutdown guard where supported. Legacy Hosts need the owner's explicit
+idle-window confirmation and conservative preflight, not a fictitious native
+guard. Current production installation waits for manager confirmation; do not
+restart it from this maintenance thread. INTERRUPTED does not silently resume
+old FIFO entries: review their original identities/content and use owner release
+or cancellation; never clear UNKNOWN. See docs/UPGRADE_INTERRUPTION.md.
+
 Owner correction 2026-12-05: build targets must not accumulate on D. Once the
 round's tests, signed package, packaged-native proof and retained installer
 handoff are verified, exact-move disposable Cargo targets/intermediates into the

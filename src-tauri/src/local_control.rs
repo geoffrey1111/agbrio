@@ -157,10 +157,12 @@ mod pipe {
                 Err(code)=>return Err(code)
             }};
             let mut server=std::mem::replace(&mut listener,next);
+            let mut shutdown_reserved=false;
             let exchange=tokio::time::timeout(std::time::Duration::from_secs(120),async{
                 let mut bytes=Vec::new();
                 loop{let byte=server.read_u8().await.map_err(|_|())?;if byte==b'\n'{break}bytes.push(byte);if bytes.len()>131072{break}}
                 let (reply,shutdown)=dispatch(&core,&host,&bytes,&mut seen);
+                shutdown_reserved=shutdown;
                 let mut output=serde_json::to_vec(&reply).map_err(|_|())?;output.push(b'\n');
                 server.write_all(&output).await.map_err(|_|())?;server.flush().await.map_err(|_|())?;
                 // DisconnectNamedPipe may discard unread output. An explicit ACK
@@ -174,6 +176,9 @@ mod pipe {
             // If the shutdown reply was lost, do not act; the caller must inspect
             // this exact Host and may not blindly repeat the command.
             if matches!(exchange,Ok(Ok(true))){on_shutdown();return Ok(())}
+            // No ACK means no shutdown. Restore admission on this exact Host;
+            // replaying the retained response must still never trigger exit.
+            if shutdown_reserved{crate::update_safety::unseal_after_receipt_failure(&core);}
         }
     }
 }

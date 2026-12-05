@@ -30,6 +30,11 @@ The existing exact-instance `Stop`/SHUTDOWN now rejects busy/uncertain writer
 state. Under the session writer mutex, idle acceptance seals subsequent adapter
 RPC admission before allowing shutdown. Tests verify active veto does not close
 the adapter and accepted idle shutdown prevents a later turn/start.
+The admission seal also prevents automatic reconnect and bridge/FIFO writes
+while exit is pending. A lost pipe ACK or failed durable response means no
+shutdown; the seal is then released without restarting anything. Replaying that
+old response never triggers exit. The original real-pipe ACK regression caught
+and verified this boundary before final packaging.
 
 The pinned updater checks and lists blockers before Stop. Default behavior is
 fail before shutdown; `-WaitForIdleSeconds <seconds>` waits using read-only
@@ -38,6 +43,11 @@ a refusal, not permission to retry that write. Store pre-stop idle evidence and
 post-start conversation snapshots in the original update backup. Newly
 interrupted snapshots produce a warning; no automatic business-message replay
 or continuation is performed. This comparison is separate from Host readiness.
+
+The desktop installer follows the same rule: the former force-confirmation
+dialog is removed, and the native installer rejects active or unconfirmed work
+even if an older caller supplies confirmRestart=true. It rechecks after backup
+and seals Codex admission at dispatch. Signature/candidate/backup guards remain.
 
 For the first update from rc.210 or an older Host, the new owner helper can read
 fresh cached management rows as vetoes. They lack an atomic native stop guard.

@@ -4,7 +4,9 @@ use serde_json::{json,Value};
 
 fn blockers(core:&RouterCore,session:&Session)->Result<Vec<Value>,String>{
  let mut result=Vec::new();
+ if session.update_shutdown{result.push(json!({"reason":"SHUTDOWN_ALREADY_ACCEPTED"}));}
  if session.connecting{result.push(json!({"reason":"CODEX_CONNECTING"}));}
+ if session.codex_adapter_borrowed{result.push(json!({"reason":"CODEX_WRITER_BORROWED"}));}
  if let Some(adapter)=&session.adapter{
   for(thread,turn)in adapter.active_turns_for_update()?{result.push(json!({"provider":"CODEX","threadId":thread,"turnId":turn,"reason":"NATIVE_TURN_ACTIVE"}));}
  }
@@ -26,10 +28,11 @@ pub(crate) fn seal(core:&RouterCore)->Result<(),String>{
  let mut session=core.session.try_lock().map_err(|_|"APP_CONTROL_UPDATE_WRITER_BUSY")?;
  if !blockers(core,&session)?.is_empty(){return Err("APP_CONTROL_BUSY_TURNS".into())}
  if let Some(adapter)=session.adapter.as_mut(){adapter.prepare_idle_shutdown()?;}
+ session.update_shutdown=true;
  Ok(())
 }
 pub(crate) fn unseal_after_receipt_failure(core:&RouterCore){
- if let Ok(mut session)=core.session.lock(){if let Some(adapter)=session.adapter.as_mut(){adapter.cancel_idle_shutdown();}}
+ if let Ok(mut session)=core.session.lock(){session.update_shutdown=false;if let Some(adapter)=session.adapter.as_mut(){adapter.cancel_idle_shutdown();}}
 }
 
 #[cfg(test)]mod tests{
@@ -47,6 +50,7 @@ pub(crate) fn unseal_after_receipt_failure(core:&RouterCore){
  #[test]fn connecting_or_locked_writer_is_not_idle(){
   let d=tempfile::tempdir().unwrap();let core=RouterCore{store:Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Default::default()))};
   assert_eq!(readiness(&core).unwrap()["ready"],true);
+  seal(&core).unwrap();assert!(core.session.lock().unwrap().update_shutdown);unseal_after_receipt_failure(&core);assert_eq!(readiness(&core).unwrap()["ready"],true);
   core.session.lock().unwrap().connecting=true;assert_eq!(readiness(&core).unwrap()["ready"],false);
   let _held=core.session.lock().unwrap();assert_eq!(seal(&core).unwrap_err(),"APP_CONTROL_UPDATE_WRITER_BUSY");
  }
@@ -58,5 +62,6 @@ pub(crate) fn unseal_after_receipt_failure(core:&RouterCore){
   // A second independent idle adapter proves the accepted stop admission seal.
   let mut command=std::process::Command::new("node");command.args(["-e",script]);#[cfg(windows)]{use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
   let mut idle=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();idle.initialize().unwrap();idle.prepare_idle_shutdown().unwrap();assert_eq!(idle.request("turn/start",json!({"threadId":"late"})).unwrap_err(),"CODEX_ADAPTER_CLOSING_NO_WRITE");
+  idle.cancel_idle_shutdown();assert!(idle.request("thread/read",json!({})).is_ok(),"failed receipt must restore admission without restarting anything");
  }
 }

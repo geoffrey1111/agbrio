@@ -42,6 +42,7 @@ pub(crate) struct Session {
     /// two background readers racing the same external thread.
     pub(crate) codex_observer_epoch: u64,
     pub(crate) connecting: bool,
+    pub(crate) update_shutdown: bool,
     pub(crate) codex_adapter_borrowed:bool,
     pub(crate) connection_detail: Option<String>,
     pub(crate) selected_thread_id: Option<String>,
@@ -1983,6 +1984,7 @@ pub(crate) fn connect_codex_in_background(
         let mut current = session
             .lock()
             .map_err(|_| "Router session is unavailable")?;
+        if current.update_shutdown{return Err("APP_CONTROL_UPDATE_WRITER_BUSY".into())}
         current.adapter = Some(adapter);
         current.pending_codex_requests.clear();
         current.resolved_codex_requests.clear();
@@ -2031,7 +2033,7 @@ pub(crate) fn connect_codex_for_resident_host(sink: Arc<dyn EventSink>, core: &R
                 session.adapter.take();
                 session.ready_threads.clear();
             }
-            if session.adapter.is_some() || session.connecting || session.codex_adapter_borrowed {
+            if session.update_shutdown || session.adapter.is_some() || session.connecting || session.codex_adapter_borrowed {
                 false
             } else {
                 session.ready_threads.clear();
@@ -2551,6 +2553,7 @@ pub(crate) fn ensure_thread_ready_for_write(
     session: &mut Session,
     thread_id: &str,
 ) -> Result<(), String> {
+    if session.update_shutdown{return Err("APP_CONTROL_UPDATE_WRITER_BUSY".into())}
     let needs_write_acquisition = thread_needs_write_acquisition(&session.ready_threads, thread_id);
     let adapter = session
         .adapter
@@ -3793,7 +3796,7 @@ pub(crate) fn connect_codex_service(
         session.adapter.take();
         session.ready_threads.clear();
     }
-    if session.adapter.is_some() || session.connecting || session.codex_adapter_borrowed {
+    if session.update_shutdown || session.adapter.is_some() || session.connecting || session.codex_adapter_borrowed {
         return Ok(backend_status(&session));
     }
     // The native WebView must remain responsive while app-server starts. In

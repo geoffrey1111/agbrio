@@ -29,6 +29,14 @@ Start-Transcript -LiteralPath $log | Out-Null
 try{
  $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed}
  $originalHash=(Get-FileHash -LiteralPath $exe).Hash
+ if(!$ValidateOnly -and $originalHash -ieq $nativeHash){
+  $lines=& $controlHelper -Command Status -Executable $exe
+  if($LASTEXITCODE -ne 0){throw 'INSTALLED_HOST_READINESS_UNCONFIRMED; no Start or reinstall'}
+  $existing=($lines -join "`n")|ConvertFrom-Json
+  $image=if($existing.pid){Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$existing.pid)}else{$null}
+  if($existing.state -cne 'RUNNING' -or $existing.appVersion -cne $version -or !$image -or $image.ExecutablePath -ine $exe){throw 'INSTALLED_HOST_READINESS_UNCONFIRMED; installed bytes match, only Status was checked'}
+  [pscustomobject]@{state='VERIFIED_EXISTING_NO_START';version=$version;pid=$existing.pid;taskContinuationVerified=$false}|ConvertTo-Json;return
+ }
  if(!$ValidateOnly){Write-Host 'Updating the existing D-drive installation. Keep this independent window open until readiness is confirmed.'}
  try{
   $global:LASTEXITCODE=0

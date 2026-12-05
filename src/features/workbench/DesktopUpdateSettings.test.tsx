@@ -22,14 +22,12 @@ it("retains the verified download after an install backup failure",async()=>{
  const a=api();vi.mocked(a.status).mockResolvedValue({...next,state:"READY"});vi.mocked(a.install).mockRejectedValue(Error("UPDATE_BACKUP_FAILED"));render(<DesktopUpdateSettings updateApi={a}/>);fireEvent.click(await screen.findByRole("button",{name:"安装并重启 Agbrio"}));await screen.findByRole("alert");expect(screen.queryByRole("dialog")).toBeNull();expect(a.download).not.toHaveBeenCalled();await waitFor(()=>expect(screen.getByRole("button",{name:"安装并重启 Agbrio"})).toBeEnabled());
 });
 
-it("requires a second confirmation for the same verified candidate",async()=>{
- const a=api();vi.mocked(a.status).mockResolvedValue({...next,state:"READY"});vi.mocked(a.install).mockRejectedValueOnce(Error("UPDATE_TASK_RUNNING")).mockResolvedValue(undefined);
- render(<DesktopUpdateSettings updateApi={a}/>);fireEvent.click(await screen.findByRole("button",{name:"安装并重启 Agbrio"}));await screen.findByRole("dialog");expect(a.install).toHaveBeenCalledTimes(1);
- fireEvent.click(screen.getByRole("button",{name:"取消"}));expect(screen.queryByRole("dialog")).toBeNull();expect(a.install).toHaveBeenCalledTimes(1);
- vi.mocked(a.install).mockRejectedValueOnce(Error("UPDATE_TASK_RUNNING"));fireEvent.click(screen.getByRole("button",{name:"安装并重启 Agbrio"}));await screen.findByRole("dialog");fireEvent.click(screen.getByRole("button",{name:"确认强制更新"}));await waitFor(()=>expect(a.install).toHaveBeenLastCalledWith("0.1.1",true));expect(a.download).not.toHaveBeenCalled();
+it("busy or unconfirmed tasks never offer force installation and preserve the verified candidate",async()=>{
+ for(const code of ["UPDATE_TASK_RUNNING","UPDATE_ACTIVITY_UNAVAILABLE","APP_CONTROL_BUSY_TURNS"]){
+  const a=api();vi.mocked(a.status).mockResolvedValue({...next,state:"READY"});vi.mocked(a.install).mockRejectedValue(Error(code));render(<DesktopUpdateSettings updateApi={a}/>);fireEvent.click(await screen.findByRole("button",{name:"安装并重启 Agbrio"}));expect(await screen.findByRole("alert")).toHaveTextContent(code==="UPDATE_ACTIVITY_UNAVAILABLE"?"暂时无法确认任务状态":"有任务正在执行");await waitFor(()=>expect(screen.getByRole("button",{name:"安装并重启 Agbrio"})).toBeEnabled());expect(screen.queryByRole("dialog")).toBeNull();expect(screen.queryByRole("button",{name:"确认强制更新"})).toBeNull();expect(a.install).toHaveBeenCalledExactlyOnceWith("0.1.1");expect(a.download).not.toHaveBeenCalled();cleanup();
+ }
 });
 
-it("rejects a changed candidate while a force confirmation is open",async()=>{const a=api();let emit!:(value:UpdateView)=>void;a.subscribe=async cb=>{emit=cb;return()=>{}};vi.mocked(a.status).mockResolvedValue({...next,state:"READY"});vi.mocked(a.install).mockRejectedValue(Error("UPDATE_TASK_RUNNING"));render(<DesktopUpdateSettings updateApi={a}/>);fireEvent.click(await screen.findByRole("button",{name:"安装并重启 Agbrio"}));await screen.findByRole("dialog");const {act}=await import('@testing-library/react');act(()=>emit({...next,state:"READY",version:"0.1.2"}));expect(screen.getByRole("button",{name:"确认强制更新"})).toBeDisabled();expect(a.install).toHaveBeenCalledTimes(1);});
 it("renders background download events and only changes silent install after user opt-in",async()=>{
  const a=api();let emit!:(value:UpdateView)=>void;
  a.subscribe=async cb=>{emit=cb;return()=>{};};
