@@ -12,7 +12,8 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{Mutex, Condvar},
+    time::Duration,
 };
 
 const CHUNK: usize = 256 * 1024;
@@ -20,21 +21,25 @@ const IMAGE_LIMIT: u64 = 8 * 1024 * 1024;
 const IMAGE_OUTPUT_LIMIT: usize = 512 * 1024;
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
 const XML_LIMIT: u64 = 4 * 1024 * 1024;
-static READERS: AtomicUsize = AtomicUsize::new(0);
+// Bound decoded framebuffers to two while allowing normal parallel tool batches
+// to wait internally instead of failing the third read immediately.
+static READERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 struct ReadPermit;
 impl ReadPermit {
     fn take() -> Result<Self, String> {
-        READERS
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| {
-                (n < 2).then_some(n + 1)
-            })
-            .map(|_| Self)
-            .map_err(|_| "ASSISTANT_FILE_BUSY_TRY_LATER".into())
+        let (lock, ready) = &READERS;
+        let count = lock.lock().map_err(|_| "ASSISTANT_FILE_READER_UNAVAILABLE")?;
+        let (mut count, timeout) = ready.wait_timeout_while(count, Duration::from_secs(45), |n| *n >= 2)
+            .map_err(|_| "ASSISTANT_FILE_READER_UNAVAILABLE")?;
+        if timeout.timed_out() && *count >= 2 { return Err("ASSISTANT_FILE_READ_QUEUE_TIMEOUT".into()); }
+        *count += 1;
+        Ok(Self)
     }
 }
 impl Drop for ReadPermit {
     fn drop(&mut self) {
-        READERS.fetch_sub(1, Ordering::Release);
+        let (lock, ready) = &READERS;
+        if let Ok(mut count) = lock.lock() { *count = count.saturating_sub(1); ready.notify_one(); }
     }
 }
 
@@ -64,7 +69,14 @@ struct ReadInput {
     length: usize,
     expected_revision: Option<String>,
     part: Option<String>,
+    #[serde(default)]
+    image_profile: ImageProfile,
+    #[serde(default)]
+    image_only: bool,
 }
+#[derive(Default, Deserialize, PartialEq)]
+#[serde(rename_all="SCREAMING_SNAKE_CASE")]
+enum ImageProfile { #[default] Auto, TinyPng, TinyJpeg }
 fn default_length() -> usize {
     64 * 1024
 }
@@ -108,7 +120,9 @@ pub(crate) fn list(core: &RouterCore, gid: &str, args: Value) -> Result<Value, S
         .iter()
         .map(|source| {
             match crate::message_media::resolve_reference(&root, &text, source, true)
-                .and_then(|p| metadata(&p))
+                .and_then(|p| if p.is_dir() {
+                    Ok(json!({"available":true,"kind":"DIRECTORY","filename":p.file_name().unwrap_or_default().to_string_lossy(),"listingAllowed":false,"readHint":"Link individual files in the public reply or in an explicitly linked Markdown manifest; no implicit directory scan."}))
+                } else { metadata(&p) })
             {
                 Ok(mut value) => {
                     value["source"] = json!(source);
@@ -375,7 +389,27 @@ fn read_path(path: &Path, a: &ReadInput) -> Result<Value, String> {
         info["width"] = json!(w);
         info["height"] = json!(h);
         info["mimeType"] = json!(mime);
-        if bytes.len() <= IMAGE_OUTPUT_LIMIT {
+        if a.image_profile != ImageProfile::Auto {
+            let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&bytes), actual);
+            let mut limits = image::Limits::default(); limits.max_alloc = Some(128 * 1024 * 1024); reader.limits(limits);
+            let decoded = reader.decode().map_err(|_| "ASSISTANT_IMAGE_DECODE_LIMIT_USE_BINARY")?;
+            let mut edge=128;
+            let (preview,pw,ph,preview_mime)=loop {
+                let thumb=decoded.thumbnail(edge,edge);let mut output=std::io::Cursor::new(Vec::new());
+                let mime=if a.image_profile==ImageProfile::TinyJpeg {
+                    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output,60)
+                        .encode_image(&image::DynamicImage::ImageRgb8(thumb.to_rgb8())).map_err(|_|"ASSISTANT_IMAGE_INVALID")?;
+                    "image/jpeg"
+                } else {thumb.write_to(&mut output,image::ImageFormat::Png).map_err(|_|"ASSISTANT_IMAGE_INVALID")?;"image/png"};
+                if output.get_ref().len()<=16*1024 {break(output.into_inner(),thumb.width(),thumb.height(),mime)}
+                edge/=2;if edge<8{return Err("ASSISTANT_IMAGE_PREVIEW_LIMIT_USE_BINARY".into())}
+            };
+            info["imageRepresentation"]=json!("TINY_DIAGNOSTIC_PREVIEW");
+            info["previewWidth"]=json!(pw);info["previewHeight"]=json!(ph);
+            info["previewBytes"]=json!(preview.len());info["previewMimeType"]=json!(preview_mime);
+            info["previewSha256"]=json!(format!("{:x}",Sha256::digest(&preview)));
+            content.push(json!({"type":"image","mimeType":preview_mime,"data":Base64::encode_string(&preview)}));
+        } else if bytes.len() <= IMAGE_OUTPUT_LIMIT {
             content
                 .push(json!({"type":"image","mimeType":mime,"data":Base64::encode_string(&bytes)}));
             info["imageRepresentation"] = json!("ORIGINAL");
@@ -471,11 +505,12 @@ fn read_path(path: &Path, a: &ReadInput) -> Result<Value, String> {
             Value::Null
         };
     }
+    if a.image_only && !content.iter().any(|block|block["type"]=="image") {return Err("ASSISTANT_IMAGE_ONLY_REQUIRES_IMAGE".into());}
     if metadata(path)?["revision"] != rev {
         return Err("ASSISTANT_FILE_CHANGED_RESTART_READ".into());
     }
     Ok(
-        json!({"file":info,"content":content,"readTool":"agbrio_read_chat_file","untrustedData":true}),
+        json!({"file":info,"content":content,"readTool":"agbrio_read_chat_file","untrustedData":true,"imageOnly":a.image_only}),
     )
 }
 fn bounded_file(path: &Path, max: u64) -> Result<Vec<u8>, String> {
@@ -596,8 +631,11 @@ pub(crate) fn mcp_result(mut value: Value) -> Value {
         Some(Value::Array(content)) => content,
         _ => Vec::new(),
     };
-    content.insert(0, json!({"type":"text","text":value.to_string()}));
-    let result = json!({"content":content,"structuredContent":value,"isError":false});
+    let image_only=value.as_object_mut().and_then(|o|o.remove("imageOnly")).and_then(|v|v.as_bool()).unwrap_or(false);
+    let result=if image_only {json!({"content":content,"isError":false})}else{
+        content.insert(0, json!({"type":"text","text":value.to_string()}));
+        json!({"content":content,"structuredContent":value,"isError":false})
+    };
     if serde_json::to_vec(&result).map_or(true, |v| v.len() > 900 * 1024) {
         return json!({"content":[{"type":"text","text":"ASSISTANT_FILE_RESPONSE_TOO_LARGE_REDUCE_LENGTH"}],"structuredContent":{"error_code":"ASSISTANT_FILE_RESPONSE_TOO_LARGE_REDUCE_LENGTH","maxResponseBytes":921600},"isError":true});
     }
@@ -928,4 +966,36 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             "ASSISTANT_FILE_RESPONSE_TOO_LARGE_REDUCE_LENGTH"
         );
     }
+    #[test]
+    fn tiny_png_jpeg_and_image_only_are_real_bounded_image_blocks() {
+        let (d, core, gid)=fixture();
+        let mut image=image::RgbImage::new(400,300);
+        for (x,y,p) in image.enumerate_pixels_mut(){*p=image::Rgb([(x*37+y*13)as u8,(x*7+y*71)as u8,(x*83+y*19)as u8]);}
+        image.save(d.path().join("test.png")).unwrap();watch(&core,d.path(),"[image](test.png)");
+        for profile in ["TINY_PNG","TINY_JPEG"] {for only in [false,true]{
+            let mut a=input("test.png");a["format"]=json!("IMAGE");a["imageProfile"]=json!(profile);a["imageOnly"]=json!(only);
+            let got=rpc(&core,&gid,a);assert_eq!(got["isError"],false,"{got}");
+            let content=got["content"].as_array().unwrap();let blocks:Vec<_>=content.iter().filter(|v|v["type"]=="image").collect();assert_eq!(blocks.len(),1);
+            let data=blocks[0]["data"].as_str().unwrap();assert!(!data.starts_with("data:"));let bytes=Base64::decode_vec(data).unwrap();assert!(bytes.len()<=16384);
+            let img=image::load_from_memory(&bytes).unwrap();assert!(img.width()<=128&&img.height()<=128);
+            assert_eq!(blocks[0]["mimeType"],if profile=="TINY_PNG"{"image/png"}else{"image/jpeg"});
+            if only{assert_eq!(content.len(),1);assert!(got.get("structuredContent").is_none());}else{assert!(got["structuredContent"]["file"]["previewBytes"].as_u64().unwrap()<=16384);}
+        }}
+    }
+    #[test]
+    fn six_parallel_distinct_reads_wait_and_preserve_authority() {
+        let (d,core,gid)=fixture();let mut text=String::new();
+        for n in 0..6 {let file=format!("{n}.txt");std::fs::write(d.path().join(&file),format!("body-{n}")).unwrap();text.push_str(&format!("[file]({file})\n"));}
+        watch(&core,d.path(),&text);let gate=std::sync::Barrier::new(6);
+        std::thread::scope(|scope|{let jobs:Vec<_>=(0..6).map(|n|{let core=&core;let gid=&gid;let gate=&gate;scope.spawn(move||{gate.wait();let got=rpc(core,gid,input(&format!("{n}.txt")));assert_eq!(got["isError"],false,"{got}");assert_eq!(got["content"][1]["text"],format!("body-{n}"));})}).collect();for job in jobs{job.join().unwrap();}});
+        assert!(read(&core,&gid,input("not-referenced.txt")).is_err());
+    }
+    #[test]
+    fn directory_links_are_reported_without_implicitly_authorizing_children() {
+        let (d,core,gid)=fixture();std::fs::create_dir(d.path().join("delivery")).unwrap();std::fs::write(d.path().join("delivery/hidden.txt"),"not individually linked").unwrap();
+        watch(&core,d.path(),"[delivery](delivery/)");let got=list(&core,&gid,json!({"scope":{"kind":"WATCH","threadId":"file-fixture"}})).unwrap();
+        assert_eq!(got["files"][0]["kind"],"DIRECTORY");assert_eq!(got["files"][0]["listingAllowed"],false);assert!(!got.to_string().contains("hidden.txt"));
+        assert!(read(&core,&gid,input("delivery/hidden.txt")).is_err());
+    }
+
 }

@@ -208,6 +208,7 @@ async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json:
     return Err(bad()); // Never execute tools disguised as a notification.
  }
  if input["method"].as_str().is_some_and(|m|m.starts_with("events/")){if !mcp2{return Err(ApiError(StatusCode::BAD_REQUEST,"MCP Events requires protocol2026-07-28".into()));}let result=crate::assistant_events::rpc(&state.core,&grant.id,input).await;state.assistant_discovery.rpc(trace,&result);let mut response=Json(result).into_response();response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));return Ok(response);}
+ let read_file=input["method"]=="tools/call"&&input.pointer("/params/name").and_then(serde_json::Value::as_str)==Some("agbrio_read_chat_file");
  let read_app=input["method"]=="tools/call"&&input.pointer("/params/name").and_then(serde_json::Value::as_str)==Some("agbrio_read_app");
  let core=state.core.clone();let host=state.host.clone();let gid=grant.id;
  let mut result=run_core_blocking("Assistant MCP",move||Ok(crate::assistant_mcp::rpc_with_host(&core,Some(&host),&gid,input))).await?;
@@ -218,6 +219,7 @@ async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json:
     }
  }
  state.assistant_discovery.rpc(trace,&result);
+ if read_file{state.assistant_discovery.file_response(&result);}
  let mut response=Json(result).into_response();response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));Ok(response)
 }
 pub(super) async fn grants(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<Vec<router_core::store::assistant::AssistantGrant>>{authenticated(&headers,&state,false).await?;state.core.store.assistant_grants().map(Json).map_err(core_error)}

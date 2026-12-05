@@ -68,3 +68,15 @@ test('owner upload size includes both base64 envelopes before a remote send',asy
  const upload=n=>new Request(lease.origin+'/v1/mobile/claude-code/chat',{method:'POST',headers:{Origin:lease.origin,'content-type':'application/json'},body:JSON.stringify({action:'UPLOAD',threadId:'exact',name:'phone.png',data:Buffer.alloc(n*1024*1024).toString('base64')})});
  assert.equal((await tenant.fetch(upload(10))).status,200);assert.equal(forwarded,1);assert.ok(frameBytes>13*1024*1024);assert.equal((await tenant.fetch(upload(20))).status,413);assert.equal(forwarded,1);
 });
+
+test('MCP typed image bodies are forwarded byte-for-byte, small and preview-sized',async()=>{
+ const f=fixture(),issued=await issue(f),a=await(await f.call('/v1/redeem',{code:issued.code,deviceKey:'c'.repeat(64)})).json(),tenant=f.tenants.get(a.tenantId);
+ const socket={attachment:{authorized:false},deserializeAttachment(){return this.attachment},serializeAttachment(v){this.attachment=v},close(){},send(){}};
+ tenant.ctx.sockets.push(socket);await tenant.webSocketMessage(socket,JSON.stringify({type:'auth',token:a.hostToken}));
+ for(const size of [100,512*1024]){
+  const payload=JSON.stringify({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:'metadata'},{type:'image',mimeType:'image/png',data:Buffer.alloc(size,37).toString('base64')}],structuredContent:{file:{available:true}},isError:false}});
+  socket.send=raw=>{const frame=JSON.parse(raw);queueMicrotask(()=>tenant.webSocketMessage(socket,JSON.stringify({type:'response',id:frame.id,status:200,headers:[['content-type','application/json']],body:Buffer.from(payload).toString('base64')})))};
+  const response=await worker.fetch(new Request(a.origin+'/mcp',{method:'POST',headers:{'content-type':'application/json','accept':'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call'})}),f.env);
+  assert.equal(response.status,200);assert.equal(await response.text(),payload);
+ }
+});

@@ -682,3 +682,24 @@ fn reviewed_created_chat_can_join_exact_zone_without_grant_or_native_task_change
   handle.shutdown.send(()).unwrap();handle.task.await.unwrap();
  });
 }
+
+#[test]
+fn six_mcp_image_reads_cross_real_http_without_losing_typed_blocks(){
+ let(d,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();let expires=now_ms()+60000;
+ let grant=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"isolated image HTTP proof".into(),rules:old.rules,expires_at:expires}).unwrap();
+ image::RgbImage::from_pixel(3,2,image::Rgb([19,83,217])).save(d.path().join("image.png")).unwrap();
+ let original=std::fs::read(d.path().join("image.png")).unwrap();
+ core.store.enable_codex_watch("http-file-fixture","fixture",d.path().to_str().unwrap(),&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("fixture-turn".into()),item_id:Some("fixture-item".into()),text:"[image](image.png)".into()}).unwrap();
+ let token=core.store.issue_assistant_access(&grant.id,"https://assistant.fixture.invalid/mcp",expires).unwrap();
+ let rt=tokio::runtime::Runtime::new().unwrap();rt.block_on(async{
+  let mut cfg=config(d.path());cfg.port=0;let h=start_with_web_auth(core.clone(),cfg,crate::HostRuntime::default(),Arc::new(crate::web_auth::WebAuth::open(None).unwrap())).await.unwrap();
+  let url=format!("http://{}/mcp",h.address);let c=client();let mut jobs=tokio::task::JoinSet::new();
+  for id in 0..6 {let c=c.clone();let url=url.clone();let token=token.clone();jobs.spawn(async move{
+    let response=c.post(url).header("host","assistant.fixture.invalid").header("accept","application/json, text/event-stream").bearer_auth(token).json(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"agbrio_read_chat_file","arguments":{"scope":{"kind":"WATCH","threadId":"http-file-fixture"},"source":"image.png","format":"IMAGE"}}})).send().await.unwrap();
+    assert_eq!(response.status(),StatusCode::OK);response.json::<Value>().await.unwrap()
+  });}
+  use base64ct::Encoding;let mut count=0;
+  while let Some(result)=jobs.join_next().await {let value=result.unwrap();assert_eq!(value["result"]["isError"],false,"{value}");let image=&value["result"]["content"][1];assert_eq!(image["type"],"image");assert_eq!(image["mimeType"],"image/png");assert_eq!(base64ct::Base64::decode_vec(image["data"].as_str().unwrap()).unwrap(),original);count+=1;}
+  assert_eq!(count,6);h.shutdown().await;
+ });core.shutdown_owned_adapter();
+}
