@@ -8,6 +8,15 @@ import type { ChatMessage, WatchChatApi, WatchChatState, WatchReply } from "./wa
 const original={sequence:17,threadId:"exact-original",label:"原对话",cwd:"D:\\project-a",snapshot:{state:"RESULT_READY",turnId:"turn-a",itemId:"item-a",text:"完整原文"},observedAt:1};
 const state:WatchChatState={watch:{...original,enabled:true,generation:2,checkedAt:1,errorCode:null},host:"电脑A",ownedTurnId:null,externalBusy:false,replies:[],requests:[],goal:null};
 const response=(id:string,status:WatchReply["status"]="SENT"):WatchReply=>({id,threadId:original.threadId,sourceSequence:17,expectedTurnId:"turn-a",mode:"SEND",text:"第一条回复",status,turnId:"turn-b",errorCode:null,createdAt:1,options:{attachments:[]}});
+it('continues the stopped original once without an owner-review dialog',async()=>{
+ const stopped={...state,watch:{...state.watch,checkedAt:Date.now(),snapshot:{...state.watch.snapshot,state:'INTERRUPTED'}}};
+ const command=vi.fn(async(input:{action:string,id:string})=>input.action==='HISTORY'?{messages:[],nextCursor:null}:input.action==='OPTIONS'?{models:[]}:response(input.id));
+ const api={state:vi.fn().mockResolvedValue(stopped),history:vi.fn().mockResolvedValue({messages:[],nextCursor:null}),command} as unknown as WatchChatApi;
+ render(<WatchChat original={original} api={api} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'继续'}));
+ await waitFor(()=>expect(command).toHaveBeenCalledWith(expect.objectContaining({action:'SEND',threadId:original.threadId,text:'继续',mode:'SEND'})));
+ expect(command.mock.calls.filter(([input])=>input.action==='SEND')).toHaveLength(1);
+});
 it('continues a completed AGY conversation without Codex context or model overrides',async()=>{
  const threadId='antigravity:continue-fixture';
  const watch={...state.watch,threadId,checkedAt:Date.now()};
@@ -568,5 +577,5 @@ it('explains an interrupted queue and cancels the original without sending',asyn
  let current:WatchChatState={...state,watch:{...state.watch,snapshot:{...state.watch.snapshot,state:'INTERRUPTED'}},replies:[queued]};
  const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='HISTORY')return {messages:[],nextCursor:null};if(input.action==='CANCEL'){expect(input.id).toBe(queued.id);current={...current,replies:[]};return {ok:true};}throw Error('Unexpected mutation '+input.action);});
  render(<WatchChat original={original} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
- fireEvent.click(await screen.findByRole('button',{name:'已排队'}));expect(await screen.findByText('上一轮已中断。请先核对这条排队消息；过时的消息可取消排队。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'取消排队'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='CANCEL')).toBe(true));expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);
+ fireEvent.click(await screen.findByRole('button',{name:'已排队'}));expect(await screen.findByText('上一轮已停止，尚未发送的排队消息将在空闲时依次投递。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'取消排队'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='CANCEL')).toBe(true));expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);
 });

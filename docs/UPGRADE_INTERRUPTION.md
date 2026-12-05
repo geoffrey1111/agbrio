@@ -1,3 +1,10 @@
+# Current owner policy
+
+The owner has superseded the historical idle/review requirements below. Manual
+updates are direct, without backups or automatic task replay. Confirmed
+INTERRUPTED turns allow FIFO dispatch and an explicit Continue in the original
+conversation. See CONTINUE_AND_QUEUE.md.
+
 # Update interruption and protected FIFO recovery (2026-12-05)
 
 ## Confirmed incident

@@ -123,6 +123,7 @@ mod runtime_reconciler;
 mod role_bridge;
 mod assistant_mcp;
 mod assistant_files;
+mod conversation_control;
 mod assistant_events;
 mod assistant_help;
 mod assistant_connection_endpoint;

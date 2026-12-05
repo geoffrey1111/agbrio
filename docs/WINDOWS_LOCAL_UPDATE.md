@@ -1,3 +1,13 @@
+# Current owner decision (2026-12-05, supersedes historical idle/backup rules below)
+
+The maintained updater is now a direct manual installer: no idle wait, backup,
+task checkpoint, rollback or automatic task resume. Explicit Force may close
+only the verified installed Host PID when the old busy guard refuses. Keep the
+signed package/native hashes, exact installed image/version, exclusive updater
+lock and one Start plus read-only readiness reconciliation. See
+[Continue and queue](CONTINUE_AND_QUEUE.md). Previous sections document history,
+not additional installation gates for the owner's current direct update.
+
 # Windows local package and updater contract
 
 This is the Agbrio-specific source of truth for preparing and handing the owner

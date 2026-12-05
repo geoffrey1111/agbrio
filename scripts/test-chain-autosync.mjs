@@ -33,8 +33,9 @@ await check('blocked',['doing'],{text:'【卡住】 autosync-0 请 PM 确认'},'
 for(const [name,text]of [['stop','【停】 autosync-0 结束'],['untagged','autosync-0 原文没有标签'],['leading-blank','\n【交付】 autosync-0 不能把第二行当首行']]) {
  const f=await check(name,['doing'],{text},null);assert.notEqual((await f.read()).state['autosync-0']?.s,'review');
 }
-for(const state of ['INTERRUPTED','FAILED'])await check(state,['doing'],{state,text:'partial'},null,'ROOT_REQUIRED');
-const multi=await check('ambiguous',['doing','sent'],{text:'【交付】 一批结果'},null,'PM_REQUIRED');assert.equal(receipts.at(-1).result.writes.length,2);
+await check('INTERRUPTED',['doing'],{state:'INTERRUPTED',text:'partial'},null,'SKIPPED');
+await check('FAILED',['doing'],{state:'FAILED',text:'partial'},null,'ROOT_REQUIRED');
+const multi=await check('ambiguous',['doing','sent'],{text:'【交付】 一批结果'},null,'PM_REQUIRED');assert.equal(receipts.at(-1).result.writes.length,0);
 await check('explicit-item',['doing','sent'],{text:'【待审】 autosync-0 的结果'},'review');
 await check('ambiguous-two-ids',['doing','sent'],{text:'【交付】 autosync-0 autosync-1'},null,'PM_REQUIRED');
 await check('no-item',[],{text:'【交付】 无法对应'},null,'PM_REQUIRED');

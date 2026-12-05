@@ -6,6 +6,16 @@ fn fixture()->(tempfile::TempDir,RouterCore,HostRuntime){
     (temp,core,HostRuntime::default())
 }
 fn request(command:&str,expected:Option<&str>)->Vec<u8>{serde_json::to_vec(&json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4().to_string(),"command":command,"expectedInstance":expected})).unwrap()}
+#[test]fn owner_queue_cancel_is_exact_and_never_clears_an_attempted_write(){
+ let(d,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+ core.store.enable_codex_watch("exact","fixture",d.path().to_str().unwrap(),&router_core::store::codex_watch::WatchSnapshot{state:"INTERRUPTED".into(),turn_id:Some("old".into()),item_id:None,text:String::new()}).unwrap();
+ let id=uuid::Uuid::new_v4().to_string();let r=core.store.prepare_watch_reply(&router_core::store::watch_reply::WatchReply{id:id.clone(),thread_id:"exact".into(),cwd:d.path().to_string_lossy().into(),generation:1,source_sequence:None,expected_turn_id:Some("old".into()),mode:"QUEUE".into(),text:"obsolete metadata".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0}).unwrap();
+ let mut q:Value=serde_json::from_slice(&request("CONVERSATION_COMMAND",None)).unwrap();q["conversationCommand"]=json!({"action":"CANCEL_QUEUED","threadId":"exact","generation":1,"replyId":id,"expectedHash":r.payload_hash});
+ assert_eq!(dispatch(&core,&host,&serde_json::to_vec(&q).unwrap(),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+ q["requestId"]=json!(uuid::Uuid::new_v4().to_string());q["expectedInstance"]=json!(host.instance_id());
+ let bytes=serde_json::to_vec(&q).unwrap();let first=dispatch(&core,&host,&bytes,&mut seen).0;assert_eq!(first["data"]["status"],"CANCELLED");assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0,first);
+ assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().status,"CANCELLED");
+}
 #[test]
 fn patrol_owner_commands_pin_host_validate_zone_and_replay_without_resetting_state(){
     let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();

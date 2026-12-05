@@ -9,6 +9,7 @@ export function synchronize(event, config, invoke = args => {
   return r.stdout;
 }) {
   if (!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(event.threadId) || !event.turnId || !['RUNNING', 'RESULT_READY', 'INTERRUPTED', 'FAILED'].includes(event.state)) throw new Error('CHAIN_EVENT_INVALID');
+  if(event.state==='INTERRUPTED')return {outcome:'SKIPPED',reason:'INTERRUPTED_NO_ACTION',writes:[]};
   const query = () => {
     const list = JSON.parse(invoke(['list', event.threadId, '--json']));
     if (list.who?.id !== event.threadId || String(list.who?.p).toLowerCase() !== 'codex') throw new Error('CHAIN_OWNER_MISMATCH');
@@ -36,7 +37,7 @@ export function synchronize(event, config, invoke = args => {
   };
   try {
     if (!chosen) {
-      for (const n of items.slice(0, 8)) write(n, 'note', null, `Agbrio：无法唯一对应 ${event.threadId} turn ${event.turnId}，请 PM 核对；${first}`);
+      // Unmatched assignments are silent: no notes and no messages.
       return { outcome: ['INTERRUPTED', 'FAILED'].includes(event.state) ? 'ROOT_REQUIRED' : 'PM_REQUIRED', reason: items.length ? 'AMBIGUOUS_ITEMS' : 'NO_ITEM', writes };
     }
     const note = `${first || '（无首行标签）'} [turnId: ${event.turnId}]`;

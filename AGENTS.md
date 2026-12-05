@@ -10,6 +10,23 @@ See docs/IOS_NATIVE_RETIRED.md for the local retirement and device boundary.
 
 # Local update preparation is mandatory
 
+Owner final decision 2026-12-05: manual direct updates do not wait for turns,
+do not back up installation/profile, and do not snapshot or automatically resume
+tasks. Keep exact package/hash/version, one Start and readiness reconciliation.
+Explicit manual Force may close only the verified installed Host PID when its
+old busy guard refuses exit. Never kill another app or a process tree.
+INTERRUPTED is terminal for already accepted FIFO entries; no owner review is
+required. Manual Continue uses the same native conversation and send path.
+Claude never-attempted QUEUE expires after 30 minutes; SENDING/UNKNOWN never
+expire or replay. Chain autosync INTERRUPTED performs no operation; PM_REQUIRED
+and ROOT_REQUIRED do not send management messages.
+
+Owner override 2026-12-05: manual Update-Agbrio -Force skips idle/UNKNOWN/watch
+admission and waiting. Owner supersedes the manager's zero-busy installation gate;
+do not add new recording or inspection flows. Keep package integrity,
+exact Host identity and one-Start readiness reconciliation. Never replay tasks.
+
+Historical policy, superseded by the owner final decision above:
 Owner correction 2026-12-05 after rc.210 interrupted five native Codex turns:
 updates must wait for an idle window. Busy/uncertain native work cannot be
 overridden by the former desktop force-confirmation path. Pin the original Host,

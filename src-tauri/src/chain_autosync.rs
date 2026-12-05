@@ -9,7 +9,7 @@ pub(crate) fn active()->bool{RUNNING.load(Ordering::Acquire)}
 #[derive(Clone,Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Config{pub enabled:bool,pub cli:String,#[serde(default)]pub members:Option<Vec<String>>}
-impl Default for Config{fn default()->Self{Self{enabled:true,cli:"D:/desktop/游戏开发诊断/开发诊断/生产链路/chain.mjs".into(),members:None}}}
+impl Default for Config{fn default()->Self{Self{enabled:false,cli:"D:/desktop/游戏开发诊断/开发诊断/生产链路/chain.mjs".into(),members:None}}}
 fn config(core:&RouterCore)->Result<Config,String>{let(_,v)=core.store.chain_autosync_config()?;if v.is_null(){Ok(Config::default())}else{serde_json::from_value(v).map_err(|_|"CHAIN_CONFIG_INVALID".into())}}
 pub(crate) fn status(core:&RouterCore)->Result<Value,String>{let(revision,_)=core.store.chain_autosync_config()?;Ok(json!({"revision":revision,"config":config(core)?,"events":core.store.chain_autosync_history()?,"providerPolling":false,"replayUncertainWrites":false}))}
 pub(crate) fn configure(core:&RouterCore,v:Value)->Result<Value,String>{
@@ -41,7 +41,7 @@ fn pass(core:&RouterCore)->Result<(),String>{
 fn pass_with(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Value,String>)->Result<(),String>{
  pass_with_notice(core,runner,&|c,key,target,text|crate::production_monitor::notify(core,c,key,target,text,crate::local_safety::now()))
 }
-fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Value,String>,send:&impl Fn(&crate::production_monitor::Config,&str,&str,String)->Result<String,String>)->Result<(),String>{
+fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Value,String>,_send:&impl Fn(&crate::production_monitor::Config,&str,&str,String)->Result<String,String>)->Result<(),String>{
  let c=config(core)?;let zones=core.store.management_zones()?;
  let managers:Vec<&str>=zones["zones"].as_array().into_iter().flatten().filter_map(|z|z["managerId"].as_str()).collect();
  let mut events:Vec<_>=core.store.chain_autosync_unconfirmed()?.into_iter().map(|(id,v)|(id,v,true)).collect();
@@ -51,22 +51,13 @@ fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Val
   let valid=core.store.registered_codex_watch(thread).ok().filter(|w|w.enabled&&w.generation==event["generation"].as_i64().unwrap_or(-1));
   let selected=c.enabled&&!managers.contains(&thread)&&c.members.as_ref().is_none_or(|ids|ids.iter().any(|id|id==thread));
   if !uncertain&&!core.store.chain_autosync_claim(sequence)?{continue}
-  let result=if uncertain{json!({"outcome":"PM_REQUIRED","reason":"PREVIOUS_ATTEMPT_UNCONFIRMED_NO_REPLAY","writes":[]})}else if !selected||valid.is_none(){json!({"outcome":"SKIPPED","reason":"POLICY_OR_GENERATION_CHANGED"})}else if valid.as_ref().is_some_and(|w|w.error_code.is_none()&&w.snapshot.turn_id.as_deref()==event["turnId"].as_str()&&event["state"]=="RUNNING"&&w.snapshot.state!="RUNNING"){
+  let result=if event["state"]=="INTERRUPTED"{json!({"outcome":"SKIPPED","reason":"INTERRUPTED_NO_ACTION","writes":[]})}else if uncertain{json!({"outcome":"PM_REQUIRED","reason":"PREVIOUS_ATTEMPT_UNCONFIRMED_NO_REPLAY","writes":[]})}else if !selected||valid.is_none(){json!({"outcome":"SKIPPED","reason":"POLICY_OR_GENERATION_CHANGED"})}else if valid.as_ref().is_some_and(|w|w.error_code.is_none()&&w.snapshot.turn_id.as_deref()==event["turnId"].as_str()&&event["state"]=="RUNNING"&&w.snapshot.state!="RUNNING"){
    json!({"outcome":"SKIPPED","reason":"START_ALREADY_FINISHED","writes":[]})
   }else if valid.as_ref().is_some_and(|w|w.error_code.is_some()||w.snapshot.turn_id.as_deref()!=event["turnId"].as_str()||w.snapshot.state!=event["state"].as_str().unwrap_or_default()||crate::local_safety::now()-w.checked_at>120_000){
    json!({"outcome":"PM_REQUIRED","reason":"SUPERSEDED_NATIVE_TRANSITION","writes":[]})
   }else{runner(&c,&event).unwrap_or_else(|error|json!({"outcome":"PM_REQUIRED","reason":error,"writes":[]}))};
   if let Err(error)=core.store.chain_autosync_finish(sequence,&result){eprintln!("chain-autosync audit {sequence}: {error}");}
-  if matches!(result["outcome"].as_str(),Some("PM_REQUIRED"|"ROOT_REQUIRED")){
-   if let Ok(mc)=core.store.production_monitor_read().and_then(|(_,v)|serde_json::from_value::<crate::production_monitor::Config>(v).map_err(|_|"CHAIN_NOTICE_ROUTE_UNAVAILABLE".into())){
-    let assignment=core.store.management_assignment(thread)?;
-    let target=if result["outcome"]=="ROOT_REQUIRED"{mc.root_thread_id.clone()}else{assignment.and_then(|v|v["managerId"].as_str().map(str::to_owned)).unwrap_or_else(||mc.escalation_thread_id.clone())};
-    let text=format!("Agbrio 链路同步需核对：线程 {}，turn {}，结果 {}。未自动验收，不重试不确定写入。",thread,event["turnId"].as_str().unwrap_or_default(),result);
-    let key=format!("chain-autosync:{thread}:{}:{}:{target}",event["generation"],event["turnId"]);
-    let notice=send(&mc,&key,&target,text);
-    if let Err(error)=notice{eprintln!("chain-autosync notice {sequence}: {error}");}
-   }
-  }
+
  }
  Ok(())
 }
@@ -77,16 +68,18 @@ fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Val
   let store=Arc::new(RouterStore::open_at(&path).unwrap());let thread=uuid::Uuid::new_v4().to_string();let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
   let snap=|state:&str,turn:&str|WatchSnapshot{state:state.into(),turn_id:Some(turn.into()),item_id:None,text:"【交付】 fixture".into()};
   store.enable_codex_watch(&thread,"fixture",d.path().to_str().unwrap(),&snap("IDLE","baseline")).unwrap();
+  assert!(!config(&core).unwrap().enabled);
+  store.chain_autosync_configure(0,&json!({"enabled":true,"cli":"D:/fixture/chain.mjs","members":null})).unwrap();
   store.record_codex_watch(&thread,1,&snap("RUNNING","one")).unwrap();
   let calls=std::cell::Cell::new(0);let runner=|_:&Config,e:&Value|{calls.set(calls.get()+1);assert_eq!(e["threadId"],thread);Ok(json!({"outcome":"APPLIED","writes":[{"itemId":"fixture","oldState":"sent","newState":"doing"}]}))};
   pass_with(&core,&runner).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),1);
   store.record_codex_watch(&thread,1,&snap("RESULT_READY","one")).unwrap();let id=store.chain_autosync_pending().unwrap()[0].0;assert!(store.chain_autosync_claim(id).unwrap());
   let reopened=RouterCore{store:Arc::new(RouterStore::open_at(&path).unwrap()),session:Arc::new(Mutex::new(Default::default()))};pass_with(&reopened,&runner).unwrap();assert_eq!(calls.get(),1);assert!(reopened.store.chain_autosync_history().unwrap().iter().any(|v|v["result"]["reason"]=="PREVIOUS_ATTEMPT_UNCONFIRMED_NO_REPLAY"));
   store.record_codex_watch(&thread,1,&snap("RUNNING","two")).unwrap();store.record_codex_watch(&thread,1,&snap("RESULT_READY","two")).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),2,"superseded start must not regress a completed turn to doing");
-  configure(&core,json!({"expectedRevision":0,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":[]}})).unwrap();store.record_codex_watch(&thread,1,&snap("RUNNING","three")).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),2,"roster opt-out must not write");
-  configure(&core,json!({"expectedRevision":1,"config":{"enabled":false,"cli":"D:/fixture/chain.mjs","members":null}})).unwrap();store.record_codex_watch(&thread,1,&snap("RESULT_READY","three")).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),2);
-  assert!(configure(&core,json!({"expectedRevision":2,"config":{"enabled":true,"cli":"relative/chain.mjs","members":null}})).is_err());
-  configure(&core,json!({"expectedRevision":2,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":null}})).unwrap();
+  configure(&core,json!({"expectedRevision":1,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":[]}})).unwrap();store.record_codex_watch(&thread,1,&snap("RUNNING","three")).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),2,"roster opt-out must not write");
+  configure(&core,json!({"expectedRevision":2,"config":{"enabled":false,"cli":"D:/fixture/chain.mjs","members":null}})).unwrap();store.record_codex_watch(&thread,1,&snap("RESULT_READY","three")).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),2);
+  assert!(configure(&core,json!({"expectedRevision":3,"config":{"enabled":true,"cli":"relative/chain.mjs","members":null}})).is_err());
+  configure(&core,json!({"expectedRevision":3,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":null}})).unwrap();
   let change=serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"isolated manager","managerId":thread})).unwrap();store.change_management_zone(&change).unwrap();
   store.record_codex_watch(&thread,1,&snap("RUNNING","manager-turn")).unwrap();pass_with(&core,&runner).unwrap();assert_eq!(calls.get(),2,"zone managers are not execution lines");
   let other=uuid::Uuid::new_v4().to_string();store.enable_codex_watch(&other,"second fixture",d.path().to_str().unwrap(),&snap("IDLE","baseline")).unwrap();store.record_codex_watch(&other,1,&snap("RUNNING","failed-cli")).unwrap();
@@ -95,10 +88,10 @@ fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Val
   let root=uuid::Uuid::new_v4().to_string();let pm=format!("claude_code:{}",uuid::Uuid::new_v4());
   store.production_monitor_configure(0,&json!({"enabled":true,"rootThreadId":root,"escalationThreadId":pm,"members":[other],"launcher":"D:/fixture/启动看板.ps1","chainRoot":"D:/fixture","boardPort":10001,"chainPort":10002})).unwrap();
   let destinations=std::cell::RefCell::new(Vec::new());let sender=|_:&crate::production_monitor::Config,key:&str,target:&str,_:String|{if store.production_monitor_claim(key,&json!({"target":target}))?{destinations.borrow_mut().push(target.to_owned());}Ok(key.to_owned())};
-  store.record_codex_watch(&other,1,&snap("RESULT_READY","failed-cli")).unwrap();pass_with_notice(&core,&failure,&sender).unwrap();assert_eq!(*destinations.borrow(),vec![pm.clone()]);
+  store.record_codex_watch(&other,1,&snap("RESULT_READY","failed-cli")).unwrap();pass_with_notice(&core,&failure,&sender).unwrap();assert!(destinations.borrow().is_empty());
   store.record_codex_watch(&other,1,&snap("RUNNING","root-alert")).unwrap();let neutral=|_:&Config,_:&Value|Ok(json!({"outcome":"APPLIED","writes":[]}));pass_with_notice(&core,&neutral,&sender).unwrap();
   store.record_codex_watch(&other,1,&snap("INTERRUPTED","root-alert")).unwrap();let root_runner=|_:&Config,_:&Value|Ok(json!({"outcome":"ROOT_REQUIRED","reason":"INTERRUPTED","writes":[]}));
-  pass_with_notice(&core,&root_runner,&sender).unwrap();pass_with_notice(&core,&root_runner,&sender).unwrap();assert_eq!(*destinations.borrow(),vec![pm,root]);
+  pass_with_notice(&core,&root_runner,&sender).unwrap();pass_with_notice(&core,&root_runner,&sender).unwrap();assert!(destinations.borrow().is_empty());
  }
 }
 pub(crate) fn maintain(core:&RouterCore){

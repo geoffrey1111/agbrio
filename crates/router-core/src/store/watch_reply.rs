@@ -54,6 +54,11 @@ pub(super) fn prepare_watch_reply_queue_at(c:&Connection,input:&WatchReply,known
 }
 
 impl RouterStore {
+    /// Expire only never-claimed Claude follow-ups. An uncertain native write
+    /// remains fenced; expiration never sends or acknowledges it.
+    pub fn expire_claude_queued_replies(&self,at:i64)->Result<usize,String>{self.with_connection(|c|{
+        c.execute("UPDATE watch_replies SET status='CANCELLED',error_code='CLAUDE_QUEUE_EXPIRED_30_MIN_NOT_SENT',removed_at=?2,text='',options_json='{}',updated_at=?2 WHERE id IN (SELECT id FROM watch_replies WHERE thread_id LIKE 'claude_code:%' AND mode='QUEUE' AND status='QUEUED' AND turn_id IS NULL AND created_at<=?1 ORDER BY rowid LIMIT 128) AND status='QUEUED' AND turn_id IS NULL",params![at.saturating_sub(30*60*1000),at]).map_err(db_error)
+    })}
     pub fn reply_recovery_checkpoint(&self,id:&str)->Result<Value,String>{self.with_connection(|c|{
         let raw:String=c.query_row("SELECT result_json FROM assistant_actions WHERE id=?1 AND operation='RECOVER_UNKNOWN_CHAT'",[id],|r|r.get(0)).map_err(db_error)?;
         serde_json::from_str(&raw).map_err(|_|"REPLY_RECOVERY_RECEIPT_INVALID".into())
@@ -136,6 +141,17 @@ impl RouterStore {
 #[cfg(test)] mod tests {
 use super::*;
 fn setup()->(tempfile::TempDir,RouterStore,WatchReply){let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("router.db")).unwrap();let root=d.path().to_string_lossy().to_string();s.enable_codex_watch("exact","name",&root,&crate::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();let i=WatchReply{id:Uuid::new_v4().to_string(),thread_id:"exact".into(),cwd:root,generation:s.codex_watches().unwrap()[0].generation,source_sequence:None,expected_turn_id:None,mode:"SEND".into(),text:"original bytes".into(),options:serde_json::json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};(d,s,i)}
+#[test]fn claude_queue_expiry_discards_only_old_never_attempted_entries(){
+ let(_d,s,i)=setup();let at=now();let mut ids=Vec::new();
+ for(status,age,thread)in [("QUEUED",31,"claude_code:one"),("QUEUED",29,"claude_code:two"),("SENDING",31,"claude_code:three"),("UNKNOWN",31,"claude_code:four"),("SENT",31,"claude_code:five"),("QUEUED",31,"codex-old")]{
+  let mut r=i.clone();r.id=Uuid::new_v4().to_string();s.prepare_watch_reply(&r).unwrap();
+  s.with_connection(|c|{c.execute("UPDATE watch_replies SET thread_id=?2,mode='QUEUE',status=?3,created_at=?4 WHERE id=?1",params![r.id,thread,status,at-age*60000]).map_err(db_error)?;Ok(())}).unwrap();ids.push((r.id,status));
+ }
+ assert_eq!(s.expire_claude_queued_replies(at).unwrap(),1);
+ let expired=s.watch_reply(&ids[0].0).unwrap().unwrap();assert_eq!(expired.status,"CANCELLED");assert_eq!(expired.error_code.as_deref(),Some("CLAUDE_QUEUE_EXPIRED_30_MIN_NOT_SENT"));
+ for(id,status)in ids.iter().skip(1){assert_eq!(&s.watch_reply(id).unwrap().unwrap().status,status);}
+ assert_eq!(s.expire_claude_queued_replies(at).unwrap(),0);
+}
 #[test]fn deleted_attempted_feedback_keeps_only_attachment_ids_protecting_original_files(){let(_d,s,mut i)=setup();i.options=serde_json::json!({"attachments":["protected-file"],"model":"private model options"});s.prepare_watch_reply(&i).unwrap();s.claim_watch_reply(&i.id).unwrap();s.finish_watch_reply(&i.id,"UNKNOWN",None,None).unwrap();s.discard_watch_reply(&i.thread_id,&i.id).unwrap();let row=s.watch_reply(&i.id).unwrap().unwrap();assert!(row.text.is_empty());assert_eq!(row.options,serde_json::json!({"attachments":["protected-file"]}));assert!(s.watch_replies(&i.thread_id).unwrap().is_empty());}
 #[test]fn upgrade_removes_legacy_cancelled_bodies_without_changing_replay_identity(){let(d,s,i)=setup();let prior=s.prepare_watch_reply(&i).unwrap();s.with_connection(|c|{c.execute("UPDATE watch_replies SET status='CANCELLED' WHERE id=?1",[&i.id]).map_err(db_error)?;c.execute_batch("DELETE FROM router_feature_migrations WHERE key='removed-reply-presentations-v1';ALTER TABLE watch_replies DROP COLUMN removed_at;ALTER TABLE pi_commands DROP COLUMN removed_at;").map_err(db_error)?;Ok(())}).unwrap();drop(s);let s=RouterStore::open_at(d.path().join("router.db")).unwrap();let r=s.watch_reply(&i.id).unwrap().unwrap();assert!(r.text.is_empty());assert_eq!(r.payload_hash,prior.payload_hash);assert_eq!(r.status,"CANCELLED");assert!(s.watch_replies(&i.thread_id).unwrap().is_empty());assert_eq!(s.prepare_watch_reply(&i).unwrap().status,"CANCELLED");}
 #[test]fn cancelled_payload_is_deleted_but_its_id_cannot_be_replayed(){

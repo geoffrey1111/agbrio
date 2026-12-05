@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$ValidateOnly,[ValidateRange(0,86400)][int]$WaitForIdleSeconds=0,[switch]$LegacyIdleWindowConfirmed)
+param([switch]$ValidateOnly,[ValidateRange(0,86400)][int]$WaitForIdleSeconds=0,[switch]$LegacyIdleWindowConfirmed,[switch]$Force=$true)
 $ErrorActionPreference='Stop'
 $version='@@VERSION@@'
 $installer='@@INSTALLER@@'
@@ -24,10 +24,7 @@ if(!$ValidateOnly){
   $ancestorId=[int]$ancestor.ParentProcessId
  }
 }
-$log=Join-Path $PSScriptRoot ('update-@@SHORT_VERSION@@-'+[datetime]::Now.ToString('yyyyMMdd-HHmmss')+'.log')
-Start-Transcript -LiteralPath $log | Out-Null
-try{
- $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed}
+ $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed;Force=$Force}
  $originalHash=(Get-FileHash -LiteralPath $exe).Hash
  if(!$ValidateOnly -and $originalHash -ieq $nativeHash){
   $lines=& $controlHelper -Command Status -Executable $exe
@@ -38,29 +35,6 @@ try{
   [pscustomobject]@{state='VERIFIED_EXISTING_NO_START';version=$version;pid=$existing.pid;taskContinuationVerified=$false}|ConvertTo-Json;return
  }
  if(!$ValidateOnly){Write-Host 'Updating the existing D-drive installation. Keep this independent window open until readiness is confirmed.'}
- try{
-  $global:LASTEXITCODE=0
-  & $helper @arguments
-  if($LASTEXITCODE -ne 0){throw "Update helper exited with code $LASTEXITCODE"}
- }catch{
-  if(!$ValidateOnly -and (Test-Path -LiteralPath $exe) -and (Get-FileHash -LiteralPath $exe).Hash -eq $originalHash){
-   $stillRunning=$false
-   try{$state=(& $control -Command Status -Executable $exe|Out-String|ConvertFrom-Json);$stillRunning=$state.state -eq 'RUNNING'}catch{}
-   if(!$stillRunning){Write-Warning 'Installation bytes are unchanged. Starting the retained version; no message replay.';& $control -Command Start -Executable $exe}
-  }
-  throw
- }
- if(!$ValidateOnly){
-  $ready=(& $control -Command Status -Executable $exe|Out-String|ConvertFrom-Json)
-  if($ready.appVersion -cne $version -or $ready.state -cne 'RUNNING'){throw 'New Host not confirmed ready; old packages retained'}
-
- }
-}finally{Stop-Transcript|Out-Null}
-
-
-
-
-
-
-
-
+ $global:LASTEXITCODE=0
+ & $helper @arguments
+ if($LASTEXITCODE -ne 0){throw "Update helper exit $LASTEXITCODE"}
