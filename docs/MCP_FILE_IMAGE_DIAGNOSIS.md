@@ -72,3 +72,32 @@ no repeated OAuth login is prescribed.
 Knowledge receipt: Level 1; METHOD-VALIDATION-002 used to separate protocol,
 consumer and direct-upload control. No Candidate: this project-specific client
 result does not add a new cross-project method beyond that existing entry.
+
+## Follow-up: installed rc.217 real-consumer tests
+
+The owner manually installed rc.217 after authorizing continuation. Native Host
+Status confirmed version 0.1.35-rc.217 and a new instance. No further install
+was automatically attempted.
+
+- A fresh unknown-answer PNG with imageOnly=true produced one valid image/png
+  block, base64 length 4692, complete JSON-RPC response 4816 bytes, no data URL
+  prefix and no structuredContent. Gemini reported empty content / no pixels.
+- The same fresh source with imageOnly=true and imageProfile=TINY_JPEG produced
+  one image/jpeg block, base64 length 2444, complete response 2569 bytes, no
+  structuredContent. Gemini again reported an empty result / no pixels.
+- A separate 3061-byte random synthetic PNG was temporarily served through the
+  existing PWA static-image route (200, image/png). Gemini reported that its
+  current chat lacks a remote-image-URL-to-vision input tool. The origin fixture
+  was moved out immediately after the test; no real file was publicly exposed.
+- No new Google connection was added. The temporary localhost-only synthetic
+  service was stopped; the new tunnel attempt was blocked by automatic review.
+
+This establishes that neither the mixed envelope nor the tested minimal PNG or
+JPEG envelope reaches vision in this current Gemini custom-app session. Normal
+native attachments remain the verified working route. API URL Context support
+does not prove that the consumer Gemini chat exposes that tool.
+
+A browser attachment bridge is a separate client-side workflow, not a pure MCP
+fix. The owner is being asked whether one-click native attachment delivery is
+an acceptable next scope; do not silently build a new browser product or claim
+that more backend format changes fixed the client limitation.
