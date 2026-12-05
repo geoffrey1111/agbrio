@@ -10,6 +10,17 @@ See docs/IOS_NATIVE_RETIRED.md for the local retirement and device boundary.
 
 # Local update preparation is mandatory
 
+Owner correction 2026-12-05: build targets must not accumulate on D. Once the
+round's tests, signed package, packaged-native proof and retained installer
+handoff are verified, exact-move disposable Cargo targets/intermediates into the
+manager-designated _trash during that same round. Do not retain an entire target
+as a reproduction dependency: source, verified packages and small evidence suffice.
+First confirm no process/build uses that exact target. Preserve the installed
+Host/resources, current and pending installers, pinned wrappers, native hash
+proofs, update backups and signing material. Never stop a process to clean,
+move cache to E, or claim a same-volume Move released space. Manager performs
+permanent disposal of the designated _trash.
+
 Owner decision 2026-12-02: implement the independent AGY MCP OAuth broker and
 finish code, fixtures and pinned package before requesting first OAuth consent.
 This supersedes native HTTP-only forwarding for the owner-activated, hash-pinned

@@ -98,6 +98,25 @@ the pinned bridge and invokes the independent updater. Installation/readiness an
 proxy authorization/discovery remain distinct. OAuth/tool uncertainties are never
 replayed. The real AGY model consumer still needs post-consent acceptance.
 
+## Build-cache retirement (owner correction 2026-12-05)
+
+After this round's affected tests, signature/tamper check, actual packaged-native
+proof and pinned installer preflight pass, retire disposable Cargo targets in the
+same round, before reporting the handoff. A retained installer does not depend
+on its compiler target. Keep current/pending signed installers, exact native
+proofs, wrappers, small test evidence, source and live recovery backups outside
+the target. Preserve frontend snapshots still referenced by retained build
+metadata; do not treat an entire Cargo target as necessary reproduction evidence.
+
+Resolve the exact target and designated `_trash` paths. Recheck Cargo/rustc/NSIS
+and processes referencing that target, including executable and command-line
+paths; if in use, defer only that exact target without stopping any process.
+Check links and preserve others' live dependencies. Exact-move the confirmed
+disposable target to the designated same-drive `_trash`; never move it to E.
+Report logical bytes moved separately from observed D free-space change. The
+manager handles permanent trash disposal. Future builds recreate the target;
+do not preserve a multigigabyte cache merely to avoid the next clean compile.
+
 ## Autonomous update requested 2026-12-03
 
 An explicit owner request may select an autonomous update. The agent still must
