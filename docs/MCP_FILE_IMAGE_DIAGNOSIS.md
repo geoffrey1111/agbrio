@@ -101,3 +101,8 @@ A browser attachment bridge is a separate client-side workflow, not a pure MCP
 fix. The owner is being asked whether one-click native attachment delivery is
 an acceptable next scope; do not silently build a new browser product or claim
 that more backend format changes fixed the client limitation.
+
+Owner scope clarification: the owner requested MCP-only trials and stopping if
+those fail. A subsequent question asks only for attachment-bridge cost,
+resource overhead and usage assessment; it does not authorize implementation.
+Do not start extension/attachment-bridge development without a new instruction.
