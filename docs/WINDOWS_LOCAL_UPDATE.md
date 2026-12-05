@@ -27,11 +27,15 @@ not stop/restart its own Host; use the independent owner-run pinned wrapper.
 
 ## Runtime state machine
 
-Preflight -> exact-instance stop -> D backup -> stopped-Host data preparation ->
+Preflight -> list/wait for idle turns -> exact-instance atomic idle stop -> D backup -> stopped-Host data preparation ->
 install -> verify installed hash/version -> INSTALLED_AWAITING_READINESS -> one
 Start request -> read-only Status reconciliation -> INSTALLED_AND_RUNNING.
 
 - Capacity, leftovers and lock conflicts must fail BEFORE asking Host to stop.
+- Busy-turn and native-decision guards must also veto before stop. Use the pinned
+  candidate owner CLI, store pre/post task snapshots, and require the explicit
+  idle-window confirmation for legacy Hosts lacking the atomic guard. Never
+  force or silently retry a refused stop. See UPGRADE_INTERRUPTION.md.
 - Copy and hash verification require visible stage/count progress. Recheck Host
   during verification and before any filesystem switch; retain cancelled copies
   through exact Move to the owner's trash, never overwrite an unreviewed target.

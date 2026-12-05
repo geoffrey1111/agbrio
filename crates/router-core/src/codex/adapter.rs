@@ -532,6 +532,19 @@ impl CodexAdapter {
     }
 
     pub fn has_owned_active_turns(&self)->bool{self.turns.lock().map(|r|!r.owned.is_empty()).unwrap_or(true)}
+    pub fn active_turns_for_update(&self)->Result<Vec<(String,String)>,String>{
+        let registry=self.turns.lock().map_err(|_|"APP_CONTROL_UPDATE_STATE_UNCONFIRMED")?;
+        let mut turns=registry.observed.clone();
+        turns.extend(registry.owned.clone());
+        let mut result:Vec<_>=turns.into_iter().collect();result.sort();Ok(result)
+    }
+    /// Called under the Host session writer mutex. Seal later RPC admission
+    /// before returning a successful shutdown acknowledgement; do not interrupt.
+    pub fn prepare_idle_shutdown(&mut self)->Result<(),String>{
+        if !self.active_turns_for_update()?.is_empty(){return Err("APP_CONTROL_BUSY_TURNS".into())}
+        self.closing.store(true,Ordering::SeqCst);Ok(())
+    }
+    pub fn cancel_idle_shutdown(&mut self){if !self.closed.load(Ordering::SeqCst){self.closing.store(false,Ordering::SeqCst);}}
     pub fn has_observed_active_turns(&self)->bool{self.turns.lock().map(|r|!r.observed.is_empty()).unwrap_or(true)}
     pub fn is_turn_active(&self,thread:&str)->bool{self.turns.lock().map(|r|r.observed.contains_key(thread)).unwrap_or(true)}
     pub fn is_exact_turn_active(&self,thread:&str,turn:&str)->bool{self.turns.lock().map(|r|r.owned.get(thread).is_some_and(|v|v==turn)&&r.observed.get(thread).is_some_and(|v|v==turn)).unwrap_or(false)}
@@ -889,6 +902,7 @@ impl CodexAdapter {
         cleanup: bool,
         before_turn_write: Option<&mut dyn FnMut(u64, &Value) -> Result<(), String>>,
     ) -> Result<Value, String> {
+        if self.closing.load(Ordering::SeqCst){return Err("CODEX_ADAPTER_CLOSING_NO_WRITE".into())}
         #[cfg(any(debug_assertions, feature="test-support"))]
         {
             *self.request_counts.entry(method.to_string()).or_default() += 1;

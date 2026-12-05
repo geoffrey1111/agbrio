@@ -1,4 +1,4 @@
-﻿//! Windows-local owner operations. No TCP listener, credential access or implicit retries.
+//! Windows-local owner operations. No TCP listener, credential access or implicit retries.
 use crate::{app_control,host_application::RouterCore,HostRuntime};
 use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
@@ -8,7 +8,7 @@ use replay::ReplayStore;
 
 #[derive(Clone,PartialEq,Eq,Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-struct Request { #[serde(default)]production_monitor:Option<Value>, #[serde(default)]claude_wake_enabled:Option<bool>, #[serde(default)]patrol_change:Option<crate::patrol::OwnerChange>, #[serde(default)]patrol_config:Option<crate::patrol::Config>, #[serde(default)]permission_mode:Option<String>,#[serde(default)]creation_input:Option<Value>,#[serde(default)]review_port:Option<u16>,#[serde(default)]title:Option<String>,api_version:u32,request_id:String,command:String,expected_instance:Option<String>,#[serde(default)]folder:Option<String>,#[serde(default)]notice_binding:Option<router_core::store::codex_notices::Binding>,#[serde(default)]zone_id:Option<String>,#[serde(default)]expected_revision:Option<i64>,#[serde(default)]new_manager:Option<crate::management_zones::ManagerTarget>,#[serde(default)]executors:Option<Vec<router_core::store::management_zones::ExecutorTarget>>,#[serde(default)]management_change:Option<router_core::store::management_zones::Change> }
+struct Request { #[serde(default,skip_serializing_if="Option::is_none")]queue_resume:Option<Value>, #[serde(default)]production_monitor:Option<Value>, #[serde(default)]claude_wake_enabled:Option<bool>, #[serde(default)]patrol_change:Option<crate::patrol::OwnerChange>, #[serde(default)]patrol_config:Option<crate::patrol::Config>, #[serde(default)]permission_mode:Option<String>,#[serde(default)]creation_input:Option<Value>,#[serde(default)]review_port:Option<u16>,#[serde(default)]title:Option<String>,api_version:u32,request_id:String,command:String,expected_instance:Option<String>,#[serde(default)]folder:Option<String>,#[serde(default)]notice_binding:Option<router_core::store::codex_notices::Binding>,#[serde(default)]zone_id:Option<String>,#[serde(default)]expected_revision:Option<i64>,#[serde(default)]new_manager:Option<crate::management_zones::ManagerTarget>,#[serde(default)]executors:Option<Vec<router_core::store::management_zones::ExecutorTarget>>,#[serde(default)]management_change:Option<router_core::store::management_zones::Change> }
 
 fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore)->(Value,bool) {
     let failure=|code:&str|(json!({"apiVersion":1,"errorCode":code}),false);
@@ -17,7 +17,7 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
     if r.api_version!=1||!uuid::Uuid::parse_str(&r.request_id).is_ok_and(|id|id.to_string()==r.request_id){return failure("APP_CONTROL_REQUEST_INVALID");}
     match seen.lookup(&r){Ok(Some(reply))=>return (reply,false),Ok(None)=>{},Err(code)=>return failure(&code)}
     if r.expected_instance.as_deref().is_some_and(|s|s!=host.instance_id()){return failure("APP_CONTROL_INSTANCE_CHANGED");}
-    let write=matches!(r.command.as_str(),"SHUTDOWN"|"PUBLISH_BOARD"|"PUBLISH_REVIEW_BOARD"|"REGISTER_CODEX_NOTICES"|"SET_ANTIGRAVITY_PERMISSIONS"|"SET_CLAUDE_MANAGER_WAKE"|"REFRESH_CLAUDE_PLUGIN"|"PATROL_ENABLE"|"PATROL_DISABLE"|"PATROL_CHANGE"|"PRODUCTION_MONITOR_CONFIGURE")
+    let write=matches!(r.command.as_str(),"SHUTDOWN"|"RESUME_INTERRUPTED_QUEUE"|"PUBLISH_BOARD"|"PUBLISH_REVIEW_BOARD"|"REGISTER_CODEX_NOTICES"|"SET_ANTIGRAVITY_PERMISSIONS"|"SET_CLAUDE_MANAGER_WAKE"|"REFRESH_CLAUDE_PLUGIN"|"PATROL_ENABLE"|"PATROL_DISABLE"|"PATROL_CHANGE"|"PRODUCTION_MONITOR_CONFIGURE")
         && r.expected_instance.as_deref()==Some(host.instance_id());
     if write {if let Err(code)=seen.reserve(&r){return failure(&code)}}
     let outcome=(||{
@@ -26,6 +26,9 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
         "PRODUCTION_MONITOR_CONFIGURE" if r.expected_instance.as_deref()==Some(host.instance_id())=>match r.production_monitor.clone().ok_or_else(||"PRODUCTION_MONITOR_CONFIG_REQUIRED".to_string()).and_then(|v|crate::production_monitor::configure(core,v)){Ok(v)=>(v,false),Err(e)=>return failure(&e)},
         "PRODUCTION_MONITOR_CONFIGURE"=>return failure("APP_CONTROL_EXPECTED_INSTANCE_REQUIRED"),
         "STATUS"=>(json!({"state":"RUNNING","instanceId":host.instance_id(),"pid":std::process::id(),"appVersion":app_control::version()}),false),
+        "RESUME_INTERRUPTED_QUEUE" if r.expected_instance.as_deref()==Some(host.instance_id())=>match r.queue_resume.clone().ok_or_else(||"QUEUE_RESUME_INPUT_INVALID".to_string()).and_then(|v|crate::queue_resumption::release(core,v)){Ok(v)=>(v,false),Err(e)=>return failure(&e)},
+        "RESUME_INTERRUPTED_QUEUE"=>return failure("APP_CONTROL_EXPECTED_INSTANCE_REQUIRED"),
+        "UPDATE_READINESS"=>match crate::update_safety::readiness(core){Ok(v)=>(v,false),Err(e)=>return failure(&e)},
         "CAPABILITIES"=>(app_control::capabilities("OWNER"),false),
         "DIAGNOSTICS"=>match app_control::diagnostics(core,Some(host)){Ok(v)=>(v,false),Err(_)=>return failure("APP_DIAGNOSTICS_STORE_UNAVAILABLE")},
         "PATROL_CHANGE" if r.expected_instance.as_deref()==Some(host.instance_id())=>{let Some(input)=r.patrol_change else{return failure("PATROL_CONFIG_REQUIRED")};match crate::patrol::change(core,input){Ok(v)=>(v,false),Err(code)=>return failure(&code)}},
@@ -91,14 +94,17 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
             match core.store.add_management_executors(&r.request_id,zone,revision,executors){Ok(v)=>(v,false),Err(code)=>return failure(&code)}
         },
         "ADD_ZONE_EXECUTORS"=>return failure("APP_CONTROL_EXPECTED_INSTANCE_REQUIRED"),
-        "SHUTDOWN" if r.expected_instance.as_deref()==Some(host.instance_id())=>(json!({"state":"SHUTTING_DOWN","instanceId":host.instance_id(),"pid":std::process::id()}),true),
+        "SHUTDOWN" if r.expected_instance.as_deref()==Some(host.instance_id())=>{
+            if let Err(e)=crate::update_safety::seal(core){return failure(&e)}
+            (json!({"state":"SHUTTING_DOWN","instanceId":host.instance_id(),"pid":std::process::id()}),true)
+        },
         "SHUTDOWN"=>return failure("APP_CONTROL_EXPECTED_INSTANCE_REQUIRED"),
         _=>return failure("APP_CONTROL_COMMAND_UNSUPPORTED")
     };
     let reply=json!({"apiVersion":1,"requestId":r.request_id,"data":data});
     (reply,shutdown)
     })();
-    if write {if seen.complete(&r.request_id,&outcome.0).is_err(){return failure("APP_CONTROL_REQUEST_UNCONFIRMED")}}
+    if write {if seen.complete(&r.request_id,&outcome.0).is_err(){if outcome.1{crate::update_safety::unseal_after_receipt_failure(core)}return failure("APP_CONTROL_REQUEST_UNCONFIRMED")}}
     outcome
 }
 

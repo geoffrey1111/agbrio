@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly,[ValidateRange(0,86400)][int]$WaitForIdleSeconds=0,[switch]$LegacyIdleWindowConfirmed)
 $ErrorActionPreference='Stop'
 $update=Join-Path $PSScriptRoot 'Update-Agbrio-@@SHORT@@.ps1'
 $configure=Join-Path $PSScriptRoot 'configure-production-monitor.ps1'
@@ -21,5 +21,5 @@ if($alreadyInstalled){
  if($LASTEXITCODE -ne 0){throw 'INSTALLED_HOST_READINESS_UNCONFIRMED; only Status was retried, no Start or reinstall'}
  $status=($lines -join "`n")|ConvertFrom-Json
  if($status.state -ne 'RUNNING' -or $status.appVersion -cne '@@VERSION@@'){throw 'Installed bytes match but Host readiness differs; no Start or reinstall'}
-}else{& $update}
+}else{& $update -WaitForIdleSeconds $WaitForIdleSeconds -LegacyIdleWindowConfirmed:$LegacyIdleWindowConfirmed}
 & $configure -ConfigFile $config -ExpectedConfigSha256 '@@CONFIG_HASH@@' -ExpectedVersion '@@VERSION@@' -ReceiptFile (Join-Path $PSScriptRoot 'production-configuration-receipt.json') -Executable $exe

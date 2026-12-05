@@ -14,10 +14,13 @@ if((Get-FileHash -LiteralPath $package).Hash -ine $v.installerSha256 -or (Get-Fi
 New-Item -ItemType Directory -Path $destination -Force|Out-Null
 $short='rc'+$Version.Split('-rc.')[1]
 $helper=Join-Path $destination ("update-local-$short.ps1");$layout=Join-Path $destination ("storage-layout-$short.ps1")
+$controlHelper=Join-Path $destination ("control-update-$short.ps1")
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'update-local.ps1') -Destination $helper -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'storage-layout.ps1') -Destination $layout -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'control.ps1') -Destination $controlHelper -Force
 $values=@{VERSION=$Version;SHORT_VERSION=$short;INSTALLER=$package;INSTALLER_HASH=$v.installerSha256;NATIVE_HASH=$v.nativeSha256;HELPER_HASH=(Get-FileHash -LiteralPath $helper).Hash.ToLowerInvariant();LAYOUT_HASH=(Get-FileHash -LiteralPath $layout).Hash.ToLowerInvariant();EXECUTABLE=[IO.Path]::GetFullPath($Executable)}
 $text=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'local-update-wrapper.ps1.template') -Raw
+$values.CONTROL_HASH=(Get-FileHash -LiteralPath $controlHelper).Hash.ToLowerInvariant()
 foreach($key in $values.Keys){$text=$text.Replace('@@'+$key+'@@',([string]$values[$key]).Replace("'","''"))}
 if($text -match '@@[A-Z_]+@@'){throw 'Unresolved wrapper placeholder'}
 $tokens=$null;$errors=$null;[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)|Out-Null

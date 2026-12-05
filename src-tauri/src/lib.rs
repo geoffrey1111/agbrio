@@ -22,6 +22,8 @@ mod codex_notices;
 mod management_zones;
 mod member_auto_continue;
 mod production_monitor;
+mod update_safety;
+mod queue_resumption;
 #[tauri::command]
 async fn management_zones_read(state:tauri::State<'_,RouterState>,refresh_titles:Option<bool>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||management_zones::read(&core,refresh_titles.unwrap_or(false))).await.map_err(|_|"MANAGEMENT_READ_UNAVAILABLE")?}
 #[tauri::command]

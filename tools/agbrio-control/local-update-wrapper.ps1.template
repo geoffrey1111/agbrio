@@ -1,6 +1,6 @@
 #Requires -Version 7.2
 [CmdletBinding()]
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly,[ValidateRange(0,86400)][int]$WaitForIdleSeconds=0,[switch]$LegacyIdleWindowConfirmed)
 $ErrorActionPreference='Stop'
 $version='@@VERSION@@'
 $installer='@@INSTALLER@@'
@@ -10,6 +10,8 @@ $helperHash='@@HELPER_HASH@@'
 $layoutHash='@@LAYOUT_HASH@@'
 $helper=Join-Path $PSScriptRoot 'update-local-@@SHORT_VERSION@@.ps1'
 $layout=Join-Path $PSScriptRoot 'storage-layout-@@SHORT_VERSION@@.ps1'
+$controlHelper=Join-Path $PSScriptRoot 'control-update-@@SHORT_VERSION@@.ps1'
+if((Get-FileHash -LiteralPath $controlHelper).Hash -ine '@@CONTROL_HASH@@'){throw 'Pinned owner CLI changed'}
 $exe='@@EXECUTABLE@@'
 $control=Join-Path (Split-Path -Parent $exe) 'app-control/control.ps1'
 if((Get-FileHash -LiteralPath $helper).Hash -ine $helperHash -or (Get-FileHash -LiteralPath $layout).Hash -ine $layoutHash){throw 'Pinned maintenance helper changed'}
@@ -25,7 +27,7 @@ if(!$ValidateOnly){
 $log=Join-Path $PSScriptRoot ('update-@@SHORT_VERSION@@-'+[datetime]::Now.ToString('yyyyMMdd-HHmmss')+'.log')
 Start-Transcript -LiteralPath $log | Out-Null
 try{
- $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly}
+ $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed}
  $originalHash=(Get-FileHash -LiteralPath $exe).Hash
  if(!$ValidateOnly){Write-Host 'Updating the existing D-drive installation. Keep this independent window open until readiness is confirmed.'}
  try{

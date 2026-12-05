@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -48,6 +48,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
   if($Operation -eq 'CHANGE_MANAGEMENT_ZONE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change -or $change -isnot [System.Collections.IDictionary]){throw 'MANAGEMENT_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'MANAGEMENT_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.managementChange=$change}
   if($Operation -eq 'SET_CLAUDE_MANAGER_WAKE'){$payload.claudeWakeEnabled=$ClaudeWakeEnabled}
   if($Operation -eq 'SET_ANTIGRAVITY_PERMISSIONS'){$payload.permissionMode=$PermissionMode}
+  if($Operation -eq 'RESUME_INTERRUPTED_QUEUE'){$payload.queueResume=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'PRODUCTION_MONITOR_CONFIGURE'){$payload.productionMonitor=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'PATROL_CHANGE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change){throw 'PATROL_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'PATROL_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.patrolChange=$change}
   if($Operation -eq 'PATROL_ENABLE' -and $PatrolConfigFile){$payload.patrolConfig=Get-Content -LiteralPath $PatrolConfigFile -Raw|ConvertFrom-Json}
@@ -124,7 +125,7 @@ function Stop-Host([string]$Path) {
  # One write only. Even if its response is lost, inspect the old process; never
  # resend or kill it, and never continue restart until its exit is proven.
  $uncertain=$false
- try {$null=Invoke-Control 'SHUTDOWN' $ExpectedInstance $RequestId} catch {$uncertain=$true}
+ try {$null=Invoke-Control 'SHUTDOWN' $ExpectedInstance $RequestId} catch {if($_.Exception.Message -match 'APP_CONTROL_BUSY_TURNS|APP_CONTROL_UPDATE_WRITER_BUSY|APP_CONTROL_UPDATE_STATE_UNCONFIRMED'){throw};$uncertain=$true}
  $deadline=[DateTime]::UtcNow.AddSeconds(30)
  while([DateTime]::UtcNow -lt $deadline){
   $current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$owner.ProcessId)
@@ -136,6 +137,8 @@ function Stop-Host([string]$Path) {
 try {
  $result=switch($Command){
   'Status' {Invoke-Control 'STATUS' $ExpectedInstance $RequestId}
+  'UpdateReadiness' {Invoke-Control 'UPDATE_READINESS' $ExpectedInstance $RequestId}
+  'ResumeInterruptedQueue' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'RESUME_INTERRUPTED_QUEUE' $owner.instanceId $RequestId}
   'Capabilities' {Invoke-Control 'CAPABILITIES' $ExpectedInstance $RequestId}
   'Diagnostics' {Invoke-Control 'DIAGNOSTICS' $ExpectedInstance $RequestId}
   'AntigravityPermissions' {Invoke-Control 'ANTIGRAVITY_PERMISSIONS' $ExpectedInstance $RequestId}

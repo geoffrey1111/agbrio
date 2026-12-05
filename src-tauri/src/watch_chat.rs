@@ -84,6 +84,7 @@ pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
   let reason=if view.replies.iter().any(|p|matches!(p.status.as_str(),"SENDING"|"UNKNOWN")){"PREVIOUS_WRITE_UNCONFIRMED"}
    else if !view.requests.is_empty()||view.async_questions.iter().any(|q|q["responseSent"]!=true){"NATIVE_DECISION_PENDING"}
    else if view.external_busy||view.owned_turn_id.is_some(){"NATIVE_TURN_RUNNING"}
+   else if view.watch.snapshot.state=="INTERRUPTED"{if view.watch.snapshot.turn_id.as_deref().is_some_and(|turn|core.store.interrupted_queue_released(&r.id,turn).unwrap_or(false)){"ORIGINAL_FIFO_RELEASED"}else{"TARGET_INTERRUPTED_OWNER_REVIEW_REQUIRED"}}
    else if view.goal.as_ref().is_some_and(|g|matches!(g.status.as_str(),"paused"|"blocked"|"usageLimited")){"GOAL_UNAVAILABLE"}
    else if matches!(view.watch.snapshot.state.as_str(),"UNKNOWN"|"INCOMPLETE"|"RESULT_PENDING")&&!view.latest_turn.as_ref().is_some_and(|t|t.confirmed_terminal&&t.status=="completed"&&Some(t.turn_id.as_str())==view.watch.snapshot.turn_id.as_deref()){"NATIVE_COMPLETION_UNCONFIRMED"}
    else{"AWAITING_FIFO_DISPATCH"};
@@ -231,6 +232,12 @@ fn prepare_completed_send(s:&mut Session,w:&CodexWatch,latest:&router_core::stor
 fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource_deadline:Option<i64>,recovery:Option<&WatchReply>)->Result<WatchReply,String>{
  let is_async_answer=r.text.trim_start().starts_with("<send_user_message_question_reply>");
  let (owned,busy,latest,loaded_shared)={let a=s.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("Codex backend disconnected")?;let mut m=metadata(a,w)?;if m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded"){if !matches!(r.mode.as_str(),"SEND"|"QUEUE"){return Err("REPLY_THREAD_NOT_LOADED_USE_AUTO_NOT_SENT".into());}if r.mode=="QUEUE"{crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?)?;}a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;s.ready_threads.insert(w.thread_id.clone());m=metadata(a,w)?;}let (_,_,snap)=crate::codex_watch::inspect(a,&w.thread_id).map_err(|e|format!("REPLY_TARGET_READ_UNAVAILABLE_NOT_SENT: {e}; refresh this exact chat and prepare a new reviewed request after recovery; do not replay this action or silently queue"))?;(a.active_turn_id(&w.thread_id),m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"),snap,a.is_shared()&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("idle"))};
+ if r.mode=="QUEUE"&&latest.state=="INTERRUPTED"{
+  let turn=latest.turn_id.as_deref().ok_or("QUEUE_RESUME_NATIVE_STATE_CHANGED")?;
+  if !core.store.interrupted_queue_released(&r.id,turn)?||s.pending_codex_requests.values().any(|q|q.thread_id==w.thread_id&&!q.responded){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+  let a=s.adapter.as_mut().unwrap();let m=metadata(a,w)?;
+  if a.terminal_turn_status(&w.thread_id,turn).as_deref()!=Some("interrupted")||a.read_async_owner_questions(&w.thread_id,m.pointer("/thread/path").and_then(Value::as_str)).iter().any(|q|q["responseSent"]!=true)||crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?).is_err(){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+ }
  if core.store.is_member_auto_continue(&r.id)?{
   if latest.state!="RESULT_READY"||owned.is_some()||busy||latest.turn_id.as_deref().and_then(|t|s.adapter.as_ref().unwrap().terminal_turn_status(&w.thread_id,t)).as_deref()!=Some("completed"){return Err("AUTO_CONTINUE_NATIVE_STATE_CHANGED".into())}
   if s.pending_codex_requests.values().any(|q|q.thread_id==w.thread_id&&!q.responded){return Err("AUTO_CONTINUE_NATIVE_DECISION_PENDING".into())}
@@ -428,11 +435,28 @@ fn dispatch_queue_once(core:&RouterCore){crate::antigravity::dispatch_queue(core
  // An accepted queue may load its exact cold thread, then dispatch rechecks
  // live idle/completion and all ordinary native writer guards before claiming.
  let cold_completed=snap.state=="RESULT_PENDING"&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded")&&a.latest_turn_diagnostic(&w.thread_id).is_some_and(|d|Some(d.turn_id.as_str())==snap.turn_id.as_deref()&&d.status=="completed"&&d.will_retry==Some(false));
- if !matches!(snap.state.as_str(),"RESULT_READY"|"IDLE")&&!completed&&!cold_completed{continue;}
- if let Err(error)=dispatch(&core,&mut s,&w,&r,None,None){if matches!(error.as_str(),"REPLY_TARGET_ALREADY_RUNNING"|"REPLY_TURN_CHANGED_REFRESH")&&core.store.watch_reply(&r.id).ok().flatten().is_some_and(|p|p.status=="QUEUED"){continue;}let code=match error.as_str(){"REPLY_MODEL_UNAVAILABLE"=>"REPLY_MODEL_UNAVAILABLE","REPLY_EFFORT_UNAVAILABLE"=>"REPLY_EFFORT_UNAVAILABLE","REPLY_MODEL_CONTEXT_UNAVAILABLE"=>"REPLY_MODEL_CONTEXT_UNAVAILABLE",_=>"REPLY_QUEUE_PREWRITE_FAILED"};let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some(code));}
+ let released_interruption=snap.state=="INTERRUPTED"&&snap.turn_id.as_deref().is_some_and(|turn|a.terminal_turn_status(&w.thread_id,turn).as_deref()==Some("interrupted")&&core.store.interrupted_queue_released(&r.id,turn).unwrap_or(false));
+ if !matches!(snap.state.as_str(),"RESULT_READY"|"IDLE")&&!completed&&!cold_completed&&!released_interruption{continue;}
+ if let Err(error)=dispatch(&core,&mut s,&w,&r,None,None){if matches!(error.as_str(),"REPLY_TARGET_ALREADY_RUNNING"|"REPLY_TURN_CHANGED_REFRESH"|"QUEUE_RESUME_NATIVE_STATE_CHANGED")&&core.store.watch_reply(&r.id).ok().flatten().is_some_and(|p|p.status=="QUEUED"){continue;}let code=match error.as_str(){"REPLY_MODEL_UNAVAILABLE"=>"REPLY_MODEL_UNAVAILABLE","REPLY_EFFORT_UNAVAILABLE"=>"REPLY_EFFORT_UNAVAILABLE","REPLY_MODEL_CONTEXT_UNAVAILABLE"=>"REPLY_MODEL_CONTEXT_UNAVAILABLE",_=>"REPLY_QUEUE_PREWRITE_FAILED"};let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some(code));}
  }}
 
 #[cfg(test)]mod tests{
+ #[test]fn interrupted_queue_requires_exact_owner_release_then_survives_restart_once(){
+  use super::*;use std::sync::{Arc,Mutex};use router_core::store::codex_watch::WatchSnapshot;
+  let d=tempfile::tempdir().unwrap();let thread=Uuid::new_v4().to_string();let stage=d.path().join("stage.json");let calls=d.path().join("calls.json");let script=d.path().join("interrupted-queue.mjs");
+  std::fs::write(&stage,r#"{"status":"inProgress","turn":"original"}"#).unwrap();
+  std::fs::write(&script,r#"
+import fs from 'node:fs';import readline from 'node:readline';const [cwd,thread,stage,calls]=process.argv.slice(2);readline.createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const s=JSON.parse(fs.readFileSync(stage));let result;
+if(q.method==='initialize')result={};else if(q.method==='thread/read'||q.method==='thread/resume'){if(s.status==='interrupted')process.stdout.write(JSON.stringify({method:'turn/completed',params:{threadId:thread,turn:{id:s.turn,status:'interrupted'}}})+'\n');result={thread:{id:thread,cwd,status:{type:s.status==='inProgress'?'active':'idle'}}};}
+else if(q.method==='thread/turns/list')result={data:[{id:s.turn,status:s.status,itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){const log=fs.existsSync(calls)?JSON.parse(fs.readFileSync(calls)):[];log.push(q.params.input[0].text);fs.writeFileSync(calls,JSON.stringify(log));fs.writeFileSync(stage,JSON.stringify({status:'inProgress',turn:'new-turn'}));result={turn:{id:'new-turn'}};}else throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});
+"#).unwrap();
+  let connect=||{let mut command=std::process::Command::new("node");command.arg(&script).arg(d.path()).arg(&thread).arg(&stage).arg(&calls);#[cfg(windows)]{use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}let mut a=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();a.initialize().unwrap();a};
+  let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default()))};core.store.enable_codex_watch(&thread,"fixture",&d.path().to_string_lossy(),&WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();core.session.lock().unwrap().adapter=Some(connect());
+  let id=Uuid::new_v4().to_string();command(&core,ChatCommand::Send{thread_id:thread.clone(),id:id.clone(),generation:1,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),queue_requested:true,text:"original accepted bytes".into(),options:Default::default()}).unwrap();
+  let hash=core.store.watch_reply(&id).unwrap().unwrap().payload_hash;std::fs::write(&stage,r#"{"status":"interrupted","turn":"original"}"#).unwrap();dispatch_queue_once(&core);assert!(!calls.exists());let view=read_value(&core,&thread).unwrap();assert_eq!(view["queueStatus"]["reason"],"TARGET_INTERRUPTED_OWNER_REVIEW_REQUIRED");
+  let mut input=json!({"threadId":thread,"generation":1,"turnId":"original","replyId":id,"payloadHash":"wrong"});assert!(crate::queue_resumption::release(&core,input.clone()).is_err());assert!(!calls.exists());input["payloadHash"]=json!(hash);assert_eq!(crate::queue_resumption::release(&core,input).unwrap()["nativeSendPerformed"],false);core.shutdown_owned_adapter();drop(core);
+  let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default()))};core.store.recover_watch_replies().unwrap();core.session.lock().unwrap().adapter=Some(connect());dispatch_queue_once(&core);let sent=core.store.watch_reply(&id).unwrap().unwrap();assert_eq!(sent.status,"SENT");assert_eq!(sent.payload_hash,hash);assert_eq!(sent.turn_id.as_deref(),Some("new-turn"));dispatch_queue_once(&core);assert_eq!(std::fs::read_to_string(&calls).unwrap(),r#"["original accepted bytes"]"#);core.shutdown_owned_adapter();
+ }
  #[test]fn effort_validation_requires_exact_model_and_never_picks_catalog_default(){
   use super::*;
   let models=json!({"data":[{"id":"other","supportedReasoningEfforts":[{"reasoningEffort":"low"}]},{"model":"gpt-6.1-sol","supportedReasoningEfforts":[{"reasoningEffort":"xhigh"}]}]});

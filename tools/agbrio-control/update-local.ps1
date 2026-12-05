@@ -7,6 +7,9 @@ param(
  [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$NativeSha256,
  [string]$Executable=(Join-Path $PSScriptRoot '../ai-work-router.exe'),
  [string]$ConversationCheckpoint='',
+ [string]$ControlScript='',
+ [ValidateRange(0,86400)][int]$WaitForIdleSeconds=0,
+ [switch]$LegacyIdleWindowConfirmed,
  [string]$StorageRoot='',
  [string]$StorageLayoutScript=(Join-Path $PSScriptRoot 'storage-layout.ps1'),
  [switch]$ValidateOnly
@@ -97,10 +100,42 @@ function Assert-ConversationCheckpoint($Owner){
  $age=[DateTime]::UtcNow-([DateTime]$checkpoint.observedAt).ToUniversalTime()
  if($checkpoint.schemaVersion -ne 1 -or $checkpoint.instanceId -cne $Owner.instanceId -or $checkpoint.version -cne $Owner.appVersion -or !$checkpoint.observedAt -or $age -gt [TimeSpan]::FromMinutes(5) -or $age -lt [TimeSpan]::FromSeconds(-30) -or !$checkpoint.PSObject.Properties['conversations']){throw 'Update conversation checkpoint is stale, invalid or belongs to another Host; no shutdown requested'}
 }
+function Read-UpdateReadiness($Owner){
+ try{return Read-Control 'UpdateReadiness' $Owner.instanceId}catch{
+  if($_.Exception.Message -notmatch 'APP_CONTROL_COMMAND_UNSUPPORTED'){throw}
+ }
+ # First transition from an older Host: cached rows can veto a stop, but cannot
+ # provide the new atomic guard. Require the owner's explicit idle window.
+ $zones=Read-Control 'ListManagementZones' $Owner.instanceId
+ $rows=@(@($zones.candidates)+@($zones.zones|ForEach-Object {$_.members}|ForEach-Object {$_.conversation}))
+ $rows=@($rows|Where-Object {$_.threadId -and $_.watchEnabled -and $_.provider -ne 'CLAUDE_CODE'}|Sort-Object threadId -Unique)
+ $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+ $busy=@($rows|Where-Object {!$_.available -or $now-[long]$_.checkedAt -gt 120000 -or $_.state -notin @('IDLE','RESULT_READY','INTERRUPTED','FAILED') }|ForEach-Object {@{threadId=$_.threadId;turnId=$null;reason='LEGACY_WATCH_NOT_PROVEN_IDLE';state=$_.state}})
+ @{ready=($rows.Count -gt 0 -and $busy.Count -eq 0);blockers=$busy;conversations=$rows;guardMode='LEGACY_CACHED_REQUIRES_OWNER_IDLE_WINDOW';providerPolling=$false}
+}
+function Wait-UpdateIdle($Owner,[int]$TimeoutSeconds=0,[int]$PollMilliseconds=5000){
+ $deadline=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+ do{
+  $fresh=Read-Control 'Status' $Owner.instanceId
+  if($fresh.instanceId -cne $Owner.instanceId -or $fresh.appVersion -cne $Owner.appVersion){throw 'APP_CONTROL_INSTANCE_CHANGED'}
+  try{$ready=Read-UpdateReadiness $Owner}catch{
+   if($_.Exception.Message -notmatch 'APP_CONTROL_UPDATE_WRITER_BUSY'){throw}
+   $ready=@{ready=$false;blockers=@(@{reason='UPDATE_WRITER_BUSY'})}
+  }
+  if($ready.ready){$snapshot=[pscustomobject]$ready;$snapshot|Add-Member -NotePropertyName observedAt -NotePropertyValue ([DateTime]::UtcNow.ToString('o')) -Force;return $snapshot}
+  Write-Host ('Update waiting for idle; no shutdown requested. '+($ready.blockers|ConvertTo-Json -Depth 5 -Compress))
+  if([DateTime]::UtcNow -ge $deadline){throw 'APP_CONTROL_BUSY_TURNS: no shutdown requested; use an idle window or WaitForIdleSeconds'}
+  if($PollMilliseconds -gt 0){Start-Sleep -Milliseconds $PollMilliseconds}
+ }while($true)
+}
+function Assert-UpdateIdleWindow($Idle,[bool]$LegacyConfirmed){
+ if(!$Idle.ready){throw 'APP_CONTROL_BUSY_TURNS: no shutdown requested'}
+ if($Idle.guardMode -ne 'NATIVE_ATOMIC_SHUTDOWN' -and !$LegacyConfirmed){throw 'LEGACY_IDLE_WINDOW_CONFIRMATION_REQUIRED: older Host lacks atomic shutdown guard; no shutdown requested'}
+}
 $package=(Resolve-Path -LiteralPath $Installer).Path
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 $installRoot=Split-Path $exe -Parent
-$control=Join-Path $installRoot 'app-control/control.ps1'
+$control=if($ControlScript){(Resolve-Path -LiteralPath $ControlScript).Path}else{Join-Path $installRoot 'app-control/control.ps1'}
 if([IO.Path]::GetFileName($exe) -ine 'ai-work-router.exe' -or !(Test-Path -LiteralPath $control -PathType Leaf)){throw 'Existing Agbrio installation and CLI required'}
 foreach($path in @($package,$exe,$installRoot,$control)){
  if((Get-Item -LiteralPath $path).Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Unexpected linked path: $path"}
@@ -131,7 +166,7 @@ $requiredBytes=$installationBytes*2+$profileBytes+$storagePlan.migrationRequired
 $availableBytes=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($StorageRoot)).AvailableFreeSpace
 if($availableBytes -lt $requiredBytes){throw "Insufficient non-system-drive space: need $requiredBytes bytes, available $availableBytes. No shutdown requested."}
 if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:SystemRoot)).AvailableFreeSpace -lt 512MB){throw 'Windows system drive has less than 512 MiB free; no shutdown requested'}
-if($ValidateOnly){if($ConversationCheckpoint){Assert-ConversationCheckpoint (Read-Control 'Status')};[pscustomobject]@{state='VALIDATED_ONLY';installedVersion="$installed";targetVersion=$Version;installer=$package;storageRoot=$StorageRoot;backupRoot=(Join-Path $StorageRoot 'updates/backups');requiredBytes=$requiredBytes;availableBytes=$availableBytes;stopped=$false;installed=$false}|ConvertTo-Json;return}
+if($ValidateOnly){$owner=Read-Control 'Status';if($ConversationCheckpoint){Assert-ConversationCheckpoint $owner};$readiness=Read-UpdateReadiness $owner;[pscustomobject]@{state='VALIDATED_ONLY';installedVersion="$installed";targetVersion=$Version;installer=$package;storageRoot=$StorageRoot;backupRoot=(Join-Path $StorageRoot 'updates/backups');requiredBytes=$requiredBytes;availableBytes=$availableBytes;updateReadiness=$readiness;stopped=$false;installed=$false}|ConvertTo-Json -Depth 8;return}
 
 & $StorageLayoutScript -StorageRoot $StorageRoot -InitializeRootOnly
 $updateRoot=Join-Path $StorageRoot 'updates'
@@ -157,6 +192,8 @@ try{
   if($ConversationCheckpoint){
    Assert-ConversationCheckpoint $old
   }
+  $idle=Wait-UpdateIdle $old -TimeoutSeconds $WaitForIdleSeconds
+  Assert-UpdateIdleWindow $idle ([bool]$LegacyIdleWindowConfirmed)
   $stopped=Read-Control 'Stop' $old.instanceId
   if($stopped.state -ne 'STOPPED'){throw 'Old Host exit is unconfirmed'}
  }
@@ -167,6 +204,7 @@ try{
  }
  $backup=Join-Path $updateRoot ('backups/'+$installed+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N'))
  New-Item -ItemType Directory -Path $backup | Out-Null
+ if($idle){@{observedAt=$idle.observedAt;oldInstance=$old.instanceId;readiness=$idle;legacyIdleWindowConfirmed=[bool]$LegacyIdleWindowConfirmed}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $backup 'idle-before-shutdown.json') -Encoding utf8}
  if($ConversationCheckpoint){Copy-Item -LiteralPath $ConversationCheckpoint -Destination (Join-Path $backup 'conversations-before.json')}
  Write-Host "Backing up installation and profile to $backup"
  Copy-AgbrioBackupTree $installRoot (Join-Path $backup 'installation') (Join-Path $backup 'installation-backup-manifest.json')
@@ -196,6 +234,10 @@ try{
  [ordered]@{state='INSTALLED_AWAITING_READINESS';version=$Version;nativeSha256=$NativeSha256;observedAt=[datetime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $backup 'installation-verified.json') -Encoding utf8
  $new=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
  if($new.state -ne 'RUNNING' -or $new.appVersion -cne $Version){throw 'New Host readiness is unconfirmed'}
+ try{$post=Read-UpdateReadiness $new}catch{$post=@{observation='UNCONFIRMED';error=$_.Exception.Message}}
+ $newInterruptions=@($post.conversations|Where-Object {$_.state -eq 'INTERRUPTED'}|Where-Object {$after=$_;@($idle.conversations|Where-Object {$_.threadId -ceq $after.threadId -and $_.generation -eq $after.generation -and $_.state -ne 'INTERRUPTED'}).Count})
+ @{observedAt=[DateTime]::UtcNow.ToString('o');readiness=$post;newInterruptedSnapshots=$newInterruptions;note='Snapshot comparison only; never continue or replay interrupted tasks'}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $backup 'tasks-after-readiness.json') -Encoding utf8
+ if($newInterruptions.Count){Write-Warning 'New interrupted snapshots found after update; inspect original turns. No automatic continuation.'}
  $receipt=[ordered]@{state='INSTALLED_AND_RUNNING';version=$Version;installedAt=[DateTime]::UtcNow.ToString('o');installerSha256=$InstallerSha256;nativeSha256=$NativeSha256;instanceId=$new.instanceId;pid=$new.pid;backup=$backup;storageRoot=$StorageRoot;installerTemp=$installerTemp;taskContinuationVerified=$false;conversationCheckpoint=if($ConversationCheckpoint){Join-Path $backup 'conversations-before.json'}else{$null}}
  $receipt|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $backup 'receipt.json') -Encoding utf8
  $receipt|ConvertTo-Json
