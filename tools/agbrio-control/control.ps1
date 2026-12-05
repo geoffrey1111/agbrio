@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -49,6 +49,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
   if($Operation -eq 'SET_CLAUDE_MANAGER_WAKE'){$payload.claudeWakeEnabled=$ClaudeWakeEnabled}
   if($Operation -eq 'SET_ANTIGRAVITY_PERMISSIONS'){$payload.permissionMode=$PermissionMode}
   if($Operation -eq 'RESUME_INTERRUPTED_QUEUE'){$payload.queueResume=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
+  if($Operation -eq 'CHAIN_AUTOSYNC_CONFIGURE'){$payload.chainAutosync=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'PRODUCTION_MONITOR_CONFIGURE'){$payload.productionMonitor=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'PATROL_CHANGE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change){throw 'PATROL_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'PATROL_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.patrolChange=$change}
   if($Operation -eq 'PATROL_ENABLE' -and $PatrolConfigFile){$payload.patrolConfig=Get-Content -LiteralPath $PatrolConfigFile -Raw|ConvertFrom-Json}
@@ -166,6 +167,8 @@ try {
   'PublishBoard' {if(!$Folder){throw 'PUBLISHED_BOARD_FOLDER_REQUIRED'};$owner=Invoke-Control 'STATUS';Invoke-Control 'PUBLISH_BOARD' $owner.instanceId $RequestId}
   'RegisterCodexNotices' {if(!$NoticeBindingFile){throw 'CLAUDE_NOTICE_BINDING_REQUIRED'};$owner=Invoke-Control 'STATUS';Invoke-Control 'REGISTER_CODEX_NOTICES' $owner.instanceId $RequestId}
   'PatrolConfigure' {if(!$ChangeJson){throw 'PATROL_REQUEST_INVALID'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_CHANGE' $owner.instanceId $RequestId}
+  'ChainAutosyncStatus' {Invoke-Control 'CHAIN_AUTOSYNC_STATUS' $ExpectedInstance $RequestId}
+  'ChainAutosyncConfigure' {if(!$ChangeJson){throw 'CHAIN_CONFIG_REQUIRED'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CHAIN_AUTOSYNC_CONFIGURE' $owner.instanceId $RequestId}
   'ProductionMonitorStatus' {Invoke-Control 'PRODUCTION_MONITOR_STATUS' $ExpectedInstance $RequestId}
   'ProductionMonitorConfigure' {if(!$ChangeJson){throw 'PRODUCTION_MONITOR_CONFIG_REQUIRED'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PRODUCTION_MONITOR_CONFIGURE' $owner.instanceId $RequestId}
   'PatrolStatus' {Invoke-Control 'PATROL_STATUS' $ExpectedInstance $RequestId}

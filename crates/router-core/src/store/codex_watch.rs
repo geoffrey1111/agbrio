@@ -280,6 +280,7 @@ impl RouterStore {
             if changed {tx.execute("INSERT INTO codex_watch_events(thread_id,label,cwd,snapshot_json,observed_at) VALUES(?1,?2,?3,?4,?5)",params![id,old.label,old.cwd,raw,now()]).map_err(db_error)?;}
             tx.execute("UPDATE codex_watches SET snapshot_json=?2,checked_at=?3,error_code=NULL,retry_after=0 WHERE thread_id=?1",params![id,raw,now()]).map_err(db_error)?;
             if changed {tx.execute("INSERT INTO watch_visibility(thread_id,changed_at) VALUES(?1,?2) ON CONFLICT(thread_id) DO UPDATE SET changed_at=excluded.changed_at",params![id,now()]).map_err(db_error)?;prune_events(&tx)?;}
+            if changed {super::chain_autosync::observe(&tx,&old,snapshot)?;}
             tx.commit().map_err(db_error)?;Ok(changed)
         })
     }

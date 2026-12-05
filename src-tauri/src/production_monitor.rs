@@ -51,7 +51,7 @@ fn terminal(v:&Value)->bool{
  v["latestTurn"]["turnId"]==v["watch"]["snapshot"]["turnId"]&&
  !v["replies"].as_array().is_some_and(|rs|rs.iter().any(|r|matches!(r["status"].as_str(),Some("QUEUED"|"SENDING"|"UNKNOWN"))))
 }
-fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String,at:i64)->Result<String,String>{
+pub(crate) fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String,at:i64)->Result<String,String>{
  if core.store.production_monitor_read()?.1!=serde_json::to_value(c).map_err(|_|"PRODUCTION_MONITOR_CONFIG_INVALID")?{return Err("PRODUCTION_MONITOR_CONFIG_CHANGED".into())}
  let request=id(key);
  if core.store.production_monitor_event(&request)?.is_some(){return Ok(request)}

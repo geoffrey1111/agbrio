@@ -22,6 +22,7 @@ mod codex_notices;
 mod management_zones;
 mod member_auto_continue;
 mod production_monitor;
+mod chain_autosync;
 mod update_safety;
 mod queue_resumption;
 #[tauri::command]

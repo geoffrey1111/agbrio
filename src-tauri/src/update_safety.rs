@@ -4,6 +4,7 @@ use serde_json::{json,Value};
 
 fn blockers(core:&RouterCore,session:&Session)->Result<Vec<Value>,String>{
  let mut result=Vec::new();
+ if crate::chain_autosync::active(){result.push(json!({"reason":"CHAIN_SYNC_WRITE_ACTIVE"}));}
  if session.update_shutdown{result.push(json!({"reason":"SHUTDOWN_ALREADY_ACCEPTED"}));}
  if session.connecting{result.push(json!({"reason":"CODEX_CONNECTING"}));}
  if session.codex_adapter_borrowed{result.push(json!({"reason":"CODEX_WRITER_BORROWED"}));}

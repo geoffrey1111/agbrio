@@ -16,8 +16,10 @@ overridden by the former desktop force-confirmation path. Pin the original Host,
 list blockers before Stop, preserve pre/post task observations, and use the
 atomic shutdown guard where supported. Legacy Hosts need the owner's explicit
 idle-window confirmation and conservative preflight, not a fictitious native
-guard. Current production installation waits for manager confirmation; do not
-restart it from this maintenance thread. INTERRUPTED does not silently resume
+guard. Owner/manager supplement 2026-12-05 permits a verified independent local install
+without another confirmation only when fresh read-only preflight proves zero
+running and zero uncertain turns. Otherwise defer; never stop execution lines.
+Read back original native turns after installation for interruptions. INTERRUPTED does not silently resume
 old FIFO entries: review their original identities/content and use owner release
 or cancellation; never clear UNKNOWN. See docs/UPGRADE_INTERRUPTION.md.
 
