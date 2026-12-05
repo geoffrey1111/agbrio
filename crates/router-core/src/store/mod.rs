@@ -14,6 +14,7 @@ pub mod local_safety;
 pub mod codex_notices;
 pub mod management_zones;
 pub mod member_auto_continue;
+pub mod production_monitor;
 pub mod management_reporting;
 pub mod management_reminders;
 pub mod patrol;
@@ -116,6 +117,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("notice-question-recovery-v1", include_str!("../../migrations/normal/045_notice_question_recovery.sql")),
     ("member-notice-mode-v1", include_str!("../../migrations/normal/046_member_notice_mode.sql")),
     ("member-auto-continue-v1", include_str!("../../migrations/normal/047_member_auto_continue.sql")),
+    ("production-monitor-v1", include_str!("../../migrations/normal/048_production_monitor.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[

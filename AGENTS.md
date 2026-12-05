@@ -216,3 +216,16 @@ Use the current-user desktop Explorer to own a pinned updater outside this Host'
 job. Checkpoint active exact conversations first; compare after readiness and
 leave unknown or permission-blocked originals untouched. Send only the actual
 requested completion report, never test messages to real user conversations.
+
+## Owner dispatch 2026-12-05: production monitoring
+
+The exact owner-configured production-monitor roster may notify its appointed
+Root once per stalled native round and escalate once to the appointed Claude
+manager after confirmed native delivery plus 30 minutes of continued inactivity.
+This narrow escalation and the requested maintenance completion report to
+claude_code:7a19f0c7-6347-43b7-a372-2c42af58f733 are authorized; Claude polling is not.
+Use QUEUE, durable claims and UNKNOWN non-replay protection. The original board
+launcher may recover a missing chain only through ChainOnly; never stop/restart
+the board or an execution line. Review continuation is a separate default-off
+member CAS policy; the initial owner opt-ins are G3 and AI V2 only. Retain the
+independent pinned owner-run update workflow while preparing this task.

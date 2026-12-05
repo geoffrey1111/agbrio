@@ -1,0 +1,25 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param([switch]$ValidateOnly)
+$ErrorActionPreference='Stop'
+$update=Join-Path $PSScriptRoot 'Update-Agbrio-@@SHORT@@.ps1'
+$configure=Join-Path $PSScriptRoot 'configure-production-monitor.ps1'
+$config=Join-Path $PSScriptRoot 'production-monitor.json'
+$exe='@@EXECUTABLE@@'
+$alreadyInstalled=(Test-Path -LiteralPath $exe) -and (Get-FileHash -LiteralPath $exe).Hash -ieq '@@NATIVE_HASH@@'
+if((Get-FileHash -LiteralPath $update).Hash -ine '@@UPDATE_HASH@@' -or (Get-FileHash -LiteralPath $configure).Hash -ine '@@CONFIGURE_HASH@@' -or (Get-FileHash -LiteralPath $config).Hash -ine '@@CONFIG_HASH@@'){throw 'Pinned handoff bytes changed'}
+if($ValidateOnly){
+ if(!$alreadyInstalled){& $update -ValidateOnly}
+ & $configure -ConfigFile $config -ExpectedConfigSha256 '@@CONFIG_HASH@@' -ExpectedVersion '@@VERSION@@' -ReceiptFile (Join-Path $PSScriptRoot 'production-configuration-receipt.json') -Executable $exe -ValidateOnly
+ return
+}
+# The maintained update wrapper enforces independent desktop ownership before
+# stopping this exact Host. No board or execution-line lifecycle command here.
+if($alreadyInstalled){
+ $control=Join-Path (Split-Path -Parent $exe) 'app-control/control.ps1'
+ $lines=& pwsh -NoProfile -File $control -Command Status -Executable $exe
+ if($LASTEXITCODE -ne 0){throw 'INSTALLED_HOST_READINESS_UNCONFIRMED; only Status was retried, no Start or reinstall'}
+ $status=($lines -join "`n")|ConvertFrom-Json
+ if($status.state -ne 'RUNNING' -or $status.appVersion -cne '@@VERSION@@'){throw 'Installed bytes match but Host readiness differs; no Start or reinstall'}
+}else{& $update}
+& $configure -ConfigFile $config -ExpectedConfigSha256 '@@CONFIG_HASH@@' -ExpectedVersion '@@VERSION@@' -ReceiptFile (Join-Path $PSScriptRoot 'production-configuration-receipt.json') -Executable $exe

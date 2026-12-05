@@ -2,12 +2,17 @@
 use super::*;
 use serde_json::json;
 
+pub const REVIEW_INSTRUCTION:&str="继续：增量已交 Root 异步核，按已批阶段往下做";
+pub fn instruction(text:&str,review:bool)->Option<&'static str>{
+ let line=text.lines().map(str::trim).find(|s|!s.is_empty())?;
+ if delivered(text){Some(INSTRUCTION)}else if review&&line.starts_with("【待审】")&&!["【交付】","【卡住】","【阻塞】","【找总管理】","【停"].iter().any(|m|line.contains(m)){Some(REVIEW_INSTRUCTION)}else{None}
+}
 pub const INSTRUCTION:&str="继续：跑 chain.mjs next 领下一件（自动续，PM 稍后审）";
 #[derive(Clone,Debug,Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct Member {
  pub thread_id:String,pub zone_id:String,pub generation:i64,pub cwd:String,
- pub provider:String,pub manager_epoch:i64,pub policy_epoch:i64,pub state:String,pub current_turn:Option<String>,pub probe:bool,
+ pub review:bool,pub instruction:String,pub provider:String,pub manager_epoch:i64,pub policy_epoch:i64,pub state:String,pub current_turn:Option<String>,pub probe:bool,
 }
 pub fn delivered(text:&str)->bool{text.lines().map(str::trim).find(|s|!s.is_empty()).is_some_and(|s|s.starts_with("【交付】")&&!["【待审】","【卡住】","【阻塞】","【找总管理】","【停"].iter().any(|m|s.contains(m)))}
 fn identity(thread:&str,generation:i64,turn:&str)->String{
@@ -32,7 +37,7 @@ fn turn_key(c:&Connection,thread:&str,fallback:Option<&str>)->Option<String>{
 }
 /// Any explicit incoming instruction wins; never infer sender identity from text.
 pub(super) fn override_pending(c:&Connection,thread:&str,turn:Option<&str>,reason:&str)->Result<(),String>{
- let member:Option<(String,i64,i64,i64)>=c.query_row("SELECT m.zone_id,m.generation,m.auto_continue_epoch,z.manager_epoch FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.thread_id=?1 AND m.auto_continue=1",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(db_error)?;
+ let member:Option<(String,i64,i64,i64)>=c.query_row("SELECT m.zone_id,m.generation,m.auto_continue_epoch,z.manager_epoch,m.auto_continue_review FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.thread_id=?1 AND m.auto_continue=1",[thread],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(db_error)?;
  let Some((zone,generation,epoch,manager_epoch))=member else{return Ok(())};
  let mut q=c.prepare("SELECT id FROM management_auto_actions WHERE thread_id=?1 AND sealed_at IS NULL").map_err(db_error)?;
  let ids=q.query_map([thread],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
@@ -47,7 +52,8 @@ pub(super) fn override_pending(c:&Connection,thread:&str,turn:Option<&str>,reaso
 pub(super) fn before_reply(c:&Connection,input:&watch_reply::WatchReply)->Result<(),String>{
  if known(c,&input.id)?{
   validate(c,&input.id)?;
-  if input.mode!="SEND"||input.text!=INSTRUCTION||input.source_sequence.is_some(){return Err("AUTO_CONTINUE_INTENT_CHANGED".into())}
+  let text:String=c.query_row("SELECT COALESCE(instruction,?2) FROM management_auto_actions WHERE id=?1",params![input.id,INSTRUCTION],|r|r.get(0)).map_err(db_error)?;
+  if input.mode!="SEND"||input.text!=text||input.source_sequence.is_some(){return Err("AUTO_CONTINUE_INTENT_CHANGED".into())}
   if input.options.get("model").is_some_and(|v|!v.is_null())||input.options.get("effort").is_some_and(|v|!v.is_null())||input.options.get("attachments").and_then(Value::as_array).is_some_and(|v|!v.is_empty()){return Err("AUTO_CONTINUE_INTENT_CHANGED".into())}
  }else{
   let metadata=c.query_row("SELECT EXISTS(SELECT 1 FROM management_codex_attempts WHERE reply_id=?1)",[&input.id],|r|r.get::<_,bool>(0)).map_err(db_error)?;
@@ -77,9 +83,9 @@ fn receipt(c:&Connection,id:&str,hash:Option<&str>)->Result<Option<Value>,String
 }
 impl RouterStore{
  pub fn auto_continue_members(&self)->Result<Vec<Member>,String>{self.with_connection(|c|{
-  let mut q=c.prepare("SELECT m.thread_id,m.zone_id,m.generation,m.auto_continue_epoch,z.manager_epoch FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.auto_continue=1 AND z.manager_id IS NOT NULL ORDER BY m.thread_id LIMIT 128").map_err(db_error)?;
-  let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
-  Ok(rows.into_iter().filter_map(|(thread_id,zone_id,generation,policy_epoch,manager_epoch)|{
+  let mut q=c.prepare("SELECT m.thread_id,m.zone_id,m.generation,m.auto_continue_epoch,z.manager_epoch,m.auto_continue_review FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.auto_continue=1 AND z.manager_id IS NOT NULL ORDER BY m.thread_id LIMIT 128").map_err(db_error)?;
+  let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,bool>(5)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+  Ok(rows.into_iter().filter_map(|(thread_id,zone_id,generation,policy_epoch,manager_epoch,review)|{
    let target=management_zones::conversation(c,&thread_id).ok()?;if !target.watch_enabled||target.generation!=generation{return None}
    let cached=codex_watch::chat_context(c,&thread_id).ok()?;let mut current_turn=turn_key(c,&thread_id,cached.snapshot.turn_id.as_deref());let mut text=cached.snapshot.text;
    if let Some(sid)=thread_id.strip_prefix("claude_code:"){
@@ -87,8 +93,8 @@ impl RouterStore{
    }
    let sealed=current_turn.as_deref().is_some_and(|turn|c.query_row("SELECT EXISTS(SELECT 1 FROM management_auto_actions WHERE id=?1 AND sealed_at IS NOT NULL)",[identity(&thread_id,generation,turn)],|r|r.get::<_,bool>(0)).unwrap_or(true));
    let terminal=target.provider!="ANTIGRAVITY"||current_turn.as_deref().is_some_and(|turn|c.query_row("SELECT normal FROM management_auto_terminals WHERE thread_id=?1 AND generation=?2 AND turn_key=?3",params![thread_id,generation,turn],|r|r.get::<_,bool>(0)).optional().ok().flatten().unwrap_or(false));
-   let probe=matches!(target.state.as_str(),"RESULT_READY"|"COMPLETE")&&delivered(&text)&&!sealed&&terminal;
-   Some(Member{thread_id,zone_id,generation,cwd:target.cwd,provider:target.provider,policy_epoch,manager_epoch,state:target.state,current_turn,probe})
+   let probe=matches!(target.state.as_str(),"RESULT_READY"|"COMPLETE")&&instruction(&text,review).is_some()&&!sealed&&terminal;
+   Some(Member{review,instruction:instruction(&text,review).unwrap_or(INSTRUCTION).into(),thread_id,zone_id,generation,cwd:target.cwd,provider:target.provider,policy_epoch,manager_epoch,state:target.state,current_turn,probe})
   }).collect())
  })}
  pub fn is_member_auto_continue(&self,id:&str)->Result<bool,String>{self.with_connection(|c|known(c,id))}
@@ -97,9 +103,9 @@ impl RouterStore{
   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
   let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.thread_id=?1 AND m.generation=?2 AND m.zone_id=?3 AND m.auto_continue=1 AND m.auto_continue_epoch=?4 AND z.manager_epoch=?5)",params![m.thread_id,m.generation,m.zone_id,m.policy_epoch,m.manager_epoch],|r|r.get(0)).map_err(db_error)?;
   if !valid{return Err("AUTO_CONTINUE_POLICY_CHANGED".into())}
-  if !matches!(m.provider.as_str(),"PI"|"ANTIGRAVITY"){tx.execute("INSERT INTO management_report_marks(thread_id,generation,turn_id,important,member_important) VALUES(?1,?2,?3,0,1) ON CONFLICT(thread_id,generation,turn_id) DO UPDATE SET member_important=1",params![m.thread_id,m.generation,snapshot_turn]).map_err(db_error)?;}
-  let id=identity(&m.thread_id,m.generation,turn);let hash=length_prefixed_hash(&[id.as_bytes(),m.cwd.as_bytes(),snapshot_turn.as_bytes(),INSTRUCTION.as_bytes()]);
-  tx.execute("INSERT OR IGNORE INTO management_auto_actions(id,zone_id,thread_id,generation,cwd,turn_key,snapshot_turn,manager_epoch,policy_epoch,payload_hash,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,m.zone_id,m.thread_id,m.generation,m.cwd,turn,snapshot_turn,m.manager_epoch,m.policy_epoch,hash,now()]).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(id)
+  if m.instruction==INSTRUCTION&&!matches!(m.provider.as_str(),"PI"|"ANTIGRAVITY"){tx.execute("INSERT INTO management_report_marks(thread_id,generation,turn_id,important,member_important) VALUES(?1,?2,?3,0,1) ON CONFLICT(thread_id,generation,turn_id) DO UPDATE SET member_important=1",params![m.thread_id,m.generation,snapshot_turn]).map_err(db_error)?;}
+  let id=identity(&m.thread_id,m.generation,turn);let hash=length_prefixed_hash(&[id.as_bytes(),m.cwd.as_bytes(),snapshot_turn.as_bytes(),m.instruction.as_bytes()]);
+  tx.execute("INSERT OR IGNORE INTO management_auto_actions(id,zone_id,thread_id,generation,cwd,turn_key,snapshot_turn,manager_epoch,policy_epoch,payload_hash,created_at,instruction) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![id,m.zone_id,m.thread_id,m.generation,m.cwd,turn,snapshot_turn,m.manager_epoch,m.policy_epoch,hash,now(),m.instruction]).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(id)
  })}
  pub fn claim_member_auto_continue(&self,id:&str)->Result<bool,String>{self.with_connection(|c|{
   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;

@@ -1,5 +1,22 @@
 use super::*;
 use serde_json::json;
+#[test]fn review_is_separate_default_off_and_fixed_receipt_policy(){
+ let(d,s,z,t)=fixture();
+ s.record_codex_watch(&t,1,&codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("turn-1".into()),item_id:Some("final".into()),text:"【待审】 isolated".into()}).unwrap();
+ config(&s,&z,&t,2,true);
+ assert!(!s.auto_continue_members().unwrap()[0].probe);
+ let change=|revision,enabled|serde_json::from_value(json!({"requestId":Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":z,"revision":revision,"threadId":t,"generation":1,"autoContinueReview":enabled})).unwrap();
+ s.change_management_zone(&change(3,true)).unwrap();
+ let m=s.auto_continue_members().unwrap().remove(0);assert!(m.probe);assert_eq!(m.instruction,REVIEW_INSTRUCTION);
+ let id=s.stage_member_auto_continue(&m,"turn-1","turn-1").unwrap();assert!(s.claim_member_auto_continue(&id).unwrap());
+ let mut reply=intent(&m,&id);assert!(s.prepare_watch_reply(&reply).is_err(),"old instruction cannot replace review intent");
+ reply.text=REVIEW_INSTRUCTION.into();s.prepare_watch_reply(&reply).unwrap();
+ s.change_management_zone(&change(4,true)).unwrap();assert_eq!(s.watch_reply(&id).unwrap().unwrap().status,"QUEUED","same-value policy does not cancel a pending action");
+ s.change_management_zone(&change(5,false)).unwrap();assert_eq!(s.watch_reply(&id).unwrap().unwrap().status,"CANCELLED");
+ s.change_management_zone(&change(6,true)).unwrap();assert!(!s.auto_continue_members().unwrap()[0].probe,"same turn cannot be replayed after policy toggle");
+ drop(s);let reopened=RouterStore::open_at(d.path().join("router.db")).unwrap();assert!(!reopened.auto_continue_members().unwrap()[0].probe);
+ for text in ["【待审】【卡住】 x","【待审】【停】 x","normal\n【待审】 x","【阻塞】 x"]{assert_eq!(instruction(text,true),None)}
+}
 fn fixture()->(tempfile::TempDir,RouterStore,String,String){
  let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("router.db")).unwrap();let manager=Uuid::new_v4().to_string();let member=Uuid::new_v4().to_string();
  for id in [&manager,&member]{s.enable_codex_watch(id,"isolated",&d.path().to_string_lossy(),&codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("turn-1".into()),item_id:Some("final".into()),text:"【交付】 isolated".into()}).unwrap();}

@@ -148,3 +148,23 @@ crash but lacking native acknowledgement stays UNKNOWN and is never replayed.
 The existing management observer screens cached state and final markers first,
 checks at most four opted-in members per pass, skips sealed rounds, and uses no
 new polling thread. Default OFF performs no additional provider probes.
+
+## Optional review continuation (2026-12-05)
+
+`SetMemberNotifications -AutoContinueReview ON|OFF` uses the same zone revision
+and exact member generation CAS. It is separate and default OFF, and requires
+`-AutoContinue ON`. Omitting the new field preserves prior policy/request hashes;
+setting the same value preserves a pending intent. Changing it cancels unattempted
+old intents without replaying UNKNOWN or sealing a newly enabled source round.
+
+When both flags are on, a normal idle round whose first nonempty final public
+line starts `【待审】` may receive exactly once:
+
+> 继续：增量已交 Root 异步核，按已批阶段往下做
+
+All existing native question, failure/interruption, stop, permission, Goal and
+pending-receipt guards still apply. The selected instruction is persisted with
+the original action. Review continuation does not force a delivery notification;
+ordinary member reporting policy remains authoritative. Existing `【交付】`
+behavior is unchanged. The Dec-05 production-monitor handoff explicitly opts in
+G3 and AI V2 only; installation alone enables no member.

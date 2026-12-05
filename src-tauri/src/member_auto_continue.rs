@@ -46,15 +46,15 @@ pub(crate) fn poll(core:&RouterCore){
    if task.result.as_ref().and_then(|r|r["lastAssistant"]["stopReason"].as_str())!=Some("stop"){continue}
   }
   let text=v["watch"]["snapshot"]["text"].as_str().unwrap_or_default();
-  if !router_core::store::member_auto_continue::delivered(text){continue}
+  if router_core::store::member_auto_continue::instruction(text,m.review)!=Some(m.instruction.as_str()){continue}
   let Ok(id)=core.store.stage_member_auto_continue(m,&turn,snapshot_turn)else{continue};
   let kind=if m.provider=="PI"{"PI_RESULT"}else{"TURN_RESULT"};
   let state=if m.provider=="CODEX"{"completed"}else{"RESULT_READY"};
-  let _=core.store.publish_management_event(&m.thread_id,m.generation,&turn,kind,state,None,crate::local_safety::now());
+  if m.instruction==INSTRUCTION{let _=core.store.publish_management_event(&m.thread_id,m.generation,&turn,kind,state,None,crate::local_safety::now());}
   if core.store.claim_member_auto_continue(&id)!=Ok(true){continue}
   // One call after the durable claim. On crash/uncertainty this ID is read,
   // never re-issued. Native writer claims revalidate the owner policy epoch.
-  let command=crate::watch_chat::ChatCommand::Send{thread_id:m.thread_id.clone(),id:id.clone(),generation:m.generation,source_sequence:None,expected_turn_id:if matches!(m.provider.as_str(),"PI"|"ANTIGRAVITY"){None}else{Some(snapshot_turn.to_owned())},mode:"SEND".into(),queue_requested:false,text:INSTRUCTION.into(),options:Default::default()};
+  let command=crate::watch_chat::ChatCommand::Send{thread_id:m.thread_id.clone(),id:id.clone(),generation:m.generation,source_sequence:None,expected_turn_id:if matches!(m.provider.as_str(),"PI"|"ANTIGRAVITY"){None}else{Some(snapshot_turn.to_owned())},mode:"SEND".into(),queue_requested:false,text:m.instruction.clone(),options:Default::default()};
   let result=if m.provider=="CLAUDE_CODE"{crate::claude_chat::command(core,command)}else{crate::watch_chat::command(core,command)};
   let _=core.store.finish_member_auto_continue_call(&id,result.as_ref().err().map(String::as_str));
  }

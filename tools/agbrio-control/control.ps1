@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -13,6 +13,7 @@ param(
  [string]$MemberThreadId='',
  [long]$ExpectedGeneration=0,
  [ValidateSet('ON','OFF')][string]$AutoContinue,
+ [ValidateSet('ON','OFF')][string]$AutoContinueReview,
  [ValidateSet('OFF','IMPORTANT','ALL')][string]$SubscriptionReportingMode='ALL',
  [ValidateSet('ASK','FULL_ACCESS')][string]$PermissionMode='ASK',
  [bool]$ClaudeWakeEnabled=$false,
@@ -47,6 +48,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
   if($Operation -eq 'CHANGE_MANAGEMENT_ZONE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change -or $change -isnot [System.Collections.IDictionary]){throw 'MANAGEMENT_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'MANAGEMENT_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.managementChange=$change}
   if($Operation -eq 'SET_CLAUDE_MANAGER_WAKE'){$payload.claudeWakeEnabled=$ClaudeWakeEnabled}
   if($Operation -eq 'SET_ANTIGRAVITY_PERMISSIONS'){$payload.permissionMode=$PermissionMode}
+  if($Operation -eq 'PRODUCTION_MONITOR_CONFIGURE'){$payload.productionMonitor=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'PATROL_CHANGE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change){throw 'PATROL_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'PATROL_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.patrolChange=$change}
   if($Operation -eq 'PATROL_ENABLE' -and $PatrolConfigFile){$payload.patrolConfig=Get-Content -LiteralPath $PatrolConfigFile -Raw|ConvertFrom-Json}
   if($Operation -eq 'CREATE_CONVERSATION'){$payload.creationInput=$creationInput}
@@ -161,15 +163,18 @@ try {
   'PublishBoard' {if(!$Folder){throw 'PUBLISHED_BOARD_FOLDER_REQUIRED'};$owner=Invoke-Control 'STATUS';Invoke-Control 'PUBLISH_BOARD' $owner.instanceId $RequestId}
   'RegisterCodexNotices' {if(!$NoticeBindingFile){throw 'CLAUDE_NOTICE_BINDING_REQUIRED'};$owner=Invoke-Control 'STATUS';Invoke-Control 'REGISTER_CODEX_NOTICES' $owner.instanceId $RequestId}
   'PatrolConfigure' {if(!$ChangeJson){throw 'PATROL_REQUEST_INVALID'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_CHANGE' $owner.instanceId $RequestId}
+  'ProductionMonitorStatus' {Invoke-Control 'PRODUCTION_MONITOR_STATUS' $ExpectedInstance $RequestId}
+  'ProductionMonitorConfigure' {if(!$ChangeJson){throw 'PRODUCTION_MONITOR_CONFIG_REQUIRED'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PRODUCTION_MONITOR_CONFIGURE' $owner.instanceId $RequestId}
   'PatrolStatus' {Invoke-Control 'PATROL_STATUS' $ExpectedInstance $RequestId}
   'PatrolEnable' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_ENABLE' $owner.instanceId $RequestId}
   'PatrolDisable' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'PATROL_DISABLE' $owner.instanceId $RequestId}
   'ListManagementZones' {Invoke-Control 'LIST_MANAGEMENT_ZONES' $ExpectedInstance $RequestId}
   'SetMemberNotifications' {
-   if(!$ZoneId -or !$MemberThreadId -or $ExpectedRevision -lt 1 -or $ExpectedGeneration -lt 1 -or (!$PSBoundParameters.ContainsKey('SubscriptionReportingMode') -and !$PSBoundParameters.ContainsKey('AutoContinue'))){throw 'MANAGEMENT_REQUEST_INVALID'}
+   if(!$ZoneId -or !$MemberThreadId -or $ExpectedRevision -lt 1 -or $ExpectedGeneration -lt 1 -or (!$PSBoundParameters.ContainsKey('SubscriptionReportingMode') -and !$PSBoundParameters.ContainsKey('AutoContinue') -and !$PSBoundParameters.ContainsKey('AutoContinueReview'))){throw 'MANAGEMENT_REQUEST_INVALID'}
    $memberChange=@{requestId=$RequestId.ToString();action='MEMBER_REPORTING';zoneId=$ZoneId;revision=$ExpectedRevision;threadId=$MemberThreadId;generation=$ExpectedGeneration}
    if($PSBoundParameters.ContainsKey('SubscriptionReportingMode')){$memberChange.reportMode=$SubscriptionReportingMode}
    if($PSBoundParameters.ContainsKey('AutoContinue')){$memberChange.autoContinue=($AutoContinue -eq 'ON')}
+   if($PSBoundParameters.ContainsKey('AutoContinueReview')){$memberChange.autoContinueReview=($AutoContinueReview -eq 'ON')}
    $ChangeJson=$memberChange|ConvertTo-Json -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance
    $null=Exact-Owner $owner (Exact-Executable)

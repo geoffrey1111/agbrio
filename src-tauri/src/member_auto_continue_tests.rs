@@ -2,6 +2,18 @@ use super::*;
 use crate::host_application::Session;
 use router_core::store::{RouterStore,codex_watch::WatchSnapshot};
 use serde_json::json;
+#[test]fn review_opt_in_uses_one_fixed_native_send(){
+ let f=fixture();enable(&f);
+ f.core.store.record_codex_watch(&f.source,1,&WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("original-turn".into()),item_id:Some("final".into()),text:"【待审】 fictional".into()}).unwrap();
+ f.core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":f.zone,"revision":3,"threadId":f.source,"generation":1,"autoContinueReview":true,"reportMode":"IMPORTANT"})).unwrap()).unwrap();
+ std::fs::write(&f.stage,json!({"state":"completed","text":"【待审】 fictional"}).to_string()).unwrap();
+ poll(&f.core);for _ in 0..80{let rows=f.core.store.member_auto_continue_history(&f.zone).unwrap();if rows.first().is_some_and(|r|r["delivery"]["status"]=="SENT"){break}std::thread::sleep(std::time::Duration::from_millis(20));}
+ poll(&f.core);let rows=f.core.store.member_auto_continue_history(&f.zone).unwrap();assert_eq!(rows.len(),1);assert_eq!(rows[0]["delivery"]["status"],"SENT");
+ let reply=f.core.store.watch_reply(rows[0]["id"].as_str().unwrap()).unwrap().unwrap();assert_eq!(reply.text,router_core::store::member_auto_continue::REVIEW_INSTRUCTION);assert_eq!(reply.mode,"SEND");
+ crate::management_zones::poll(&f.core.store,&f.core.session);
+ let writes:Vec<Value>=std::fs::read_to_string(&f.log).unwrap().lines().map(|line|serde_json::from_str(line).unwrap()).collect();
+ assert!(!writes.iter().any(|w|w["threadId"]==f.manager),"review continuation must not force a delivery notification to the manager");
+}
 use std::sync::{Arc,Mutex};
 struct Fixture{d:tempfile::TempDir,core:RouterCore,zone:String,source:String,manager:String,stage:std::path::PathBuf,log:std::path::PathBuf}
 impl Drop for Fixture{fn drop(&mut self){self.core.shutdown_owned_adapter();}}
