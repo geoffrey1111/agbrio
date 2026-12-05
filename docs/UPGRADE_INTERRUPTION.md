@@ -26,6 +26,9 @@ not the rc.210 combination entry that the owner actually ran.
 Owner CLI `UpdateReadiness` returns active exact thread/turn IDs from the native
 adapter registry, pending decisions and conservative watch vetoes, including
 unwatched native turns observed by that connection. It does not poll Claude.
+Closed connections, unconfirmed watch states and unsettled non-Claude native
+writes are vetoes, not proof of idle. The updater never acknowledges, deletes or
+replays UNKNOWN to obtain an idle result; the original receipt remains unchanged.
 The existing exact-instance `Stop`/SHUTDOWN now rejects busy/uncertain writer
 state. Under the session writer mutex, idle acceptance seals subsequent adapter
 RPC admission before allowing shutdown. Tests verify active veto does not close

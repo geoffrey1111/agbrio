@@ -8,13 +8,21 @@ fn blockers(core:&RouterCore,session:&Session)->Result<Vec<Value>,String>{
  if session.connecting{result.push(json!({"reason":"CODEX_CONNECTING"}));}
  if session.codex_adapter_borrowed{result.push(json!({"reason":"CODEX_WRITER_BORROWED"}));}
  if let Some(adapter)=&session.adapter{
+  if adapter.is_closed(){result.push(json!({"reason":"CODEX_CONNECTION_CLOSED"}));}
   for(thread,turn)in adapter.active_turns_for_update()?{result.push(json!({"provider":"CODEX","threadId":thread,"turnId":turn,"reason":"NATIVE_TURN_ACTIVE"}));}
+ }
+ for(id,thread,status)in core.store.unconfirmed_watch_writers()?{
+  if !thread.starts_with("claude_code:"){result.push(json!({"threadId":thread,"replyId":id,"status":status,"reason":"NATIVE_WRITE_UNCONFIRMED"}));}
  }
  for request in session.pending_codex_requests.values().filter(|r|!r.responded){result.push(json!({"provider":"CODEX","threadId":request.thread_id,"turnId":request.turn_id,"reason":"NATIVE_DECISION_PENDING"}));}
  // Other adapters' cached active states are conservative vetoes, never evidence
  // that a provider is idle. No Claude requests/inference or transcript polling.
  for w in core.store.codex_watches()?{
   if w.enabled&&matches!(w.snapshot.state.as_str(),"RUNNING"|"ACTION_REQUIRED")&&!result.iter().any(|v|v["threadId"]==w.thread_id){result.push(json!({"threadId":w.thread_id,"turnId":w.snapshot.turn_id,"reason":"WATCH_NOT_QUIESCENT"}));}
+  if w.enabled&&(w.error_code.is_some()||matches!(w.snapshot.state.as_str(),"UNKNOWN"|"INCOMPLETE"|"RESULT_PENDING")){
+   let terminal=session.adapter.as_ref().and_then(|a|a.latest_turn_diagnostic(&w.thread_id)).is_some_and(|t|t.confirmed_terminal&&Some(t.turn_id.as_str())==w.snapshot.turn_id.as_deref());
+   if !terminal{result.push(json!({"threadId":w.thread_id,"turnId":w.snapshot.turn_id,"reason":"WATCH_STATE_UNCONFIRMED"}));}
+  }
  }
  Ok(result)
 }
@@ -46,6 +54,12 @@ pub(crate) fn unseal_after_receipt_failure(core:&RouterCore){
   let core=RouterCore{store,session:Arc::new(Mutex::new(Default::default()))};
   assert_eq!(readiness(&core).unwrap()["ready"],false);assert_eq!(seal(&core).unwrap_err(),"APP_CONTROL_BUSY_TURNS");
   assert!(core.session.lock().unwrap().adapter.is_none());
+ }
+ #[test]fn unknown_write_is_a_veto_not_an_acknowledgement(){
+  use router_core::store::watch_reply::WatchReply;
+  let d=tempfile::tempdir().unwrap();let store=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());let thread=uuid::Uuid::new_v4().to_string();let snapshot=WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};store.enable_codex_watch(&thread,"fixture",&d.path().to_string_lossy(),&snapshot).unwrap();
+  let r=WatchReply{id:uuid::Uuid::new_v4().to_string(),thread_id:thread,cwd:d.path().to_string_lossy().into(),generation:1,source_sequence:None,expected_turn_id:None,mode:"SEND".into(),text:"original".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};store.prepare_watch_reply(&r).unwrap();store.claim_watch_reply(&r.id).unwrap();store.finish_watch_reply(&r.id,"UNKNOWN",None,Some("ack lost")).unwrap();let original=serde_json::to_value(store.watch_reply(&r.id).unwrap()).unwrap();
+  let core=RouterCore{store,session:Arc::new(Mutex::new(Default::default()))};assert_eq!(readiness(&core).unwrap()["ready"],false);assert_eq!(seal(&core).unwrap_err(),"APP_CONTROL_BUSY_TURNS");assert_eq!(serde_json::to_value(core.store.watch_reply(&r.id).unwrap()).unwrap(),original);assert!(!core.session.lock().unwrap().update_shutdown);
  }
  #[test]fn connecting_or_locked_writer_is_not_idle(){
   let d=tempfile::tempdir().unwrap();let core=RouterCore{store:Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Default::default()))};

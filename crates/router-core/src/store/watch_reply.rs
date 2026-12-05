@@ -59,6 +59,10 @@ impl RouterStore {
         serde_json::from_str(&raw).map_err(|_|"REPLY_RECOVERY_RECEIPT_INVALID".into())
     })}
     pub fn watch_reply(&self,id:&str)->Result<Option<WatchReply>,String>{ self.with_connection(|c| c.query_row(&format!("SELECT {COLS} FROM watch_replies WHERE id=?1"),[id],row).optional().map_err(db_error)) }
+    pub fn unconfirmed_watch_writers(&self)->Result<Vec<(String,String,String)>,String>{self.with_connection(|c|{
+        let mut q=c.prepare("SELECT id,thread_id,status FROM watch_replies WHERE status IN ('SENDING','UNKNOWN') ORDER BY rowid").map_err(db_error)?;
+        let result=q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(result)
+    })}
     pub fn watch_replies(&self,thread:&str)->Result<Vec<WatchReply>,String>{self.with_connection(|c|{let mut s=c.prepare(&format!("SELECT {COLS} FROM watch_replies WHERE thread_id=?1 AND removed_at IS NULL AND status!='CANCELLED' AND (status IN ('QUEUED','SENDING','UNKNOWN') OR id IN (SELECT id FROM watch_replies WHERE thread_id=?1 AND removed_at IS NULL AND status NOT IN ('QUEUED','SENDING','UNKNOWN','CANCELLED') ORDER BY created_at DESC,rowid DESC LIMIT 20)) ORDER BY created_at DESC,rowid DESC")).map_err(db_error)?;let out=s.query_map([thread],row).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(out)})}
     /// Record intent before any external mutation. Duplicate IDs must match bytes.
     pub fn prepare_watch_reply(&self,input:&WatchReply)->Result<WatchReply,String>{
