@@ -6,7 +6,7 @@
 
 ## Take it to your phone
 
-The same guide prepares the phone connection, offers a hosted trial or activation code, and pairs your phone. Existing HTTPS connections are reused. Follow the iPhone or Android home-screen instructions and enable notifications on the phone when wanted. You can also manage pairing later in Settings → Devices. Keep the computer and Agbrio online.
+The same guide prepares the phone connection, offers a free hosted connection without an activation code, and pairs your phone. Existing HTTPS connections are reused. Follow the iPhone or Android home-screen instructions and enable notifications on the phone when wanted. You can also manage pairing later in Settings → Devices. Keep the computer and Agbrio online.
 
 ## Create your first board
 

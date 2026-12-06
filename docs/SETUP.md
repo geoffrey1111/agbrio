@@ -76,7 +76,7 @@ An **AI assistant handled** transition label does not replace the independent re
 ## 7. Add a phone (optional)
 
 1. Keep Windows, Agbrio Host and required provider connections awake and online. PWA installation does not move the backend to the phone.
-2. Settings → Devices: select your own HTTPS/Cloudflare/Tailscale entrance or an optional separately supplied hosted code. Self-deployment requires no code.
+2. Settings → Devices: select the free author-hosted connection (no activation code or trial expiry), or your own HTTPS/Cloudflare/Tailscale entrance.
 3. Use **Copy deployment instruction** for the provider/actual port. Verify HTTPS reaches this exact Host before saving; never expose unauthenticated chat access or share credentials.
 4. Open the displayed mobile URL, generate a desktop pairing code and enter it there. Do not use someone else's installation/code.
 5. On iPhone, add to Home Screen from Safari and allow notifications when supported. Other devices follow their own installation/notification controls. Pairing does not grant push permission automatically.

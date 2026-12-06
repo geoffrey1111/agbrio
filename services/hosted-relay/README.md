@@ -1,63 +1,36 @@
-# Optional Agbrio hosted relay
+# Free hosted connection
 
-This is an operator service candidate, separate from the free self-hosted desktop.
-No payment or marketplace integration. Cloudflare SQLite Durable Objects enforce
-one-use redemption, device binding and 7/30/365-day entitlements. Clients receive
-only their own host capability, never the operator or Cloudflare account token.
+Agbrio hosted connections are free. There are no activation codes, trial periods,
+renewals or subscription expiry checks. Local and self-hosted usage remain free.
 
-Deploy `worker.mjs` with `wrangler.jsonc`, set a high-entropy `ADMIN_TOKEN` as a
-secret, and replace example zone/control host values. Keep the paid/free plan
-limits explicit; this repository does not promise unlimited free relay capacity.
-Attach the control hostname as a Worker custom domain. Generate a private batch
-using `scripts/hosted-code-batch.py`, register each exact tenant hostname as a
-custom domain for this Worker, issue the hashes and run the tool's `ready` check.
-Do not use a wildcard route over unrelated applications or reuse a personal tunnel.
-If BIC rejects machine clients, skip only BIC on the exact new service hostnames.
+`POST /v1/connect` with a generated per-installation `deviceKey` allocates or
+reuses one isolated HTTPS tenant address. It returns a device-scoped host token,
+never the operator secret. Legacy redeem/trial routes are free-connect aliases.
+Existing non-revoked leases retain their address/token and become free on access.
+Revocation, phone pairing, MCP OAuth/grants, tenant isolation and bounded relay
+traffic remain enforced. The free service does not grant access to AI providers.
 
-Build Windows with `AGBRIO_HOSTED_CONTROL_ORIGIN` set to the verified HTTPS control
-origin. The desktop Settings → Devices panel then offers code redemption. The
-bundled Node connector targets only this Host's loopback listener. Phone pairing
-remains required; each tenant has its own browser origin and host-only cookies.
-Changing back to a self-hosted entrance stops the connector while retaining the
-subscription. A fresh code renews the same device/tenant; reusing an older code
-does not add time. Keep the device identity when moving/reinstalling this private
-installation; do not copy it to a friend's computer. Device transfer/reset is not
-a V0 self-service capability.
+Deploy `worker.mjs` with the existing control custom domain and zone settings.
+Keep `ADMIN_TOKEN` secret unchanged: it derives existing device tokens. Never
+reuse the owner's private tunnel for other users or put account tokens in builds.
+The desktop build sets `AGBRIO_HOSTED_CONTROL_ORIGIN` to the deployed control URL.
 
-Operator CLI takes a private `operator.json` containing `controlOrigin`, `zoneRoot`
-and `adminToken`. `generate` writes a private JSON batch without printing codes;
-`issue` sends hashes only; `ready` verifies real TLS and service identity; `status`
-prints counts; `revoke` withdraws a code/subscription; `expire` ends a subscription
-now. These operations are authenticated and never bundled in the recipient app.
-Deliver only the code strings and recipient installer. Do not distribute the
-operator configuration, complete issuance manifest or any desktop runtime data.
+Address capacity uses the existing prepared HTTPS address pool. Register each
+exact `ag-<32 hex>.<zone>` hostname with this Worker, POST `/admin/free/prepare`
+and `/admin/free/ready` with `{tenantIds:[...]}` using operator Bearer auth, and
+verify HTTPS readiness before marking it ready. Alternatively set deployment-owned `FREE_READY_TENANTS` to a comma-separated
+list of HTTPS-verified unused tenant IDs; these are seeded on first allocation.
+The historical trial pool is
+compatible; used addresses never get reassigned. `/admin/status` returns pool
+availability and `/admin/free/revoke` revokes an exact tenant for security.
+Fresh allocation has daily abuse limits (`FREE_DAILY_LIMIT`, default 100;
+`FREE_IP_DAILY_LIMIT`, default 10). Existing devices are not subject to allocation
+limits. Exhaustion returns a temporary capacity error, never a payment prompt.
 
-TLS protects both network legs. V0 does not implement E2EE against the operator
-or Cloudflare. Relay bodies are transient memory, not persisted transcripts.
-Entitlement metadata/hash receipts persist. Requests are bounded and never replayed
-after timeout/disconnect. The computer must stay online. Mac, transfer, account UI,
-payment, automatic DNS provisioning and large-scale capacity are separate scopes.
+The relay stores routing/authentication metadata, not transcripts. Bodies are
+transient and bounded (16 MiB, 12 in-flight requests per tenant). No new desktop
+resident process is added: the existing single outbound connector is reused.
+No expiry timer runs for free leases. Pairing and self-hosted settings survive.
+Cloudflare/operator can observe relay traffic; this is not end-to-end encryption.
 
-## Optional seven-day trial
-
-The first-run desktop offers an explicit seven-day hosted trial. It reserves a
-prepared tenant, verifies the public connection to the exact desktop, then starts
-seven server-clock days. Pending setup can relay only GET connection probes.
-Normal reinstall or another phone does not reset eligibility; this is a Windows
-installation marker, not an account or strong anti-tamper license. Existing paid
-credit is preserved. Codes renew the same tenant/capability; expiry affects hosted
-remote access, not local data/features or self-hosted connections.
-
-Operator: use `generate-trials --batch <new-private-pool.json> --count 12`,
-`prepare-trials --batch <pool.json>`, provision only those exact tenant custom
-domains, then `ready-trials --batch <pool.json>`. Every action also takes the
-existing `--operator <private-operator.json>`. Readiness verifies each HTTPS
-entrance before enabling allocation. Extend only the existing BIC-only exact-host
-rule when machine clients receive1010. Never disable other products or a whole
-zone. `status` reports available slots; `revoke-trial --tenant <exact-id>` ends an
-unrenewed trial. Defaults:20new reservations/day,5/day per salted IP bucket, and
-only prepared ready slots. `TRIAL_DAILY_LIMIT` and `TRIAL_IP_DAILY_LIMIT` can lower
-those limits. Replenishing the pool requires preparing more exact domains; do not
-promise unlimited capacity. Keep private operator/pool/fixture data out of Git.
-
-Pending probes require a single UUID nonce, at most12requests/minute and a bounded2KiB response containing only the matching nonce and Host instance UUID. This prevents treating pending setup as a general-purpose free relay.
+Deployment status must be checked independently from a successful desktop build.

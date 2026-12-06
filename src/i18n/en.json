@@ -2043,5 +2043,16 @@
   "其它待核对状态": "Other state requiring review",
   "点击刷新读取本机 AGY 额度。自动检查只读缓存；查询失败不代表登录失效。": "Refresh to read local AGY usage. Automatic checks only read the cache; a failed query does not mean your login expired.",
   "查看只读缓存；手动刷新使用独立低优先级查询，5 分钟内复用结果。": "Viewing only reads the cache. Manual refresh runs a separate low-priority query and reuses results for 5 minutes.",
-  "以下为上次读取结果，可手动刷新。": "This is the last reading. Refresh manually to update it."
+  "以下为上次读取结果，可手动刷新。": "This is the last reading. Refresh manually to update it.",
+  "免费使用，无需激活码。连接后即可配对手机，也可用于 MCP 助手连接。": "Free to use. No activation code required. Connect to pair your phone or link an MCP assistant.",
+  "免费连接": "Connect for free",
+  "可免费连接": "Free connection available",
+  "免费使用作者服务器": "Use the author’s server for free",
+  "免费连接作者服务器": "Connect to the author’s server for free",
+  "无需激活码。地址准备好后会直接显示手机二维码。": "No activation code required. Your phone QR code appears when the address is ready.",
+  "服务器暂时繁忙，请稍后重试。": "The server is temporarily busy. Please try again later.",
+  "连接尚未完成，原连接已保留，请稍后重试。": "Connection has not completed. Your previous connection is preserved. Please try again later.",
+  "手机和 Claude 助手共用这个连接地址。已有连接会保留，免费连接需要你确认。": "Your phone and Claude share this connection address. Existing connections are preserved; confirm before enabling the free connection.",
+  "点击“免费连接”，即可获得手机网址，无需激活码。已有 HTTPS 入口可选择“使用自己的服务器”。": "Click “Connect for free” to get a phone URL without an activation code. For an existing HTTPS entrance, select “Use your own server”.",
+  "仅当前 Agbrio 及已授权设备可读；免费连接不会把你的看板公开给其他用户。": "Only this Agbrio installation and authorized devices can read it. Free hosting does not make your boards public."
 }

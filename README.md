@@ -1,5 +1,7 @@
 # Agbrio
 
+Hosted connections through the author’s server are free, with no activation code or trial expiry. Open Settings → Devices → Free connection, then pair your phone. Self-hosted HTTPS remains available.
+
 Group work into management areas, change managers, and transfer executors in one place. Codex and Claude Code can both manage an area.
 
 **Your agents keep working. Stay in control from your phone.**

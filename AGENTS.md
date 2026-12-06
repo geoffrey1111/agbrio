@@ -1,3 +1,11 @@
+# Owner decision 2026-12-06: free hosted access
+
+Hosted connections use the author's server for free, with no activation code,
+trial expiry, renewal or payment UI. Preserve tenant/device isolation, phone
+pairing, OAuth grants and existing UNKNOWN protection. Do not restore billing
+features without an explicit owner request. Owner authorized publishing the
+current open-source Windows release directly with essential build/package checks.
+
 # Owner decision 2026-12-04: native iOS cancelled; mobile uses PWA
 
 The owner cancelled the entire native iOS client and requested retirement of all

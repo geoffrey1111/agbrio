@@ -10,7 +10,7 @@ $baseVersion=[version]($Version.Split('-')[0])
 if($baseVersion -lt [version]'0.1.1'){throw 'The first signed update must use version 0.1.1 or higher; installed 0.1.0 clients cannot update to a 0.1.0 prerelease'}
 if($SelfHostedOnly -and $HostedControlOrigin){throw 'Choose a hosted origin or explicit SelfHostedOnly, not both'}
 if(!$SelfHostedOnly){
- if(!$HostedControlOrigin){throw 'Set HostedControlOrigin for a hosted-code publisher build, or explicitly choose SelfHostedOnly; never silently remove hosted activation'}
+ if(!$HostedControlOrigin){throw 'Set HostedControlOrigin for a free-hosted publisher build, or explicitly choose SelfHostedOnly; never silently remove hosted connectivity'}
  $publisherOrigin=$null
  if(![Uri]::TryCreate($HostedControlOrigin,[UriKind]::Absolute,[ref]$publisherOrigin) -or $publisherOrigin.Scheme -ne 'https' -or !$publisherOrigin.IsDefaultPort -or $publisherOrigin.UserInfo -or $publisherOrigin.AbsolutePath -ne '/' -or $publisherOrigin.Query -or $publisherOrigin.Fragment){throw 'HostedControlOrigin must be an HTTPS origin without credentials, path or query'}
  $HostedControlOrigin=$publisherOrigin.GetLeftPart([UriPartial]::Authority)

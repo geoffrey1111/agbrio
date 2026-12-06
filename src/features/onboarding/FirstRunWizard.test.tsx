@@ -10,7 +10,7 @@ function storage(){const values=new Map<string,string>();return {getItem:(key:st
 export function setupFixture(missingAddress=false){
  const state:SetupSnapshot={shared:{enabled:true,ready:true,desktopConnected:true,state:'LIGHT_CONNECTED'},claudeLoaded:false,hasGrant:false,mcpUrl:missingAddress?null:'https://phone.fixture.invalid/mcp',origin:missingAddress?null:'https://phone.fixture.invalid',publicReady:!missingAddress,devices:[],existingUse:false,hosted:{available:true,enabled:false,state:'DISABLED',origin:null,expiresAt:null,trialAvailable:true}};
  const watched:{threadId:string;enabled:boolean}[]=[];
- const api:FirstRunApi={candidates:vi.fn(async()=>[{id:'demo-codex',label:'Codex 测试对话'},{id:'claude_code:demo',label:'Claude 测试对话'}]),watches:vi.fn(async()=>watched.slice()),watch:vi.fn(async threadId=>{watched.push({threadId,enabled:true});}),snapshot:vi.fn(async()=>({...state,devices:state.devices?.slice()})),devices:vi.fn(async()=>state.devices?.slice()),installClaude:vi.fn(async()=>({phase:'WAITING_SESSION' as const,writesEnabled:false})),trial:vi.fn(async()=>{state.origin='https://phone.fixture.invalid';state.mcpUrl=state.origin+'/mcp';state.publicReady=true;return state.hosted={available:true,enabled:true,state:'READY',origin:state.origin,expiresAt:Date.now()+7*86400000,kind:'TRIAL',trialAvailable:false};}),redeem:vi.fn(),configure:vi.fn(),retryConnection:vi.fn(),pairCode:vi.fn(async()=>({code:'123456',expiresAt:Date.now()/1000+180})),grant:vi.fn(async()=>{state.hasGrant=true;})};return {state,api};
+ const api:FirstRunApi={candidates:vi.fn(async()=>[{id:'demo-codex',label:'Codex 测试对话'},{id:'claude_code:demo',label:'Claude 测试对话'}]),watches:vi.fn(async()=>watched.slice()),watch:vi.fn(async threadId=>{watched.push({threadId,enabled:true});}),snapshot:vi.fn(async()=>({...state,devices:state.devices?.slice()})),devices:vi.fn(async()=>state.devices?.slice()),installClaude:vi.fn(async()=>({phase:'WAITING_SESSION' as const,writesEnabled:false})),connect:vi.fn(async()=>{state.origin='https://phone.fixture.invalid';state.mcpUrl=state.origin+'/mcp';state.publicReady=true;return state.hosted={available:true,enabled:true,state:'READY',origin:state.origin,expiresAt:null,kind:'FREE',trialAvailable:false};}),redeem:vi.fn(),configure:vi.fn(),retryConnection:vi.fn(),pairCode:vi.fn(async()=>({code:'123456',expiresAt:Date.now()/1000+180})),grant:vi.fn(async()=>{state.hasGrant=true;})};return {state,api};
 }
 const primary=()=>document.querySelector('.first-run-primary') as HTMLButtonElement;
 async function clickPrimary(){await act(async()=>{fireEvent.click(primary());});}
@@ -18,12 +18,12 @@ function oneAction(){expect(document.querySelectorAll('.first-run-primary')).toH
 it('shows automatically for a new desktop profile, skips once and can reopen without remounting the workbench',async()=>{
  const s=storage(),f=setupFixture(),child=vi.fn();function Workbench(){child();return <p>Workbench ready</p>;}
  const view=render(<StrictMode><DesktopFirstRun native api={f.api} storage={s}><Workbench/></DesktopFirstRun></StrictMode>);
- expect(await screen.findByRole('dialog')).toBeVisible();expect(child).not.toHaveBeenCalled();oneAction();expect(f.api.installClaude).not.toHaveBeenCalled();expect(f.api.trial).not.toHaveBeenCalled();expect(f.api.pairCode).not.toHaveBeenCalled();
+ expect(await screen.findByRole('dialog')).toBeVisible();expect(child).not.toHaveBeenCalled();oneAction();expect(f.api.installClaude).not.toHaveBeenCalled();expect(f.api.connect).not.toHaveBeenCalled();expect(f.api.pairCode).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'跳过引导'}));expect(await screen.findByText('Workbench ready')).toBeVisible();expect(readSetupPreference(s)?.disposition).toBe('SKIPPED');view.unmount();
  render(<DesktopFirstRun native api={f.api} storage={s}><p>Existing workbench</p></DesktopFirstRun>);expect(screen.queryByRole('dialog')).toBeNull();act(()=>{window.dispatchEvent(new Event(OPEN_SETUP_EVENT));});expect(await screen.findByRole('dialog')).toBeVisible();expect(screen.getByText('Existing workbench')).toBeInTheDocument();
 });
 it('does not nag an existing configured installation or change its connections',async()=>{
- const f=setupFixture(),s=storage();f.state.existingUse=true;render(<DesktopFirstRun native api={f.api} storage={s}><p>Existing user</p></DesktopFirstRun>);expect(await screen.findByText('Existing user')).toBeVisible();expect(screen.queryByRole('dialog')).toBeNull();expect(readSetupPreference(s)?.disposition).toBe('EXISTING');expect(f.api.trial).not.toHaveBeenCalled();
+ const f=setupFixture(),s=storage();f.state.existingUse=true;render(<DesktopFirstRun native api={f.api} storage={s}><p>Existing user</p></DesktopFirstRun>);expect(await screen.findByText('Existing user')).toBeVisible();expect(screen.queryByRole('dialog')).toBeNull();expect(readSetupPreference(s)?.disposition).toBe('EXISTING');expect(f.api.connect).not.toHaveBeenCalled();
 });
 it('keeps skip available when the initial native read does not return',async()=>{
  vi.useFakeTimers();try{const f=setupFixture();f.api.eligibility=()=>new Promise(()=>{});render(<DesktopFirstRun native api={f.api} storage={storage()}><p>Main</p></DesktopFirstRun>);await act(async()=>{await vi.advanceTimersByTimeAsync(3000);});expect(screen.getByRole('button',{name:'跳过引导'})).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'跳过引导'}));expect(screen.getByText('Main')).toBeVisible();}finally{vi.useRealTimers();}
@@ -95,8 +95,8 @@ it('Codex-only setup pairs the phone automatically and never installs Claude or 
 },10000);
 it('needs an explicit trial choice, then shows the QR code on the same screen',async()=>{
  const f=setupFixture(true);render(<FirstRunWizard api={f.api} initial={f.state} preference={{version:1,disposition:'PENDING',agents:['CLAUDE_CODE'],step:'PHONE'}} storage={storage()} onExit={vi.fn()}/>);
- expect(f.api.trial).not.toHaveBeenCalled();expect(primary()).toHaveTextContent('开启 7 天免费试用');await clickPrimary();
- expect(f.api.trial).toHaveBeenCalledOnce();expect(f.api.pairCode).toHaveBeenCalledOnce();expect(screen.getByRole('img',{name:'手机扫码打开 Agbrio'})).toBeVisible();expect(screen.getByText('123456')).toBeVisible();
+ expect(f.api.connect).not.toHaveBeenCalled();expect(primary()).toHaveTextContent('免费连接作者服务器');await clickPrimary();
+ expect(f.api.connect).toHaveBeenCalledOnce();expect(f.api.pairCode).toHaveBeenCalledOnce();expect(screen.getByRole('img',{name:'手机扫码打开 Agbrio'})).toBeVisible();expect(screen.getByText('123456')).toBeVisible();
 });
 it('preserves goal order',()=>{
  expect(setupPlan(['CLAUDE_CODE','CODEX'])).toEqual(['CHOOSE','CODEX','PHONE','CLAUDE','WATCH','VERIFY','DONE']);
@@ -116,13 +116,13 @@ it('watches one exact chat per agent in one action and reconciles an uncertain w
  expect(await screen.findByLabelText('Codex 测试对话')).toBeChecked();expect(screen.getByLabelText('Claude 测试对话')).toBeChecked();
  await clickPrimary();expect(f.api.watch).toHaveBeenCalledOnce();await clickPrimary();expect(f.api.watch).toHaveBeenCalledOnce();expect(screen.getByRole('alert')).toHaveTextContent('不会自动重复执行');
 });
-it('does not claim another trial after an uncertain activation, including after reopening',async()=>{
- const f=setupFixture(true),s=storage();vi.mocked(f.api.trial).mockRejectedValue(Error('HOSTED_ACTIVATION_UNKNOWN'));const pref={version:1 as const,disposition:'PENDING' as const,agents:['CODEX' as const],step:'PHONE' as const};
- const view=render(<FirstRunWizard api={f.api} initial={f.state} preference={pref} storage={s} onExit={vi.fn()}/>);await clickPrimary();expect(f.api.trial).toHaveBeenCalledOnce();expect(readSetupPreference(s)?.needsCheck).toBe('PHONE');await clickPrimary();expect(f.api.trial).toHaveBeenCalledOnce();view.unmount();
- render(<FirstRunWizard api={f.api} initial={f.state} preference={readSetupPreference(s)} storage={s} onExit={vi.fn()}/>);await clickPrimary();expect(f.api.trial).toHaveBeenCalledOnce();
+it('does not reconnect after an uncertain connection, including after reopening',async()=>{
+ const f=setupFixture(true),s=storage();vi.mocked(f.api.connect!).mockRejectedValue(Error('HOSTED_ACTIVATION_UNKNOWN'));const pref={version:1 as const,disposition:'PENDING' as const,agents:['CODEX' as const],step:'PHONE' as const};
+ const view=render(<FirstRunWizard api={f.api} initial={f.state} preference={pref} storage={s} onExit={vi.fn()}/>);await clickPrimary();expect(f.api.connect).toHaveBeenCalledOnce();expect(readSetupPreference(s)?.needsCheck).toBe('PHONE');await clickPrimary();expect(f.api.connect).toHaveBeenCalledOnce();view.unmount();
+ render(<FirstRunWizard api={f.api} initial={f.state} preference={readSetupPreference(s)} storage={s} onExit={vi.fn()}/>);await clickPrimary();expect(f.api.connect).toHaveBeenCalledOnce();
 });
 it('serializes rapid clicks on a mutating action',async()=>{
- const f=setupFixture(true);let finish!:()=>void;vi.mocked(f.api.trial).mockImplementation(()=>new Promise(resolve=>{finish=()=>resolve({available:true,enabled:true,state:'READY',origin:'https://phone.fixture.invalid',expiresAt:Date.now()+1000,kind:'TRIAL',trialAvailable:false});}));render(<FirstRunWizard api={f.api} initial={f.state} preference={{version:1,disposition:'PENDING',agents:['CODEX'],step:'PHONE'}} storage={storage()} onExit={vi.fn()}/>);
- const button=primary();act(()=>{fireEvent.click(button);fireEvent.click(button);});await waitFor(()=>expect(f.api.trial).toHaveBeenCalledOnce());expect(screen.getByRole('button',{name:'跳过引导'})).toBeDisabled();
- await act(async()=>{finish();});expect(f.api.trial).toHaveBeenCalledOnce();
+ const f=setupFixture(true);let finish!:()=>void;vi.mocked(f.api.connect!).mockImplementation(()=>new Promise(resolve=>{finish=()=>resolve({available:true,enabled:true,state:'READY',origin:'https://phone.fixture.invalid',expiresAt:Date.now()+1000,kind:'FREE',trialAvailable:false});}));render(<FirstRunWizard api={f.api} initial={f.state} preference={{version:1,disposition:'PENDING',agents:['CODEX'],step:'PHONE'}} storage={storage()} onExit={vi.fn()}/>);
+ const button=primary();act(()=>{fireEvent.click(button);fireEvent.click(button);});await waitFor(()=>expect(f.api.connect).toHaveBeenCalledOnce());expect(screen.getByRole('button',{name:'跳过引导'})).toBeDisabled();
+ await act(async()=>{finish();});expect(f.api.connect).toHaveBeenCalledOnce();
 });
