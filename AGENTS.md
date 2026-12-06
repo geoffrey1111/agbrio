@@ -1,3 +1,11 @@
+# Owner/manager authorization 2026-12-07: performance repair, manager installs
+
+Fix UI blocking/history reads and unnecessary queue scans, then package rc.223.
+Do not install or restart the production Host/providers from maintenance. Give the
+manager one direct Force command; no idle admission, preflight busy/UNKNOWN gate,
+profile backup or automatic task continuation. Preserve request/turn identities,
+FIFO and UNKNOWN protection. Do not publish this candidate without authorization.
+
 # Owner authorization 2026-12-06: rc.222 tunnel and MCP metadata repair
 
 Code and signed package only: do not install, restart any Host/provider or change

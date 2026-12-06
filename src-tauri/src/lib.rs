@@ -235,7 +235,7 @@ fn claude_watch_chat_command(input:watch_chat::ChatCommand,state:State<'_,Router
 #[tauri::command]
 fn codex_watch_candidates(state:State<'_,RouterState>)->Result<ExistingCodexThreadCatalog,String>{codex_watch::candidates(state.inner())}
 #[tauri::command]
-fn codex_watch_list(state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{crate::todo_projection::watches(&state)}
+async fn codex_watch_list(state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||crate::todo_projection::watches(&core)).await.map_err(|_|"WATCH_LIST_READ_UNAVAILABLE")?}
 #[tauri::command]
 fn codex_watch_mark_thread_read(thread_id:String,up_to_sequence:Option<i64>,state:State<'_,RouterState>)->Result<serde_json::Value,String>{state.store.todo_mark_thread_read(&thread_id,up_to_sequence)}
 #[tauri::command]

@@ -7,7 +7,7 @@ pub fn answer_id(thread:&str,request:&str)->String{
 const WINDOW:u64=16*1024*1024;
 const MAX_LINE:usize=2*1024*1024;
 #[derive(Clone)]
-struct CachedQuestions{stamp:(u64,std::time::SystemTime),created:Option<std::time::SystemTime>,rows:Vec<Value>,boundaries:Vec<(u64,String)>}
+struct CachedQuestions{stamp:(u64,std::time::SystemTime),created:Option<std::time::SystemTime>,rows:Vec<Value>,boundaries:Vec<(u64,String)>,anchor:Vec<u8>,complete:bool,quiet:bool}
 fn context(line:&[u8])->Option<String>{
  if line.len()>MAX_LINE||!line.windows(12).any(|w|w==b"turn_context"){return None}
  let v:Value=serde_json::from_slice(line).ok()?;if v["type"]!="turn_context"{return None}
@@ -30,15 +30,40 @@ fn preceding_context(file:&mut File,end:u64)->std::io::Result<Option<(u64,String
  }
  Ok(if oversized{None}else{context(&carry).map(|turn|(0,turn))})
 }
-pub fn read(path:&Path,root:&Path,thread:&str)->Vec<Value>{
+// A negative-only append fast path: question/answer markers always force the
+// original full projection. It cannot manufacture an answered question or receipt.
+fn quiet_append(file:&mut File,old:&CachedQuestions,stamp:(u64,std::time::SystemTime),created:Option<std::time::SystemTime>)->Option<CachedQuestions>{
+ if !old.rows.is_empty()||!old.complete||created.is_none()||old.created!=created||old.stamp.0>=stamp.0||stamp.0-old.stamp.0>WINDOW{return None}
+ file.seek(SeekFrom::Start(old.stamp.0.checked_sub(old.anchor.len() as u64)?)).ok()?;
+ let mut anchor=vec![0;old.anchor.len()];file.read_exact(&mut anchor).ok()?;if anchor!=old.anchor{return None}
+ let mut added=Vec::new();(&mut *file).take(stamp.0-old.stamp.0).read_to_end(&mut added).ok()?;
+ if added.len() as u64!=stamp.0-old.stamp.0{return None}
+ let text=std::str::from_utf8(&added).ok()?;
+ if text.contains("request_user_input_async")||text.contains("send_user_message_question_reply"){return None}
+ let mut boundaries=old.boundaries.clone();let mut offset=old.stamp.0;
+ for line in added.split_inclusive(|b|*b==b'\n'){if let Some(turn)=context(line){boundaries.push((offset,turn));}offset+=line.len()as u64;}
+ if boundaries.len()>64{boundaries.drain(..boundaries.len()-64);}
+ anchor.extend_from_slice(&added);if anchor.len()>4096{anchor.drain(..anchor.len()-4096);}
+ Some(CachedQuestions{stamp,created,rows:vec![],boundaries,anchor,complete:added.last()==Some(&b'\n'),quiet:true})
+}
+#[cfg(test)]thread_local!{static FULL_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+pub fn read(path:&Path,root:&Path,thread:&str)->Vec<Value>{read_inner(path,root,thread,false)}
+/// Display-only optimization. Write/readiness checks always use read(), which
+/// refuses an append-only negative cache entry until a full native read verifies it.
+pub fn read_for_list(path:&Path,root:&Path,thread:&str)->Vec<Value>{read_inner(path,root,thread,true)}
+fn read_inner(path:&Path,root:&Path,thread:&str,allow_quiet:bool)->Vec<Value>{
  let Ok(canonical)=path.canonicalize()else{return vec![]};let Ok(root)=root.canonicalize()else{return vec![]};if !canonical.starts_with(root)||canonical.extension().is_none_or(|x|x!="jsonl"){return vec![]}
  type Cache=std::collections::HashMap<(std::path::PathBuf,String),CachedQuestions>;
  static CACHE:std::sync::OnceLock<std::sync::Mutex<Cache>>=std::sync::OnceLock::new();
  let Ok(meta)=std::fs::metadata(&canonical)else{return vec![]};let Ok(modified)=meta.modified()else{return vec![]};let stamp=(meta.len(),modified);let created=meta.created().ok();let key=(canonical.clone(),thread.to_owned());
  let prior=CACHE.get_or_init(Default::default).lock().ok().and_then(|cache|cache.get(&key).cloned());
- if let Some(old)=prior.as_ref(){if old.stamp==stamp&&old.created==created{return old.rows.clone()}}
+ if let Some(old)=prior.as_ref(){if old.stamp==stamp&&old.created==created&&(!old.quiet||allow_quiet){return old.rows.clone()}}
  let Ok(mut file)=File::open(canonical)else{return vec![]};let mut first=String::new();if BufReader::new((&mut file).take(MAX_LINE as u64)).read_line(&mut first).is_err(){return vec![]}
  let Ok(header)=serde_json::from_str::<Value>(&first)else{return vec![]};if header["type"]!="session_meta"||header["payload"]["id"].as_str()!=Some(thread){return vec![]}
+ if let Some(next)=prior.as_ref().filter(|_|allow_quiet).and_then(|old|quiet_append(&mut file,old,stamp,created)){
+  if let Ok(mut cache)=CACHE.get_or_init(Default::default).lock(){cache.insert(key,next);}return vec![]
+ }
+ #[cfg(test)]FULL_SCANS.with(|n|n.set(n.get()+1));
  let len=stamp.0;let start=len.saturating_sub(WINDOW);if file.seek(SeekFrom::Start(start)).is_err(){return vec![]};let mut tail=Vec::new();if (&mut file).take(WINDOW).read_to_end(&mut tail).is_err(){return vec![]}
  // The first fragment may be the middle of any native JSON record.
  let skip=if start>0{tail.iter().position(|b|*b==b'\n').map(|i|i+1).unwrap_or(tail.len())}else{0};let aligned=start+skip as u64;let bytes=&tail[skip..];
@@ -47,7 +72,7 @@ pub fn read(path:&Path,root:&Path,thread:&str)->Vec<Value>{
  let mut rows=project_seeded(bytes,seed.as_ref().map(|(_,s)|s.as_str()).unwrap_or_default());
  let mut boundaries=seed.into_iter().collect::<Vec<_>>();let mut offset=aligned;for line in bytes.split_inclusive(|b|*b==b'\n'){if let Some(turn)=context(line){boundaries.push((offset,turn));}offset+=line.len()as u64;}
  for row in &mut rows{row["answerId"]=json!(answer_id(thread,row["requestId"].as_str().unwrap_or_default()));}
- if let Ok(mut cache)=CACHE.get_or_init(Default::default).lock(){if cache.len()>=64{cache.clear()}cache.insert(key,CachedQuestions{stamp,created,rows:rows.clone(),boundaries});}rows
+ if let Ok(mut cache)=CACHE.get_or_init(Default::default).lock(){if cache.len()>=64&&!cache.contains_key(&key){if let Some(evict)=cache.keys().next().cloned(){cache.remove(&evict);}}let anchor=tail[tail.len().saturating_sub(4096)..].to_vec();cache.insert(key,CachedQuestions{stamp,created,rows:rows.clone(),boundaries,anchor,complete:tail.last()==Some(&b'\n'),quiet:false});}rows
 }
 /// Negative evidence is only valid for a complete, stable suffix of the exact
 /// native session, with a recorded terminal event for the latest native turn.
@@ -142,6 +167,30 @@ fn project_seeded(bytes:&[u8],initial_turn:&str)->Vec<Value>{
   card["responseHashes"]=json!(complete);
  }
  cards.into_iter().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect()
+}
+#[cfg(test)]mod rc223_tests{
+ use super::*;use std::io::Write;
+ fn append(p:&Path,v:Value){let mut f=std::fs::OpenOptions::new().append(true).open(p).unwrap();writeln!(f,"{v}").unwrap();}
+ fn question()->Value{json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"new-card","arguments":json!({"questions":[{"title":"Approve?"}]}).to_string()}})}
+ #[test]fn quiet_appends_do_not_rescan_history_but_questions_and_real_answers_do(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("append.jsonl");std::fs::write(&p,format!("{}\n{}\n{}\n",json!({"type":"session_meta","payload":{"id":"exact"}}),json!({"type":"turn_context","payload":{"turn_id":"original"}}),json!({"type":"response_item","payload":{"type":"function_call_output","output":"x".repeat(1024*1024)}}))).unwrap();
+  assert!(read_for_list(&p,d.path(),"exact").is_empty());let before=FULL_SCANS.with(|n|n.get());
+  append(&p,json!({"type":"turn_context","payload":{"turn_id":"next"}}));append(&p,json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[]}}));
+  assert!(read_for_list(&p,d.path(),"exact").is_empty());assert_eq!(FULL_SCANS.with(|n|n.get()),before);
+  // A write-time readiness read cannot reuse the display-only negative proof.
+  assert!(read(&p,d.path(),"exact").is_empty());assert_eq!(FULL_SCANS.with(|n|n.get()),before+1);
+  append(&p,question());let pending=read_for_list(&p,d.path(),"exact");assert_eq!(pending[0]["turnId"],"next");assert_eq!(pending[0]["responseSent"],false);assert!(FULL_SCANS.with(|n|n.get())>before);
+  let id=pending[0]["questions"][0]["id"].as_str().unwrap();let answer=format!("<send_user_message_question_reply>{}</send_user_message_question_reply>",json!([{"questionItemId":id,"answer":"yes"}]));append(&p,json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":answer}]}}));
+  let done=read_for_list(&p,d.path(),"exact");assert_eq!(done[0]["responseSent"],true);assert!(done[0]["responseHash"].as_str().is_some());
+ }
+ #[test]fn partial_records_truncation_and_changed_append_anchor_fall_back_to_original_reader(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("changed.jsonl");let header=json!({"type":"session_meta","payload":{"id":"exact"}}).to_string();let q=question().to_string();let split=q.len()/2;
+  std::fs::write(&p,format!("{header}\n{}",&q[..split])).unwrap();assert!(read_for_list(&p,d.path(),"exact").is_empty());let before=FULL_SCANS.with(|n|n.get());
+  {let mut f=std::fs::OpenOptions::new().append(true).open(&p).unwrap();writeln!(f,"{}",&q[split..]).unwrap();}assert_eq!(read_for_list(&p,d.path(),"exact").len(),1);assert!(FULL_SCANS.with(|n|n.get())>before);
+  std::fs::write(&p,format!("{header}\n")).unwrap();assert!(read_for_list(&p,d.path(),"exact").is_empty());let before=FULL_SCANS.with(|n|n.get());
+  // Same file/created identity, but an overwrite changes the cached anchor.
+  std::fs::write(&p,format!("{header} \n{q}\n")).unwrap();assert_eq!(read_for_list(&p,d.path(),"exact").len(),1);assert!(FULL_SCANS.with(|n|n.get())>before);assert!(read_for_list(&p,d.path(),"foreign").is_empty());
+ }
 }
 #[cfg(test)]mod tests{
  use super::*;

@@ -1036,11 +1036,8 @@ pub(crate) fn notice_preflight(core:&RouterCore,key:&str,idle_only:bool)->Result
 }
 pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>{let c=client(core)?;let sid=c.ensure(core,&r.thread_id)?;pump(core.store.clone(),c,sid);Ok(())}
 pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.active.is_some())))).unwrap_or(false)}
-pub(crate) fn dispatch_queue(core: &RouterCore) {
-    let Ok(rows) = core.store.queued_watch_replies() else {
-        return;
-    };
-    for r in rows.into_iter().filter(|r| r.thread_id.starts_with(PREFIX)) {
+pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
+    for r in rows.iter().filter(|r| r.thread_id.starts_with(PREFIX)) {
         if let Ok(c) = client(core) {
             if let Ok(sid) = c.ensure(core, &r.thread_id) {
                 pump(core.store.clone(), c, sid);

@@ -767,11 +767,13 @@ impl CodexAdapter {
     /// Native async questions are omitted from thread/items/list by the current
     /// Desktop serializer. Read only their allowlisted public rollout records.
     pub fn async_answer_id(thread:&str,request:&str)->String{super::async_questions::answer_id(thread,request)}
-    pub fn read_async_owner_questions(&self,thread:&str,path:Option<&str>)->Vec<Value>{
+    pub fn read_async_owner_questions(&self,thread:&str,path:Option<&str>)->Vec<Value>{self.read_async_owner_questions_inner(thread,path,false)}
+    pub fn read_async_owner_questions_for_list(&self,thread:&str,path:Option<&str>)->Vec<Value>{self.read_async_owner_questions_inner(thread,path,true)}
+    fn read_async_owner_questions_inner(&self,thread:&str,path:Option<&str>,list:bool)->Vec<Value>{
       if self.guard.is_some()||thread.is_empty()||thread.len()>256{return vec![]}
       let Some(path)=path else{return vec![]};
       let root=std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).or_else(||std::env::var_os("USERPROFILE").map(|p|std::path::PathBuf::from(p).join(".codex")));
-      root.map(|r|super::async_questions::read(std::path::Path::new(path),&r.join("sessions"),thread)).unwrap_or_default()
+      root.map(|r|if list{super::async_questions::read_for_list(std::path::Path::new(path),&r.join("sessions"),thread)}else{super::async_questions::read(std::path::Path::new(path),&r.join("sessions"),thread)}).unwrap_or_default()
     }
     pub fn unobserved_reply_evidence(&self,thread:&str,cwd:&str,path:Option<&str>,latest:&str,created:i64,reply_id:&str,original:&str,replacement:&str)->Result<Value,String>{
       if self.guard.is_some()||uuid::Uuid::parse_str(thread).is_err(){return Err("REPLY_RECOVERY_HISTORY_UNVERIFIED".into())}
