@@ -463,6 +463,9 @@ else if(q.method==='thread/turns/list')result={data:[{id:s.turn,status:s.status,
   let queued_id=Uuid::new_v4().to_string();let input=json!({"action":"SEND","threadId":thread,"generation":1,"expectedTurnId":"new-turn","mode":"QUEUE","queueRequested":true,"text":"isolated CLI fallback"});
   let queued=crate::conversation_control::command(&core,&queued_id,input.clone()).unwrap();assert_eq!(queued["status"],"QUEUED");assert_eq!(crate::conversation_control::command(&core,&queued_id,input).unwrap(),queued);
   let receipt=crate::conversation_control::command(&core,"read-only",json!({"action":"RECEIPT","threadId":thread,"replyId":queued_id})).unwrap();assert_eq!(receipt["status"],"QUEUED");assert!(receipt.get("text").is_none());
+  let fallback_id=Uuid::new_v4().to_string();let mut fallback=json!({"action":"SEND_FALLBACK","threadId":thread,"text":"isolated automatic context report","queueRequested":true,"priorMcp":{"phase":"READ_ONLY_FAILED","prepareAttempts":0,"executeAttempts":0,"actionId":null}});
+  let accepted=crate::conversation_control::command(&core,&fallback_id,fallback.clone()).unwrap();assert_eq!(accepted["status"],"QUEUED");assert_eq!(crate::conversation_control::command(&core,&fallback_id,fallback.clone()).unwrap()["delivery"],accepted["delivery"]);
+  fallback["text"]=json!("different bytes");assert!(crate::conversation_control::command(&core,&fallback_id,fallback).is_err());
   assert_eq!(serde_json::from_str::<Vec<String>>(&std::fs::read_to_string(&calls).unwrap()).unwrap().len(),2,"busy queue did not start another turn");core.shutdown_owned_adapter();
  }
  #[test]fn effort_validation_requires_exact_model_and_never_picks_catalog_default(){

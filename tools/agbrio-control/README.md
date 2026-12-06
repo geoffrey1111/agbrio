@@ -1,5 +1,28 @@
 # Agbrio local control
 
+## MCP read failure: local delivery fallback (rc.219)
+
+At the FIRST read_chat HTTP/-32603 failure before prepare/execute, an executor
+with already-authorized local shell access must run:
+
+```powershell
+pwsh -NoProfile -File "D:/apps/AI Work Router/app-control/control.ps1" -Command DeliveryHelp
+```
+
+The help works without a running Host and prints the exact JSON request schema.
+Use SendConversationFallback with one saved RequestId and a UTF-8 ChangeJsonFile.
+It requires explicit queueRequested=true and priorMcp READ_ONLY_FAILED,
+prepareAttempts=0, executeAttempts=0, actionId=null. It reads the recipient locally,
+queues the authorized text once, and returns the receipt or an explicit blocked
+result. It never steers, calls ChatGPT MCP, clears UNKNOWN or retries a write.
+Any prior prepare/execute/actionId means inspect that ORIGINAL action/receipt,
+not a new fallback. No local shell authority means report BLOCKED_MCP_DELIVERY
+with recipient/error; do not silently stop at NOT_SENT. Existing connector tool
+instructions may be cached; refresh them or give the executor this installed
+CLI help command explicitly. Host cannot intercept an HTTP failure that never
+reaches it. This is prompt-guided fallback, not guaranteed invisible failover.
+
+
 Use this CLI first for operations on the owner's computer. Use MCP capability discovery first for a delegated assistant; MCP management reads never grant local owner writes.
 
 In the desktop sidebar, open **MCP & CLI** below **Settings**. Copy the setup prompt for an assistant or the PowerShell command for the CLI installed on this computer.
@@ -10,7 +33,14 @@ The executable must implement application control API1. Older installations rema
 
 ### Install a prepared local update when ready
 
-The maintainer prepares a signed installer and a version-pinned PowerShell 7 wrapper; run that command when a Host restart is suitable. The wrapper invokes `update-local.ps1` with the exact installer path, installer SHA256, target version, bundled native SHA256 and installed executable path. It verifies before exiting the exact current instance through this CLI, waits for transport shutdown, backs up the installation and local profile, installs into the same folder, verifies the installed binary and starts the new Host. A checksum mismatch, newer installed version or uncertain shutdown stops the operation. It never force-kills agents or replays tasks. The backup and receipt stay under the D storage root's `updates/backups/`. `-ValidateOnly` validates paths and the package without stopping or installing.
+The maintainer prepares a signed installer and version-pinned PowerShell 7
+wrapper. The current owner-selected direct updater verifies exact package/native
+bytes and installed Host identity, closes that Host, installs, makes one Start
+request and reconciles readiness. It does not wait for idle, create backups,
+snapshot tasks, roll back or resume tasks. Explicit manual Force may close only
+the verified installed Host PID if its old busy guard refuses; never another app
+or process tree. ValidateOnly verifies without stopping or installing. Public
+publishing is separately authorized.
 
 Replace one management area's manager from PowerShell on the computer running Agbrio:
 

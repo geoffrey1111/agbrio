@@ -1,3 +1,51 @@
+# rc.219 follow-up: read failure must lead to a visible delivery decision
+
+Main at 2026-12-06T05:34:32.517Z failed agbrio_read_chat with a transport send
+error: HTTP request failed while sending to
+https://chatgpt.com/backend-api/ps/mcp. No HTTP status, TLS/DNS/socket subcause or
+Agbrio RPC result is present in that original error. Earlier -32603 was an RPC
+internal error; both concern the connector chain, but their exact underlying
+cause cannot be equated from these records. The reported three messages had no
+prepare/execute attempt; they are not replayed by maintenance.
+
+rc.218 exposed primitives, but did not put a failure protocol in the read_chat
+tool description, server instructions or installed CLI README. Its CLI also
+masked REPLY_/FALLBACK_ errors as APP_CONTROL_UNREACHABLE. rc.219 fixes these gaps.
+
+The supported response is prompt-guided: read_chat description, MCP initialize
+instructions, copied assistant setup/takeover prompts, installed README, local
+Capabilities and offline DeliveryHelp all give the same next step. A network
+failure before reaching Agbrio cannot be intercepted by Host; cached old tool
+instructions require refresh or the explicit help command. No guarantee that an
+external AI will automatically call a local shell it does not possess is made.
+
+SendConversationFallback takes the authorized text, full target ID, explicit
+queue consent and exact zero-write priorMcp facts. It reads fresh context and
+queues once with one saved RequestId. It refuses any prior prepare/execute/action,
+never clears UNKNOWN, never steers, and returns an actionable blocked result if
+local reads/sends fail. Repeating the same ID reads its original receipt, and
+changed text is rejected. No hidden background job, network watcher or polling.
+
+```powershell
+pwsh -NoProfile -File "D:/apps/AI Work Router/app-control/control.ps1" -Command DeliveryHelp
+pwsh -NoProfile -File "D:/apps/AI Work Router/app-control/control.ps1" -Command SendConversationFallback -ChangeJsonFile "<authorized-report.json>" -RequestId "<saved-original-guid>"
+```
+
+```json
+{"threadId":"<full native ID>","text":"<authorized message>","queueRequested":true,"priorMcp":{"phase":"READ_ONLY_FAILED","prepareAttempts":0,"executeAttempts":0,"actionId":null}}
+```
+
+No authorized local shell / fallback failure: report BLOCKED_MCP_DELIVERY with
+recipient, error, original request/action IDs and actual delivery state. Do not
+stop silently at NOT_SENT and do not infer non-delivery from a transport error.
+
+Validation: 10 isolated native regressions, 20 assistant-instruction tests and
+the offline CLI payload/error-code workflow passed. Real business messages were
+not used as fixtures. Knowledge: Level 1 reuses METHOD-VALIDATION-002 only to
+separate connector failure from Host behavior; no new cross-project capture.
+
+---
+
 # MCP connector outage and local fallback (rc.218)
 
 ## Observed incident, 2026-12-06

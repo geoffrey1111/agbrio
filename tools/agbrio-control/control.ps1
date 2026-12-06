@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -27,6 +27,11 @@ param(
  [guid]$RequestId=[guid]::NewGuid()
 )
 $ErrorActionPreference='Stop'
+if($Command -eq 'DeliveryHelp'){
+ @{schemaVersion=1;command='SendConversationFallback';cliPath=$PSCommandPath;requestId='Save one stable GUID before calling';input=@{threadId='<full native ID>';text='<authorized message>';queueRequested=$true;priorMcp=@{phase='READ_ONLY_FAILED';prepareAttempts=0;executeAttempts=0;actionId=$null}};usage='pwsh -NoProfile -File <cliPath> -Command SendConversationFallback -ChangeJsonFile <utf8.json> -RequestId <stable-guid>';authority='AUTHORIZED_LOCAL_SHELL_ONLY_NOT_REMOTE_MCP';forbidden='Any MCP prepare/execute attempt or actionId: reconcile original receipt instead';failure='Report BLOCKED with errorCode and replyId; do not silently finish at NOT_SENT';network='Does not call ChatGPT MCP gateway or restart any provider'}|ConvertTo-Json -Depth 6
+ return
+}
+
 if($ChangeJsonFile){if($ChangeJson){throw 'Choose ChangeJson or ChangeJsonFile'};$ChangeJson=Get-Content -LiteralPath $ChangeJsonFile -Raw -Encoding utf8}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($sid))).ToLowerInvariant()
@@ -143,8 +148,14 @@ try {
  $result=switch($Command){
   'Status' {Invoke-Control 'STATUS' $ExpectedInstance $RequestId}
   'ReadConversation' {if(!$SessionId){throw 'Full native SessionId required'};$ChangeJson=@{action='READ';threadId=$SessionId;compact=[bool]$Compact}|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'SendConversationFallback' {
+   if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'FALLBACK_ORIGINAL_REQUEST_ID_REQUIRED'}
+   if(!$ChangeJson){throw 'FALLBACK_INPUT_REQUIRED_USE_DELIVERY_HELP'}
+   $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='SEND_FALLBACK';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
   'SendConversation' {
-   if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'Original stable RequestId required; never retry an uncertain delivery'}
+   if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'REPLY_ORIGINAL_REQUEST_ID_REQUIRED'}
    if(!$ChangeJson){throw 'Exact threadId/generation/mode/text required'}
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='SEND';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
@@ -233,7 +244,7 @@ try {
  $result | ConvertTo-Json -Depth 30 -Compress
 } catch {
  $code=$_.Exception.Message
- if($code -notmatch '^(APP_|PUBLISHED_BOARD_|MANAGEMENT_|CONVERSATION_CREATION_|ANTIGRAVITY_|PATROL_)[A-Z_]+$'){$code='APP_CONTROL_UNREACHABLE'}
- @{errorCode=$code;state='UNCONFIRMED';automaticWriteRetry=$false} | ConvertTo-Json -Compress
+ if($code -notmatch '^(APP_|PUBLISHED_BOARD_|MANAGEMENT_|CONVERSATION_CREATION_|CONVERSATION_COMMAND_|ANTIGRAVITY_|PATROL_|REPLY_|FALLBACK_|WATCH_|CLAUDE_)[A-Z_]+$'){$code='APP_CONTROL_UNREACHABLE'}
+ @{errorCode=$code;state='UNCONFIRMED';automaticWriteRetry=$false;requestId=$RequestId.ToString();requiredNextAction='REPORT_BLOCKED_AND_RECONCILE_ORIGINAL_REQUEST_NO_RESEND'} | ConvertTo-Json -Compress
  exit 1
 }
