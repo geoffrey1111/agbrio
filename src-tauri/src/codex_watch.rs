@@ -176,7 +176,8 @@ pub(crate) fn candidates(core:&RouterCore)->Result<ExistingCodexThreadCatalog,St
  for s in claude.sessions {
    let Some((label,recency_at))=claude_candidate_display(&s,&desktop,at)else{continue};
    let key=format!("{}{}",router_core::store::claude_manual::PREFIX,s.session_id);
-   if core.store.codex_chat_context(&key).is_ok_and(|w|w.generation<0){continue;}
+   // A short-lived child pane is not a reason to hide a Desktop-promoted chat.
+   if core.store.codex_chat_context(&key).is_ok_and(|w|w.generation<0)&&!crate::claude_task_tree::lineage_detached(&s.session_id,&s.cwd){continue;}
    catalog.threads.push(ExistingCodexThreadCandidate{id:key,label,preview:Some("Claude Code".into()),updated_at:None,project_provenance:Some(s.cwd),recency_at,project_id:None,project_label:None,project_status:"PROJECTLESS".into()});
  }
  catalog.complete &= claude.complete;

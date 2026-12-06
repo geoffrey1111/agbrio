@@ -7,7 +7,7 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, fs::File, io::
 #[serde(rename_all="camelCase")]
 struct Spawn { session_id: String }
 #[derive(Default, Clone)]
-struct Meta { local:String, native:String, cwd:String, title:String, parent:Option<Spawn>, archived:bool, incomplete:bool }
+struct Meta { local:String, native:String, cwd:String, title:String, parent:Option<Spawn>, archived:bool, incomplete:bool, detached:bool, detachment_seen:bool, spawn_seen:bool }
 impl<'de> Visitor<'de> for &mut Meta {
     type Value=();
     fn expecting(&self,f:&mut std::fmt::Formatter)->std::fmt::Result{f.write_str("whitelisted task relationship metadata")}
@@ -17,7 +17,8 @@ impl<'de> Visitor<'de> for &mut Meta {
                 "sessionId"=>self.local=map.next_value()?, "cliSessionId"=>self.native=map.next_value()?,
                 "cwd"=>self.cwd=map.next_value()?, "title"=>self.title=map.next_value::<Option<String>>()?.unwrap_or_default(),
                 "isArchived"=>self.archived=map.next_value::<Option<bool>>()?.unwrap_or(false),
-                "spawnedFrom"=>{self.parent=map.next_value()?;return Err(de::Error::custom("RELATION_COMPLETE"));},
+                "lineageDetached"=>{self.detached=map.next_value::<Option<bool>>()?.unwrap_or(false);self.detachment_seen=true;if self.spawn_seen{return Err(de::Error::custom("RELATION_COMPLETE"));}},
+                "spawnedFrom"=>{self.parent=map.next_value()?;self.spawn_seen=true;if self.detachment_seen{return Err(de::Error::custom("RELATION_COMPLETE"));}},
                 // Payload values before spawnedFrom are streamed past, never retained.
                 "messages"|"transcript"|"spawnSeed"=>return Err(de::Error::custom("RELATION_ENDED")),
                 _=>{map.next_value::<de::IgnoredAny>()?;}
@@ -50,14 +51,14 @@ fn collect(roots:&[PathBuf])->Vec<(PathBuf,Meta)>{
     }).collect()
 }
 fn build(rows:&[(PathBuf,Meta)],sid:&str,cwd:&str,mut status:impl FnMut(&Meta)->(String,i64))->TaskTree {
-    let mut tree=TaskTree::default();let mut unique=HashMap::<String,(String,String,Option<String>)>::new();
+    let mut tree=TaskTree::default();let mut unique=HashMap::<String,(String,String,Option<String>,bool)>::new();
     let mut conflicts=HashSet::new();
-    for (_,m) in rows {let sig=(m.native.clone(),m.cwd.clone(),m.parent.as_ref().map(|p|p.session_id.clone()));if let Some(old)=unique.insert(m.local.clone(),sig.clone()){if old!=sig{conflicts.insert(m.local.clone());}}}
+    for (_,m) in rows {let sig=(m.native.clone(),m.cwd.clone(),m.parent.as_ref().map(|p|p.session_id.clone()),m.detached);if let Some(old)=unique.insert(m.local.clone(),sig.clone()){if old!=sig{conflicts.insert(m.local.clone());}}}
     let Some((_,root))=rows.iter().find(|(_,m)|m.native==sid&&router_core::claude_code::same_root(&m.cwd,cwd)&&!conflicts.contains(&m.local))else{tree.limited=true;return tree};
     tree.limited=root.incomplete;
     let mut queue=vec![(root.local.clone(),sid.to_owned(),0usize)];let mut seen=HashSet::from([root.local.clone()]);let mut native_seen=HashSet::from([sid.to_owned()]);
     while let Some((local,parent,depth))=queue.pop(){
-        for (_,m) in rows.iter().filter(|(_,m)|m.parent.as_ref().is_some_and(|p|p.session_id==local)) {
+        for (_,m) in rows.iter().filter(|(_,m)|!m.detached&&m.parent.as_ref().is_some_and(|p|p.session_id==local)) {
             if conflicts.contains(&m.local){tree.limited=true;tree.unknown+=1;continue;}
             if seen.contains(&m.local){continue;}
             if depth>=8||tree.nodes.len()>=64{tree.limited=true;continue;}
@@ -76,14 +77,23 @@ fn build(rows:&[(PathBuf,Meta)],sid:&str,cwd:&str,mut status:impl FnMut(&Meta)->
     let mut ordered=Vec::new();append(sid,&tree.nodes,&mut ordered);tree.nodes=ordered;tree
 }
 type StatusCache=HashMap<PathBuf,((u64,SystemTime),Option<crate::claude_transcript::Status>)>;
-pub(crate) fn read(core:&crate::host_application::RouterCore,sid:&str,cwd:&str)->TaskTree {
+fn metadata_rows()->Option<Vec<(PathBuf,Meta)>> {
     #[cfg(test)] let rows=collect(&crate::claude_code_desktop::TEST_ROOTS.lock().map(|r|r.clone()).unwrap_or_default());
     #[cfg(not(test))] let rows={
         static CACHE:OnceLock<Mutex<Option<(Instant,Vec<(PathBuf,Meta)>)>>>=OnceLock::new();
-        let Ok(mut cache)=CACHE.get_or_init(||Mutex::new(None)).lock()else{return TaskTree{limited:true,..Default::default()}};
+        let mut cache=CACHE.get_or_init(||Mutex::new(None)).lock().ok()?;
         if cache.as_ref().is_none_or(|(at,_)|at.elapsed()>Duration::from_secs(5)){*cache=Some((Instant::now(),collect(&crate::claude_code_desktop::data_roots())));}
         cache.as_ref().unwrap().1.clone()
     };
+    Some(rows)
+}
+fn detached_in(rows:&[(PathBuf,Meta)],sid:&str,cwd:&str)->bool{
+ let matches:Vec<_>=rows.iter().filter(|(_,m)|m.native==sid&&router_core::claude_code::same_root(&m.cwd,cwd)).collect();
+ !matches.is_empty()&&matches.iter().all(|(_,m)|m.detached&&!m.incomplete)
+}
+pub(crate) fn lineage_detached(sid:&str,cwd:&str)->bool{metadata_rows().is_some_and(|rows|detached_in(&rows,sid,cwd))}
+pub(crate) fn read(core:&crate::host_application::RouterCore,sid:&str,cwd:&str)->TaskTree {
+    let Some(rows)=metadata_rows()else{return TaskTree{limited:true,..Default::default()}};
     static STATUSES:OnceLock<Mutex<StatusCache>>=OnceLock::new();
     build(&rows,sid,cwd,|m|{
         let read=||->Option<crate::claude_transcript::Status>{
@@ -115,7 +125,27 @@ pub(crate) fn read(core:&crate::host_application::RouterCore,sid:&str,cwd:&str)-
     }
     #[test] fn relation_reader_retains_only_whitelisted_fields(){
         let text=r#"{"sessionId":"local_a","cliSessionId":"00000000-0000-4000-8000-000000000001","cwd":"fixture","remoteMcpServersConfig":{"secret":"not retained"},"completedTurns":[],"spawnedFrom":{"sessionId":"local_p","taskId":"x"},"messages":["do not consume"]}"#;
-        let mut m=Meta::default();let mut d=serde_json::Deserializer::from_str(text);let error=d.deserialize_map(&mut m).unwrap_err();assert_eq!(m.parent.unwrap().session_id,"local_p");assert!(error.to_string().contains("RELATION_COMPLETE"));
+        let mut m=Meta::default();let mut d=serde_json::Deserializer::from_str(text);let error=d.deserialize_map(&mut m).unwrap_err();assert_eq!(m.parent.unwrap().session_id,"local_p");assert!(error.to_string().contains("RELATION_ENDED"));
+    }
+    #[test] fn detached_native_lineage_is_independent_but_keeps_its_own_children(){
+        let mut rows=vec![meta("root","r",None),meta("child","c",Some("root")),meta("grand","g",Some("child"))];rows[1].1.detached=true;
+        let old=build(&rows,"r",&rows[0].1.cwd,|_|panic!("detached child must not be observed under old parent"));assert!(old.nodes.is_empty());assert_eq!(old.running,0);
+        let own=build(&rows,"c",&rows[1].1.cwd,|_|("RUNNING".into(),1));assert_eq!(own.nodes.len(),1);assert_eq!(own.nodes[0].session_id,"g");assert!(detached_in(&rows,"c",&rows[1].1.cwd));assert!(!detached_in(&rows,"r",&rows[0].1.cwd));
+        let mut stale=rows[1].clone();stale.1.detached=false;rows.push(stale);assert!(!detached_in(&rows,"c",&rows[1].1.cwd),"conflicting native metadata is not guessed");
+    }
+    #[test] fn detachment_flag_can_precede_or_follow_spawn_without_reading_payload(){
+        for fields in [r#""lineageDetached":true,"spawnedFrom":{"sessionId":"local_p"}"#,r#""spawnedFrom":{"sessionId":"local_p"},"lineageDetached":true"#]{
+            let text=format!(r#"{{"sessionId":"local_a","cliSessionId":"00000000-0000-4000-8000-000000000001","cwd":"fixture",{fields},"spawnSeed":INVALID_PRIVATE_PAYLOAD"#);
+            let mut m=Meta::default();let mut parser=serde_json::Deserializer::from_str(&text);let error=parser.deserialize_map(&mut m).unwrap_err();assert!(m.detached);assert_eq!(m.parent.unwrap().session_id,"local_p");assert!(error.to_string().contains("RELATION_COMPLETE"));
+        }
+    }
+    #[test] #[ignore="explicit exact owner-native metadata read; no model/plugin/store writes"]
+    fn real_detached_owner_identity_is_not_a_child_and_remains_catalogued(){
+        let sid=std::env::var("AGBRIO_DETACHED_SESSION").expect("exact native session");let rows=collect(&crate::claude_code_desktop::data_roots());
+        let cwd=rows.iter().find(|(_,m)|m.native==sid).expect("native metadata").1.cwd.clone();assert!(detached_in(&rows,&sid,&cwd));
+        for (_,m) in &rows{if m.native==sid{let parent=m.parent.as_ref().expect("historical lineage retained");let root=rows.iter().find(|(_,r)|r.local==parent.session_id).expect("original parent");let tree=build(&rows,&root.1.native,&root.1.cwd,|_|("UNKNOWN".into(),0));assert!(!tree.nodes.iter().any(|n|n.session_id==sid));}}
+        assert!(crate::claude_code_desktop::sessions_at(&crate::claude_code_desktop::data_roots()).iter().any(|s|s.session_id==sid&&!s.archived));
+        println!("DETACHED_NATIVE_IDENTITY_PARENT_EXCLUSION_AND_CATALOG_PASS");
     }
     #[test] #[ignore="explicit owner-native read-only acceptance; no model, plugin or store calls"]
     fn real_owner_task_tree_read_only(){
