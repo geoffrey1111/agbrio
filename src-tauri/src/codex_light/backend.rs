@@ -39,6 +39,8 @@ pub(super) struct Backend {
     next_id: AtomicU64,
     pins: Arc<Mutex<HashMap<String, Pin>>>,
     last_used: Mutex<Instant>,
+    mcp_refresh: Mutex<HashMap<String,Value>>,
+    mcp_refresh_gate: tokio::sync::Mutex<()>,
     in_flight: AtomicU64,
     dead: Arc<AtomicBool>,
 }
@@ -59,6 +61,8 @@ impl Backend {
             next_id: AtomicU64::new(1),
             pins: Arc::default(),
             last_used: Mutex::new(Instant::now()),
+            mcp_refresh: Mutex::default(),
+            mcp_refresh_gate: tokio::sync::Mutex::new(()),
             in_flight: AtomicU64::new(0),
             dead: Arc::default(),
         });
@@ -133,6 +137,7 @@ impl Backend {
             }
             "thread/closed" => {
                 pins.remove(thread);
+                self.mcp_refresh.lock().unwrap().remove(thread);
             }
             _ => {}
         }
@@ -156,7 +161,41 @@ impl Backend {
         writeln!(stdin, "{message}").is_ok() && stdin.flush().is_ok()
     }
 
+    pub fn queue_mcp_refresh(&self,thread:&str)->Value{
+        let status=json!({"state":"QUEUED_NEXT_TURN","threadId":thread,"originalBackend":true,"nativeSendPerformed":false,"descriptionVerified":false});
+        self.mcp_refresh.lock().unwrap().insert(thread.into(),status.clone());status
+    }
+    pub fn mcp_refresh_status(&self,thread:&str)->Value{self.mcp_refresh.lock().unwrap().get(thread).cloned().unwrap_or_else(||json!({"state":"NEXT_LOCAL_TURN","threadId":thread,"originalBackend":true,"descriptionVerified":false,"nativeSendPerformed":false}))}
     pub async fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, BackendLost> {
+        let thread=params["threadId"].as_str().unwrap_or_default();
+        if method=="turn/start"&&!thread.is_empty(){
+            // No active-turn injection or auxiliary app-server: this is the exact
+            // existing connection, immediately before its already-authorized turn.
+            let _gate=self.mcp_refresh_gate.lock().await;
+            let needed=self.mcp_refresh.lock().unwrap().get(thread).is_none_or(|s|s["state"]=="QUEUED_NEXT_TURN");
+            if needed{
+                let reload=self.call_raw("app/installed",json!({"threadId":thread,"forceRefresh":true}),Duration::from_secs(10)).await;
+                let state=match reload{Ok(ref v)if v.get("error").is_none()=>"RELOAD_ACCEPTED",_=>"REFRESH_UNCONFIRMED"};
+                self.mcp_refresh.lock().unwrap().insert(thread.into(),json!({"state":state,"threadId":thread,"originalBackend":true,"descriptionVerified":false,"nativeSendPerformed":false}));
+            }
+        }
+        let reply=self.call_raw(method,params.clone(),timeout).await;
+        if method=="turn/start"&&!thread.is_empty()&&reply.as_ref().is_ok_and(|v|v.get("error").is_none()){
+            let accepted=self.mcp_refresh.lock().unwrap().get(thread).is_some_and(|s|s["state"]=="RELOAD_ACCEPTED");
+            if accepted{
+                let catalog=self.call_raw("mcpServerStatus/list",json!({"threadId":thread,"detail":"toolsAndAuthOnly","limit":100}),Duration::from_secs(5)).await;
+                let verified=catalog.as_ref().is_ok_and(|v|v.get("error").is_none()&&super::mcp_refresh::fallback_description_present(v));
+                let state=if verified{"DESCRIPTION_VERIFIED"}else{"RELOADED_DESCRIPTION_NOT_CONFIRMED"};
+                let mut statuses=self.mcp_refresh.lock().unwrap();
+                // A request made after turn/start belongs to the next boundary.
+                if statuses.get(thread).is_some_and(|s|s["state"]=="RELOAD_ACCEPTED"){
+                    statuses.insert(thread.into(),json!({"state":state,"threadId":thread,"originalBackend":true,"descriptionVerified":verified,"nativeSendPerformed":false}));
+                }
+            }
+        }
+        reply
+    }
+    async fn call_raw(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, BackendLost> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, sender);
@@ -205,6 +244,7 @@ impl Backend {
 
     pub fn unpin(&self, thread: &str) {
         self.pins.lock().unwrap().remove(thread);
+        self.mcp_refresh.lock().unwrap().remove(thread);
     }
 
     pub fn is_pinned(&self, thread: &str) -> bool {
@@ -228,6 +268,7 @@ impl Backend {
             .collect();
         for thread in &finished {
             pins.remove(thread);
+            self.mcp_refresh.lock().unwrap().remove(thread);
         }
         finished
     }

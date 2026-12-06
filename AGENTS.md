@@ -1,3 +1,12 @@
+# Owner authorization 2026-12-06: rc.222 tunnel and MCP metadata repair
+
+Code and signed package only: do not install, restart any Host/provider or change
+Windows service settings. Tunnel recovery must never stop a running service.
+Refresh hosted Apps metadata on the exact original backend at an authorized
+turn boundary; never open a replacement backend or replay a business message.
+Keep the signed rc.221 installer/source for explicit owner rollback. No public
+release is authorized by this repair task. Owner chooses installation time.
+
 # Owner decision 2026-12-06: free hosted access
 
 Hosted connections use the author's server for free, with no activation code,

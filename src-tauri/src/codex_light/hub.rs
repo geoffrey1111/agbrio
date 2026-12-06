@@ -906,6 +906,12 @@ impl Hub {
                 "userAgent":concat!("agbrio-light/", env!("CARGO_PKG_VERSION")),
                 "codexHome":self.config.codex_home,"platformFamily":"windows","platformOs":"windows"
             }})),
+            "agbrio/mcpTools/refresh" | "agbrio/mcpTools/status" => {
+                match self.pinned_backend(&thread).await{
+                    Some(backend)=>Some(json!({"id":id,"result":if method=="agbrio/mcpTools/refresh"{backend.queue_mcp_refresh(&thread)}else{backend.mcp_refresh_status(&thread)}})),
+                    None=>Some(json!({"id":id,"result":{"state":"OWNER_NOT_AVAILABLE","threadId":thread,"descriptionVerified":false,"nativeSendPerformed":false,"reason":"No reload sent to a different or newly created backend; automatic refresh applies when this thread next runs on the local backend."}}))
+                }
+            },
             m if is_thread_read(m) => Some(self.thread_read(&id, m, &params).await),
             m if catalog_ttl(m).is_some() => Some(self.catalog_read(&id, m, &params).await),
             "thread/goal/set" | "thread/goal/clear" => Some(rpc_error(&id, -32601, "CODEX_LIGHT_GOAL_WRITE_UNSUPPORTED")),

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('DeliveryHelp','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -148,6 +148,16 @@ try {
  $result=switch($Command){
   'Status' {Invoke-Control 'STATUS' $ExpectedInstance $RequestId}
   'ReadConversation' {if(!$SessionId){throw 'Full native SessionId required'};$ChangeJson=@{action='READ';threadId=$SessionId;compact=[bool]$Compact}|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'RefreshCodexMcpTools' {
+   if(!$SessionId){throw 'Full native Codex SessionId required'}
+   $ChangeJson=@{action='MCP_TOOLS';threadId=$SessionId;statusOnly=$false}|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'CodexMcpToolsStatus' {
+   if(!$SessionId){throw 'Full native Codex SessionId required'}
+   $ChangeJson=@{action='MCP_TOOLS';threadId=$SessionId;statusOnly=$true}|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
   'SendConversationFallback' {
    if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'FALLBACK_ORIGINAL_REQUEST_ID_REQUIRED'}
    if(!$ChangeJson){throw 'FALLBACK_INPUT_REQUIRED_USE_DELIVERY_HELP'}

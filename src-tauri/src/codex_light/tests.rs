@@ -22,11 +22,14 @@ const THREAD: &str = "11111111-1111-4111-8111-111111111111";
 
 /// Answers like Codex for the few methods the routing needs, and logs every call.
 const BACKEND_SCRIPT: &str = r#"
-const fs=require('fs');const log=process.argv[2];const rollout=process.argv[3];const cwd=fs.existsSync(rollout+'.cwd')?fs.readFileSync(rollout+'.cwd','utf8'):'C:/project';let reads=0;const loaded=new Set(['new-thread']);
+const fs=require('fs');const log=process.argv[2];const rollout=process.argv[3];const cwd=fs.existsSync(rollout+'.cwd')?fs.readFileSync(rollout+'.cwd','utf8'):'C:/project';let reads=0,mcpFresh=false;const loaded=new Set(['new-thread']);
 require('readline').createInterface({input:process.stdin}).on('line',line=>{
- const m=JSON.parse(line);if(m.id===9&&m.result){fs.appendFileSync(log,'answer:'+m.result.decision+'\n');return process.stdout.write(JSON.stringify({method:'serverRequest/resolved',params:{threadId:'asks',requestId:9}})+'\n');}if(m.id===undefined)return;fs.appendFileSync(log,m.method+'\n');
+ const m=JSON.parse(line);if(m.id===9&&m.result){fs.appendFileSync(log,'answer:'+m.result.decision+'\n');return process.stdout.write(JSON.stringify({method:'serverRequest/resolved',params:{threadId:'asks',requestId:9}})+'\n');}if(m.id===undefined)return;fs.appendFileSync(log,m.method+'\n');fs.appendFileSync(log+'.requests',JSON.stringify(m)+'\n');
  const reply=result=>process.stdout.write(JSON.stringify({id:m.id,result})+'\n');
  if(m.method==='initialize')return reply({});
+ if(m.method==='app/installed'){if(fs.existsSync(rollout+'.fail-reload'))return process.stdout.write(JSON.stringify({id:m.id,error:{code:-32603,message:'fixture reload failed'}})+'\n');mcpFresh=true;return reply({});}
+ if(m.method==='mcpServerStatus/list')return reply({data:[{name:'codex_apps',tools:{agbrio_cloud_agbrio_read_chat:{description:mcpFresh?'Use DeliveryHelp then SendConversationFallback only before any prepare/execute':'old catalog'}}}],nextCursor:null});
+
  if(m.method==='turn/start'&&m.params.threadId==='lost')return process.exit(1);
  if(m.method==='thread/read'&&m.params.threadId==='materializing'&&reads++<2)return process.stdout.write(JSON.stringify({id:m.id,error:{code:-32603,message:'failed to read thread: thread-store internal error: failed to read session metadata x: rollout at x is empty'}})+'\n');
  if(m.method==='thread/read'&&m.params.threadId==='never-written')return process.stdout.write(JSON.stringify({id:m.id,error:{code:-32603,message:'failed to read thread: rollout at x is empty'}})+'\n');
@@ -663,3 +666,20 @@ async fn a_lost_terminal_snapshot_recovers_in_the_same_host_without_restarting_t
     assert_eq!(t.backend_calls("initialize"),1);
     assert!(t.pipe_log.lock().unwrap().iter().all(|m|!m["method"].as_str().unwrap_or_default().starts_with("thread-follower-")));
 }
+
+#[tokio::test]
+async fn rc222_mcp_refresh_waits_for_original_boundary_and_never_injects_a_message(){
+ let t=harness(DesktopScript::default(),validated_versions()).await;
+ t.call("thread/resume",json!({"threadId":THREAD})).await.unwrap();
+ let queued=t.call("agbrio/mcpTools/refresh",json!({"threadId":THREAD})).await.unwrap();assert_eq!(queued["result"]["state"],"QUEUED_NEXT_TURN");assert_eq!(t.backend_calls("app/installed"),0);assert_eq!(t.backend_calls("turn/start"),0);
+ let message=json!({"threadId":THREAD,"input":[{"type":"text","text":"original authorized fixture bytes"}]});
+ t.call("turn/start",message.clone()).await.unwrap();
+ let state=t.call("agbrio/mcpTools/status",json!({"threadId":THREAD})).await.unwrap();assert_eq!(state["result"]["state"],"DESCRIPTION_VERIFIED");assert_eq!(state["result"]["descriptionVerified"],true);
+ assert_eq!(t.backend_calls("thread/resume"),1);assert_eq!(t.backend_calls("turn/start"),1);assert_eq!(t.backend_calls("turn/steer"),0);assert_eq!(t.backend_calls("turn/interrupt"),0);
+ let calls=std::fs::read_to_string(format!("{}.requests",t.backend_log.display())).unwrap();
+ let rows:Vec<Value>=calls.lines().map(|l|serde_json::from_str(l).unwrap()).collect();let reload=rows.iter().position(|r|r["method"]=="app/installed").unwrap();let turn=rows.iter().position(|r|r["method"]=="turn/start").unwrap();assert!(reload<turn);assert_eq!(rows[turn]["params"],message);
+}
+#[tokio::test]
+async fn rc222_mcp_refresh_never_creates_a_replacement_backend_for_another_owner(){let t=harness(DesktopScript{owns:true,..Default::default()},validated_versions()).await;let result=t.call("agbrio/mcpTools/refresh",json!({"threadId":THREAD})).await.unwrap();assert_eq!(result["result"]["state"],"OWNER_NOT_AVAILABLE");assert_eq!(t.backend_calls("initialize"),0);assert_eq!(t.backend_calls("thread/resume"),0);assert_eq!(t.backend_calls("turn/start"),0);assert!(t.pipe_log.lock().unwrap().is_empty());}
+#[tokio::test]
+async fn rc222_mcp_refresh_failure_preserves_the_one_authorized_turn(){let t=harness(DesktopScript::default(),validated_versions()).await;std::fs::write(format!("{}.fail-reload",t.rollout.display()),"").unwrap();t.call("thread/resume",json!({"threadId":THREAD})).await.unwrap();let sent=t.call("turn/start",json!({"threadId":THREAD,"input":[{"type":"text","text":"only once"}]})).await.unwrap();assert_eq!(sent["result"]["turn"]["id"],"backend-turn");assert_eq!(t.backend_calls("turn/start"),1);let state=t.call("agbrio/mcpTools/status",json!({"threadId":THREAD})).await.unwrap();assert_eq!(state["result"]["state"],"REFRESH_UNCONFIRMED");assert_eq!(t.backend_calls("app/installed"),1);assert_eq!(t.backend_calls("turn/interrupt"),0);}

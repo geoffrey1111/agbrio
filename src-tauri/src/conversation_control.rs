@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::{json,Value};
 #[derive(Deserialize)]#[serde(tag="action",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase",deny_unknown_fields)]
 enum Input {
+ McpTools{thread_id:String,#[serde(default)]status_only:bool},
  SendFallback{thread_id:String,text:String,queue_requested:bool,prior_mcp:PriorMcp},
  Read{thread_id:String,#[serde(default)]compact:bool},
  Send{thread_id:String,generation:i64,expected_turn_id:Option<String>,mode:String,#[serde(default)]queue_requested:bool,text:String,#[serde(default)]options:watch_chat::ReplyOptions},
@@ -41,6 +42,13 @@ fn read(core:&RouterCore,id:&str)->Result<Value,String>{
 pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Value,String>{
  let input:Input=serde_json::from_value(input).map_err(|_|"CONVERSATION_COMMAND_INVALID")?;
  match input {
+  Input::McpTools{thread_id,status_only}=>{
+   if uuid::Uuid::parse_str(&thread_id).is_err(){return Err("CODEX_EXACT_NATIVE_ID_REQUIRED".into());}
+   let watch=core.store.codex_chat_context(&thread_id)?;if !watch.enabled{return Err("WATCH_PAUSED".into());}
+   let mut session=core.session.try_lock().map_err(|_|"CODEX_CONNECTION_BUSY_RETRY_AT_BOUNDARY")?;
+   let adapter=session.adapter.as_mut().ok_or("CODEX_ORIGINAL_CONNECTION_UNAVAILABLE")?;
+   adapter.request(if status_only{"agbrio/mcpTools/status"}else{"agbrio/mcpTools/refresh"},json!({"threadId":thread_id}))
+  },
   Input::SendFallback{thread_id,text,queue_requested,prior_mcp}=>fallback(core,request_id,&thread_id,text,queue_requested,prior_mcp),
   Input::Read{thread_id,compact}=>{
    let mut value=read(core,&thread_id)?;
