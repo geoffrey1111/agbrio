@@ -43,6 +43,10 @@ pub(super) fn notice_alerts(core:&RouterCore,at:i64,notify:&impl Fn(&str,&str,&s
   if q["status"]=="READY" && at-q["createdAt"].as_i64().unwrap_or(at)<60_000{continue;}
   let value=json!({"at":at,"kind":if q["noticeKind"].is_string(){"UNDELIVERED_NOTICE"}else{"UNDELIVERED_QUESTION"},"noticeId":id,"threadId":q["threadId"],"receiverId":q["receiverId"],"requestId":q["requestId"],"line":q["summary"],"zoneId":q["zoneId"]});
   if core.store.patrol_alert_once(&key,at,&value)? {
+   if q["receiverId"].as_str().is_some_and(|id|id.starts_with("claude_code:")){
+    core.store.patrol_alert_delivery(&key,"STATUS_ONLY")?;
+    continue;
+   }
    let body=format!("{} ({}) → {}\nrequestId: {}\n{}",q["threadLabel"].as_str().unwrap_or("?"),q["threadId"].as_str().unwrap_or("?"),q["receiverId"].as_str().unwrap_or("?"),q["requestId"].as_str().unwrap_or("?"),q["summary"].as_str().unwrap_or("管理通知尚未确认送达，请在原对话核对"));
    let delivery=notify("Agbrio 管理通知尚未送达",&body,&key);
    core.store.patrol_alert_delivery(&key,if delivery.is_ok(){"ACCEPTED_BY_OS"}else{"UNAVAILABLE_SEE_PATROL_STATUS"})?;

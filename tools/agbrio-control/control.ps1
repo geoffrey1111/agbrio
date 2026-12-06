@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('ReadConversation','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -10,6 +10,8 @@ param(
  [long]$ExpectedRevision=0,
  [string]$ExecutorsJson='',
  [string]$ChangeJson='',
+ [string]$ChangeJsonFile='',
+ [switch]$Compact,
  [string]$MemberThreadId='',
  [long]$ExpectedGeneration=0,
  [ValidateSet('ON','OFF')][string]$AutoContinue,
@@ -25,6 +27,7 @@ param(
  [guid]$RequestId=[guid]::NewGuid()
 )
 $ErrorActionPreference='Stop'
+if($ChangeJsonFile){if($ChangeJson){throw 'Choose ChangeJson or ChangeJsonFile'};$ChangeJson=Get-Content -LiteralPath $ChangeJsonFile -Raw -Encoding utf8}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($sid))).ToLowerInvariant()
 $pipeName='agbrio-control-v1-'+$hash
@@ -57,7 +60,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
   if($Operation -eq 'CREATE_CONVERSATION'){$payload.creationInput=$creationInput}
   $bytes=[Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 8 -Compress)+"`n")
   $write=$pipe.WriteAsync($bytes,0,$bytes.Length);if(!$write.Wait(3000)){throw 'APP_CONTROL_WRITE_UNCONFIRMED'};$write.GetAwaiter().GetResult()
-  $buffer=[byte[]]::new(8192);$output=[IO.MemoryStream]::new();$deadline=[DateTime]::UtcNow.AddSeconds($(if($Operation -in 'CONVERSATION_OPTIONS','CREATE_CONVERSATION','REFRESH_CLAUDE_PLUGIN'){120}else{5}))
+  $buffer=[byte[]]::new(8192);$output=[IO.MemoryStream]::new();$deadline=[DateTime]::UtcNow.AddSeconds($(if($Operation -in 'CONVERSATION_OPTIONS','CREATE_CONVERSATION','REFRESH_CLAUDE_PLUGIN','CONVERSATION_COMMAND'){120}else{5}))
   try {
    while($true){
     $remaining=[int][Math]::Max(1,($deadline-[DateTime]::UtcNow).TotalMilliseconds)
@@ -139,7 +142,18 @@ function Stop-Host([string]$Path) {
 try {
  $result=switch($Command){
   'Status' {Invoke-Control 'STATUS' $ExpectedInstance $RequestId}
-  'ReadConversation' {if(!$SessionId){throw 'Full native SessionId required'};$ChangeJson=@{action='READ';threadId=$SessionId}|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'ReadConversation' {if(!$SessionId){throw 'Full native SessionId required'};$ChangeJson=@{action='READ';threadId=$SessionId;compact=[bool]$Compact}|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'SendConversation' {
+   if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'Original stable RequestId required; never retry an uncertain delivery'}
+   if(!$ChangeJson){throw 'Exact threadId/generation/mode/text required'}
+   $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='SEND';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'ReadMessageReceipt' {
+   if(!$ChangeJson){throw 'Exact threadId/replyId required'}
+   $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='RECEIPT';$ChangeJson=$payload|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
   'ContinueConversation' {if(!$SessionId){throw 'Full native SessionId required'};$payload=@{action='CONTINUE';threadId=$SessionId};if($ExpectedGeneration -gt 0){$payload.generation=$ExpectedGeneration};$ChangeJson=$payload|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
   'CancelQueuedReply' {if(!$ChangeJson){throw 'Exact threadId/generation/replyId/expectedHash required'};$payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='CANCEL_QUEUED';$ChangeJson=$payload|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
   'UpdateReadiness' {Invoke-Control 'UPDATE_READINESS' $ExpectedInstance $RequestId}

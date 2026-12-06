@@ -70,10 +70,10 @@ struct Entry {
     advertised_events: Option<bool>, event_count: Option<usize>,
     params_kind: &'static str, request_meta_kind: &'static str, cursor_kind: &'static str, extra_parameter_count: usize,
 }
-struct State { file_responses: VecDeque<Value>, entries: VecDeque<Entry>, counts: BTreeMap<&'static str,u64>, sequence: u64, authorization: VecDeque<Value> }
+struct State { tool_responses:VecDeque<Value>, file_responses: VecDeque<Value>, entries: VecDeque<Entry>, counts: BTreeMap<&'static str,u64>, sequence: u64, authorization: VecDeque<Value> }
 pub(super) struct DiscoveryDiagnostics { listener_id: String, started_at: i64, state: Mutex<State> }
 impl Default for DiscoveryDiagnostics {
-    fn default() -> Self { Self {listener_id:uuid::Uuid::new_v4().to_string(),started_at:now(),state:Mutex::new(State{file_responses:VecDeque::new(),entries:VecDeque::new(),counts:BTreeMap::new(),sequence:0,authorization:VecDeque::new()})} }
+    fn default() -> Self { Self {listener_id:uuid::Uuid::new_v4().to_string(),started_at:now(),state:Mutex::new(State{tool_responses:VecDeque::new(),file_responses:VecDeque::new(),entries:VecDeque::new(),counts:BTreeMap::new(),sequence:0,authorization:VecDeque::new()})} }
 }
 impl DiscoveryDiagnostics {
     // Record only fixed categories. No client IDs, token hashes, URL or DB errors.
@@ -134,6 +134,11 @@ impl DiscoveryDiagnostics {
         e.event_count=result.pointer("/result/events").and_then(Value::as_array).map(Vec::len);
     });}
     pub(super) fn finish(&self,id:Option<u64>,status:u16){self.edit(id,|e|{e.http_status=Some(status);e.finished_at=Some(now());});}
+    pub(super) fn tool_response(&self,name:&str,result:&Value){
+        let name=match name{"agbrio_read_chat"=>"agbrio_read_chat","agbrio_read_app"=>"agbrio_read_app","agbrio_capabilities"=>"agbrio_capabilities","agbrio_prepare_action"=>"agbrio_prepare_action","agbrio_execute_action"=>"agbrio_execute_action","agbrio_action_receipt"=>"agbrio_action_receipt",_=>"OTHER"};
+        let summary=json!({"at":now(),"tool":name,"phase":"HTTP_JSON_RESPONSE_BUILT_NOT_CLIENT_ACK","rpcErrorCode":result.pointer("/error/code").and_then(Value::as_i64),"toolIsError":result.pointer("/result/isError").and_then(Value::as_bool)});
+        if let Ok(mut s)=self.state.lock(){if s.tool_responses.len()==16{s.tool_responses.pop_front();}s.tool_responses.push_back(summary);}
+    }
     pub(super) fn file_response(&self,result:&Value){
         let Some(blocks)=result.pointer("/result/content").and_then(Value::as_array)else{return};
         let images:Vec<_>=blocks.iter().filter(|v|v["type"]=="image").map(|v|json!({"mimeType":v["mimeType"],"base64Characters":v["data"].as_str().map(str::len),"hasDataUrlPrefix":v["data"].as_str().is_some_and(|v|v.starts_with("data:"))})).collect();
@@ -144,13 +149,17 @@ impl DiscoveryDiagnostics {
         let Ok(s)=self.state.lock()else{return json!({"available":false})};
         json!({"listenerId":self.listener_id,"startedAt":self.started_at,"serverVersion":crate::assistant_mcp::SERVER_VERSION,
             "retention":"LAST_64_DISCOVERY_REQUESTS_SINCE_LISTENER_START","requestCounts":s.counts,"recentRequests":s.entries,
-            "recentFileResponses":s.file_responses,"recentAuthorization":s.authorization,"recordsPrivateContent":false,"platformDiscoveryProven":false})
+            "recentToolResponses":s.tool_responses,"recentFileResponses":s.file_responses,"recentAuthorization":s.authorization,"recordsPrivateContent":false,"platformDiscoveryProven":false})
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn tool_evidence_is_bounded_and_omits_names_arguments_and_errors(){
+        let d=DiscoveryDiagnostics::default();for _ in 0..24{d.tool_response("private-tool-name",&json!({"error":{"code":-32603,"message":"private-error"},"result":{"isError":true,"content":[{"text":"private-body"}]}}));}
+        let v=d.snapshot();assert_eq!(v["recentToolResponses"].as_array().unwrap().len(),16);assert_eq!(v["recentToolResponses"][0]["rpcErrorCode"],-32603);assert!(!v.to_string().contains("private-"));
+    }
     #[test]
     fn file_response_diagnostics_are_bounded_and_never_retain_pixels_or_paths(){
         let d=DiscoveryDiagnostics::default();let value=json!({"result":{"isError":false,"structuredContent":{"file":{"filename":"private-name.png"}},"content":[{"type":"image","mimeType":"image/png","data":"PRIVATE_BASE64_SENTINEL"}]}});

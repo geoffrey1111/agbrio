@@ -28,7 +28,14 @@ fn valid(c:&Config)->Result<(),String>{
 pub(crate) fn status(core:&RouterCore)->Result<Value,String>{
  let(rev,c)=core.store.production_monitor_read()?;let mut events=core.store.production_monitor_history()?;
  for event in &mut events{if let Some(id)=event["id"].as_str(){if let Some(reply)=core.store.watch_reply(id)?{event["delivery"]=json!({"status":reply.status,"turnId":reply.turn_id,"errorCode":reply.error_code,"updatedAt":reply.updated_at});}}}
- Ok(json!({"revision":rev,"config":c,"events":events,"intervalSeconds":60,"idleMinutes":30,"escalationMinutes":30,"claudePolling":false}))
+ Ok(json!({"revision":rev,"config":c,"events":events,"intervalSeconds":60,"idleMinutes":30,"escalationMinutes":30,"claudePolling":false,"claudeEscalationMode":"STATUS_ONLY","escalationThreadId":c["escalationThreadId"],"patrolEscalations":patrol_escalations(core)?}))
+}
+// A handover changes the inbox owner, never the original notice's delivery facts.
+pub(crate) fn patrol_escalations(core:&RouterCore)->Result<Vec<Value>,String>{
+ let (_,config)=core.store.production_monitor_read()?;
+ let mut alerts=core.store.patrol_history(true)?;
+ for alert in &mut alerts{alert["escalationThreadId"]=config["escalationThreadId"].clone();alert["deliveryMode"]=json!("STATUS_ONLY");}
+ Ok(alerts)
 }
 pub(crate) fn configure(core:&RouterCore,input:Value)->Result<Value,String>{
  let revision=input["expectedRevision"].as_i64().ok_or("PRODUCTION_MONITOR_REVISION_REQUIRED")?;
@@ -57,12 +64,17 @@ pub(crate) fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String
  if core.store.production_monitor_event(&request)?.is_some(){return Ok(request)}
  let zones=core.store.management_zones()?;
  if !zones["zones"].as_array().is_some_and(|zs|zs.iter().any(|z|z["managerId"]==target)){return Err("PRODUCTION_MONITOR_MANAGER_CHANGED".into())}
+ if target.starts_with("claude_code:"){
+  let event=json!({"id":request,"key":key,"target":target,"text":text,"at":at,"state":"RECORDED_STATUS_ONLY","delivery":{"status":"NOT_QUEUED","reason":"CLAUDE_ESCALATION_STATUS_ONLY"}});
+  core.store.production_monitor_claim(&request,&event)?;
+  return Ok(request)
+ }
  let watch=core.store.codex_chat_context(target)?;
  if !watch.enabled{return Err("PRODUCTION_MONITOR_TARGET_PAUSED".into())}
  let event=json!({"id":request,"key":key,"target":target,"text":text,"at":at,"state":"CLAIMED_NO_REPLAY"});
  if !core.store.production_monitor_claim(&request,&event)?{return Ok(request)}
  let command=crate::watch_chat::ChatCommand::Send{thread_id:target.into(),id:request.clone(),generation:watch.generation,source_sequence:None,expected_turn_id:watch.snapshot.turn_id,mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
- let result=if target.starts_with("claude_code:"){crate::claude_chat::command(core,command)}else{crate::watch_chat::command(core,command)};
+ let result=crate::watch_chat::command(core,command);
  let mut event=event;event["result"]=match result{Ok(v)=>v,Err(e)=>json!({"errorCode":e,"automaticRetry":false})};
  core.store.production_monitor_record(&request,&event)?;Ok(request)
 }
@@ -170,6 +182,21 @@ pub(crate) fn maintain(core:&RouterCore){
 
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn claude_escalation_records_only_even_without_native_watch(){
+  use std::sync::{Arc,Mutex};
+  let d=tempfile::tempdir().unwrap();let store=Arc::new(router_core::store::RouterStore::open_at(d.path().join("router.db")).unwrap());
+  let manager=format!("claude_code:{}",uuid::Uuid::new_v4());
+  let change=serde_json::from_value(json!({"action":"CREATE","requestId":uuid::Uuid::new_v4().to_string(),"name":"isolated","managerId":manager})).unwrap();
+  store.change_management_zone_with_desktop(&change,Some(&d.path().to_string_lossy())).unwrap();
+  let c=Config{enabled:true,root_thread_id:uuid::Uuid::new_v4().to_string(),escalation_thread_id:manager.clone(),members:vec![],launcher:String::new(),chain_root:String::new(),board_port:1,chain_port:2,members_file:None};
+  store.production_monitor_configure(0,&serde_json::to_value(&c).unwrap()).unwrap();
+  let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
+  let request=notify(&core,&c,"isolated-key",&manager,"isolated escalation".into(),10).unwrap();
+  assert_eq!(notify(&core,&c,"isolated-key",&manager,"isolated escalation".into(),20).unwrap(),request);
+  assert!(store.watch_reply(&request).unwrap().is_none());assert_eq!(store.production_monitor_event(&request).unwrap().unwrap()["state"],"RECORDED_STATUS_ONLY");
+  store.patrol_alert_once("old",1,&json!({"receiverId":"claude_code:old","kind":"UNDELIVERED_NOTICE"})).unwrap();
+  let status=status(&core).unwrap();assert_eq!(status["patrolEscalations"][0]["receiverId"],"claude_code:old");assert_eq!(status["patrolEscalations"][0]["escalationThreadId"],manager);assert_eq!(status["claudeEscalationMode"],"STATUS_ONLY");
+ }
  #[test]fn incumbent_board_health_has_no_pid_but_chain_must_pin_board_route(){
   let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().to_string();
   let c=Config{enabled:true,root_thread_id:uuid::Uuid::new_v4().to_string(),escalation_thread_id:format!("claude_code:{}",uuid::Uuid::new_v4()),members:vec![uuid::Uuid::new_v4().to_string()],launcher:d.path().join("启动看板.ps1").to_string_lossy().into(),chain_root:root.clone(),board_port:10001,chain_port:10002,members_file:None};

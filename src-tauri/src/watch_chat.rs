@@ -459,7 +459,11 @@ else if(q.method==='thread/turns/list')result={data:[{id:s.turn,status:s.status,
   std::fs::write(&stage,r#"{"status":"interrupted","turn":"new-turn"}"#).unwrap();
   let continue_id=Uuid::new_v4().to_string();let next=crate::conversation_control::command(&core,&continue_id,json!({"action":"CONTINUE","threadId":thread,"generation":1})).unwrap();assert_eq!(next["status"],"SENT");
   assert_eq!(crate::conversation_control::command(&core,&continue_id,json!({"action":"CONTINUE","threadId":thread,"generation":1})).unwrap(),next);
-  let calls:Vec<String>=serde_json::from_str(&std::fs::read_to_string(&calls).unwrap()).unwrap();assert_eq!(calls,vec!["original accepted bytes","继续"]);core.shutdown_owned_adapter();
+  let called:Vec<String>=serde_json::from_str(&std::fs::read_to_string(&calls).unwrap()).unwrap();assert_eq!(called,vec!["original accepted bytes","继续"]);
+  let queued_id=Uuid::new_v4().to_string();let input=json!({"action":"SEND","threadId":thread,"generation":1,"expectedTurnId":"new-turn","mode":"QUEUE","queueRequested":true,"text":"isolated CLI fallback"});
+  let queued=crate::conversation_control::command(&core,&queued_id,input.clone()).unwrap();assert_eq!(queued["status"],"QUEUED");assert_eq!(crate::conversation_control::command(&core,&queued_id,input).unwrap(),queued);
+  let receipt=crate::conversation_control::command(&core,"read-only",json!({"action":"RECEIPT","threadId":thread,"replyId":queued_id})).unwrap();assert_eq!(receipt["status"],"QUEUED");assert!(receipt.get("text").is_none());
+  assert_eq!(serde_json::from_str::<Vec<String>>(&std::fs::read_to_string(&calls).unwrap()).unwrap().len(),2,"busy queue did not start another turn");core.shutdown_owned_adapter();
  }
  #[test]fn effort_validation_requires_exact_model_and_never_picks_catalog_default(){
   use super::*;

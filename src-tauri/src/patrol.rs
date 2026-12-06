@@ -153,7 +153,7 @@ pub(crate) fn status(core: &RouterCore) -> Result<Value, String> {
     Ok(json!({"revision":r,"enabled":d.enabled,"config":d.config,"state":d.state,"lastChange":d.last_change,
         "actualState":if !d.enabled {"OFF"} else if reason.is_some() {"PAUSED"} else {"ON"},
         "pauseReason":reason,"resolvedRootThreadId":root,"nextCheckAt":next,
-        "undeliveredQuestions":undelivered,"blockers":all_blockers,"wakeInstruction":MESSAGE,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":checks,"alerts":core.store.patrol_history(true)?}))
+        "undeliveredQuestions":undelivered,"blockers":all_blockers,"wakeInstruction":MESSAGE,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":checks,"alerts":crate::production_monitor::patrol_escalations(core)?}))
 }
 #[derive(Clone,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]

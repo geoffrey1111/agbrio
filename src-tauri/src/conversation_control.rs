@@ -4,7 +4,9 @@ use serde::Deserialize;
 use serde_json::{json,Value};
 #[derive(Deserialize)]#[serde(tag="action",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase",deny_unknown_fields)]
 enum Input {
- Read{thread_id:String},
+ Read{thread_id:String,#[serde(default)]compact:bool},
+ Send{thread_id:String,generation:i64,expected_turn_id:Option<String>,mode:String,#[serde(default)]queue_requested:bool,text:String,#[serde(default)]options:watch_chat::ReplyOptions},
+ Receipt{thread_id:String,reply_id:String},
  Continue{thread_id:String,#[serde(default)]generation:Option<i64>},
  CancelQueued{thread_id:String,generation:i64,reply_id:String,expected_hash:String},
 }
@@ -14,7 +16,26 @@ fn read(core:&RouterCore,id:&str)->Result<Value,String>{
 pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Value,String>{
  let input:Input=serde_json::from_value(input).map_err(|_|"CONVERSATION_COMMAND_INVALID")?;
  match input {
-  Input::Read{thread_id}=>read(core,&thread_id),
+  Input::Read{thread_id,compact}=>{
+   let mut value=read(core,&thread_id)?;
+   if compact{
+    if let Some(obj)=value.as_object_mut(){obj.remove("publicMessages");obj.remove("messages");}
+    if let Some(obj)=value.pointer_mut("/watch/snapshot").and_then(Value::as_object_mut){obj.remove("text");}
+    if let Some(rows)=value["replies"].as_array_mut(){for r in rows{*r=receipt_summary(r);}}
+   }
+   Ok(value)
+  },
+  Input::Receipt{thread_id,reply_id}=>{
+   let r=core.store.watch_reply(&reply_id)?.ok_or("REPLY_NOT_FOUND_NOT_PROOF_OF_NONDELIVERY")?;
+   if r.thread_id!=thread_id{return Err("REPLY_TARGET_CHANGED_REFRESH".into())}
+   Ok(receipt_summary(&serde_json::to_value(r).map_err(|_|"REPLY_RESPONSE_INVALID")?))
+  },
+  Input::Send{thread_id,generation,expected_turn_id,mode,queue_requested,text,options}=>{
+   if !matches!(mode.as_str(),"SEND"|"QUEUE"|"STEER")|| (mode=="QUEUE")!=queue_requested{return Err("REPLY_EXPLICIT_MODE_REQUIRED".into())}
+   if thread_id.starts_with("claude_code:")&&mode!="QUEUE"{return Err("CLAUDE_QUEUE_REQUIRED".into())}
+   let cmd=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation,source_sequence:None,expected_turn_id,mode,queue_requested,text,options};
+   if thread_id.starts_with("claude_code:"){crate::claude_chat::command(core,cmd)}else{watch_chat::command(core,cmd)}
+  },
   Input::CancelQueued{thread_id,generation,reply_id,expected_hash}=>{
    let w=core.store.codex_chat_context(&thread_id)?;
    if w.generation!=generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into())}
@@ -37,5 +58,36 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    let command=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation:w.generation,source_sequence:None,expected_turn_id:view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned),mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text:"继续".into(),options:Default::default()};
    if thread_id.starts_with("claude_code:"){crate::claude_chat::command(core,command)}else{watch_chat::command(core,command)}
   }
+ }
+}
+fn receipt_summary(v:&Value)->Value{
+ let mut out=serde_json::Map::new();
+ for key in ["id","threadId","generation","payloadHash","mode","status","turnId","errorCode","createdAt","updatedAt"]{out.insert(key.into(),v[key].clone());}
+ Value::Object(out)
+}
+
+#[cfg(test)]mod tests{
+ use super::*;use std::sync::{Arc,Mutex};use uuid::Uuid;
+ fn fixture()->(tempfile::TempDir,RouterCore){
+  let d=tempfile::tempdir().unwrap();let store=Arc::new(router_core::store::RouterStore::open_at(d.path().join("router.db")).unwrap());
+  store.enable_codex_watch("exact","isolated",&d.path().to_string_lossy(),&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+  (d,RouterCore{store,session:Arc::new(Mutex::new(Default::default()))})
+ }
+ #[test]fn owner_send_keeps_failed_intent_and_receipt_without_retry(){
+  let(_d,c)=fixture();let id=Uuid::new_v4().to_string();let input=json!({"action":"SEND","threadId":"exact","generation":1,"expectedTurnId":null,"mode":"SEND","text":"isolated bytes"});
+  assert!(command(&c,&id,input.clone()).is_err());let r=c.store.watch_reply(&id).unwrap().unwrap();assert_eq!(r.status,"FAILED");
+  let receipt=command(&c,"read",json!({"action":"RECEIPT","threadId":"exact","replyId":id})).unwrap();assert_eq!(receipt["status"],"FAILED");assert!(receipt.get("text").is_none());
+  assert_eq!(command(&c,&id,input.clone()).unwrap()["id"],id);let mut changed=input;changed["text"]=json!("different bytes");assert!(command(&c,&id,changed).is_err());
+  assert!(command(&c,"read",json!({"action":"RECEIPT","threadId":"other","replyId":id})).is_err());assert_eq!(c.store.watch_reply(&id).unwrap().unwrap().payload_hash,r.payload_hash);
+ }
+ #[test]fn fallback_cannot_bypass_existing_unknown(){
+  let(_d,c)=fixture();let id=Uuid::new_v4().to_string();let send=|text:&str|json!({"action":"SEND","threadId":"exact","generation":1,"mode":"SEND","text":text});
+  let w=c.store.codex_chat_context("exact").unwrap();
+  c.store.prepare_watch_reply(&router_core::store::watch_reply::WatchReply{id:id.clone(),thread_id:"exact".into(),cwd:w.cwd,generation:w.generation,source_sequence:None,expected_turn_id:None,mode:"SEND".into(),text:"original".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0}).unwrap();
+  c.store.claim_watch_reply(&id).unwrap();c.store.finish_watch_reply(&id,"UNKNOWN",None,Some("REPLY_ACK_UNOBSERVED")).unwrap();
+  let next=Uuid::new_v4().to_string();assert!(command(&c,&next,send("replacement")).is_err());assert_eq!(c.store.watch_reply(&id).unwrap().unwrap().status,"UNKNOWN");assert!(c.store.watch_reply(&next).unwrap().is_none());
+ }
+ #[test]fn owner_send_requires_explicit_queue_and_original_generation(){
+  let(_d,c)=fixture();for input in [json!({"action":"SEND","threadId":"exact","generation":1,"mode":"QUEUE","text":"x"}),json!({"action":"SEND","threadId":"exact","generation":999,"mode":"SEND","text":"x"}),json!({"action":"SEND","threadId":"claude_code:isolated","generation":1,"mode":"SEND","text":"x"})]{let id=Uuid::new_v4().to_string();assert!(command(&c,&id,input).is_err());assert!(c.store.watch_reply(&id).unwrap().is_none());}
  }
 }

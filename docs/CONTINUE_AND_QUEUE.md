@@ -34,3 +34,7 @@ rollback or task replay. It pins the package/native bytes, closes only the exact
 installed Host, installs, makes one Start request and reconciles its readiness.
 An explicit manual Force can close the verified installed Host PID if its old
 busy gate refuses shutdown; it never kills another app or a process tree.
+
+
+For read/send/receipt operation during a Codex Apps connector outage, see
+[MCP connector fallback](MCP_CONNECTOR_FALLBACK.md).
