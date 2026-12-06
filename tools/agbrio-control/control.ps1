@@ -165,7 +165,23 @@ try {
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='RECEIPT';$ChangeJson=$payload|ConvertTo-Json -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
   }
-  'ContinueConversation' {if(!$SessionId){throw 'Full native SessionId required'};$payload=@{action='CONTINUE';threadId=$SessionId};if($ExpectedGeneration -gt 0){$payload.generation=$ExpectedGeneration};$ChangeJson=$payload|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'ContinueConversation' {
+   if(!$SessionId){throw 'CONVERSATION_COMMAND_NATIVE_ID_REQUIRED'}
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable)
+   if($SessionId.StartsWith('antigravity:')){
+    # ACP has no native turn ID; a managed: snapshot is never a send anchor.
+    $ChangeJson=@{action='READ';threadId=$SessionId;compact=$true}|ConvertTo-Json -Compress
+    $view=Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId
+    if($ExpectedGeneration -gt 0 -and $ExpectedGeneration -ne $view.watch.generation){throw 'REPLY_TARGET_CHANGED_REFRESH'}
+    if($view.externalBusy -or $view.ownedTurnId){@{state='ALREADY_RUNNING';threadId=$SessionId;nativeSendPerformed=$false};break}
+    $queue=@($view.replies|Where-Object status -eq 'QUEUED').Count -gt 0
+    $ChangeJson=@{action='SEND';threadId=$SessionId;generation=$view.watch.generation;expectedTurnId=$null;mode=$(if($queue){'QUEUE'}else{'SEND'});queueRequested=$queue;text='继续';options=@{}}|ConvertTo-Json -Depth 5 -Compress
+   }else{
+    $payload=@{action='CONTINUE';threadId=$SessionId};if($ExpectedGeneration -gt 0){$payload.generation=$ExpectedGeneration};$ChangeJson=$payload|ConvertTo-Json -Compress
+   }
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+
   'CancelQueuedReply' {if(!$ChangeJson){throw 'Exact threadId/generation/replyId/expectedHash required'};$payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='CANCEL_QUEUED';$ChangeJson=$payload|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
   'UpdateReadiness' {Invoke-Control 'UPDATE_READINESS' $ExpectedInstance $RequestId}
   'ResumeInterruptedQueue' {$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'RESUME_INTERRUPTED_QUEUE' $owner.instanceId $RequestId}

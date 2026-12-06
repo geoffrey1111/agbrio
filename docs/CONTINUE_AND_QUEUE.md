@@ -38,3 +38,18 @@ busy gate refuses shutdown; it never kills another app or a process tree.
 
 For read/send/receipt operation during a Codex Apps connector outage, see
 [MCP connector fallback](MCP_CONNECTOR_FALLBACK.md).
+
+
+2026-12-06 owner CLI hotfix: AGY ContinueConversation uses a fresh exact local
+read and the existing SEND/QUEUE action with expectedTurnId=null. ACP does not
+accept the synthetic managed: snapshot as a native turn anchor. Busy guards,
+generation checks, FIFO and UNKNOWN fences remain unchanged. Offline CLI tests
+cover null anchors, existing FIFO, busy no-send and stale generation. The installed
+CLI was updated without restarting Host; the immutable rc.220 installer predates
+this script-only fix, and the maintained source carries it into the next package.
+
+An active AGY ACP stdio prompt belongs to the current Host connection. Existing
+OAuth MCP proxy independence does not preserve that execution channel on Host
+replacement. Without a new execution service, wait for AGY's current prompt to
+finish before upgrading. The owner's explicit Force direct-install behavior is
+unchanged; no new admission gate, automatic resume, polling or daemon is added.
