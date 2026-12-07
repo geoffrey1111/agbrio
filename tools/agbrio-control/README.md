@@ -182,7 +182,7 @@ Apps tool snapshot on its original backend at the next turn boundary.
 No configuration file is written. Status metadata is retained only while the
 original thread/backend is loaded, not as a growing persistent task journal.
 
-## Post-install state and closed questions (rc.227)
+## Post-install state and closed questions (rc.228)
 
 `WatchStatus` reads existing in-memory active native/ACP turns. It starts no
 provider and sends nothing. The installer prints this list once after readiness;
@@ -191,7 +191,7 @@ The list does not prove who started a turn. Read it again before sending Continu
 
 Use `CloseConversationQuestion -ChangeJsonFile <utf8.json>` with exact
 `{threadId,generation,requestId,revision}` to dismiss an optional card already
-answered by ordinary SEND. It never marks a native answer as sent. In rc.227,
+answered by ordinary SEND. It never marks a native answer as sent. In rc.228,
 read_chat/ReadConversation lists these under `closedAsyncQuestions`, apart from
 pending `asyncQuestions`. Blocking native questions still require a real answer.
 

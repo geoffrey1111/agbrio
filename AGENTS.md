@@ -1,3 +1,15 @@
+# Owner restoration scope 2026-12-07: confirmed HTTP2 false readiness
+
+The ongoing owner instruction to restore the failed bridge includes the observed
+false-ready case: public exact Cloudflare 1033, healthy exact local Host, same
+connector claiming ready while HTTP2 frame readers are stuck; one exact service
+reconnect restored public 200 without changing proxy/network settings. rc.228
+adds this failure mode to the existing 120-second/fresh-check/PID/cooldown/rate
+limits. Public healthy, generic 502/network errors or missing identity never stop
+a running service. Reuse the same worker; no new daemon, polling frequency,
+backup or automatic conversation replay. Include the rc.227 post-install repairs.
+Manager installs. Service log configuration still requires actual owner approval.
+
 # Manager follow-up 2026-12-07: rc.226 post-install repairs
 
 Package rc.227, manager installs. Close the exact already-answered optional Root

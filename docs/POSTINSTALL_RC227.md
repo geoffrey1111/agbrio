@@ -1,4 +1,6 @@
-# rc.227 post-install follow-up
+# rc.227 post-install follow-up (included in rc.228)
+
+Tunnel findings below precede the 19:21 captured recurrence; see TUNNEL_FALSE_READY_RC228.md for the later confirmed false-readiness case.
 
 1. The exact optional Root question was locally closed using the already-installed
    CloseConversationQuestion endpoint; no answer or conversation was sent.

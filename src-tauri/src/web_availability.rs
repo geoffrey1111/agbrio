@@ -68,11 +68,15 @@ fn tunnel_probe(status:u16,body:&str)->TunnelProbe{
 fn inspect_tunnel(response:reqwest::blocking::Response)->TunnelProbe{
  let status=response.status().as_u16();let mut body=String::new();if response.take(4096).read_to_string(&mut body).is_err(){return TunnelProbe::default()}tunnel_probe(status,&body)
 }
-fn confirmed_dead(local:bool,tunnel:&TunnelProbe,public:&PublicProbe)->bool{local&&tunnel.zero&&!public.ready&&public.tunnel_missing}
+fn confirmed_dead(local:bool,tunnel:&TunnelProbe,public:&PublicProbe)->bool{
+ // HTTP2 frame readers may remain blocked after the edge has discarded the
+ // connection. /ready can still be 200; exact public Cloudflare 1033 is decisive.
+ local&&(tunnel.zero||(tunnel.ready&&tunnel.connector.is_some()))&&!public.ready&&public.tunnel_missing
+}
 #[derive(Debug,PartialEq)]enum DeadRecovery{Started,Unchanged}
 trait DeadService{fn identity(&mut self)->Result<(u32,u32),()>;fn stop(&mut self)->Result<(),()>;fn start(&mut self)->Result<(),()>;fn wait(&mut self);}
 // No stop unless the exact service instance is still Running and a fresh
-// local-zero/public-1033/healthy-Host check agrees. Never kills a process.
+// exact public-1033/local-healthy/same-connector check agrees. Never kills a process.
 fn restart_dead(service:&mut impl DeadService,cancel:&AtomicBool,fresh:impl FnOnce()->bool)->Result<DeadRecovery,()>{
  if cancel.load(Ordering::Acquire){return Err(())}
  let identity=service.identity()?;if identity.0!=4||identity.1==0||!fresh(){return Ok(DeadRecovery::Unchanged)}
@@ -138,7 +142,7 @@ impl Watchdog {
     if restart&&!guard.stop.load(Ordering::Acquire){
      let expected=tunnel_probe.connector.as_deref();
      let result=service::recover_dead(&guard.stop,||{
-      // Public/local checks first; the final zero-connection probe is adjacent
+      // Public/local checks first; the final connector probe is adjacent
       // to the service PID recheck and Stop, rather than several network waits old.
       let fresh_public=external_client.get(format!("{}/v1/mobile/auth/session",config.allowed_origin.trim_end_matches('/'))).header("cache-control","no-cache").send().map(|r|inspect_public(r,host.instance_id())).unwrap_or_default();
       if fresh_public.ready||!fresh_public.tunnel_missing{return false}
@@ -147,7 +151,7 @@ impl Watchdog {
       let fresh_tunnel=local_client.get("http://127.0.0.1:20241/ready").send().map(inspect_tunnel).unwrap_or_default();
       fresh_tunnel.connector.as_deref()==expected&&confirmed_dead(fresh_local,&fresh_tunnel,&fresh_public)
      });
-     match result{Ok(DeadRecovery::Started)=>{count+=1;state="TUNNEL_RECOVERING".into();guard.record_recovery("CONFIRMED_ZERO_CONNECTION_RESTART_REQUESTED");},Ok(DeadRecovery::Unchanged)=>guard.record_recovery("RECOVERED_OR_SERVICE_INSTANCE_CHANGED_NO_STOP"),Err(_)=>guard.record_recovery("DEAD_TUNNEL_RESTART_UNCONFIRMED_COOLDOWN")}
+     match result{Ok(DeadRecovery::Started)=>{count+=1;state="TUNNEL_RECOVERING".into();guard.record_recovery(if tunnel_probe.zero{"CONFIRMED_ZERO_CONNECTION_RESTART_REQUESTED"}else{"CONFIRMED_DEAD_TUNNEL_FALSE_READY_RESTART_REQUESTED"});},Ok(DeadRecovery::Unchanged)=>guard.record_recovery("RECOVERED_OR_SERVICE_INSTANCE_CHANGED_NO_STOP"),Err(_)=>guard.record_recovery("DEAD_TUNNEL_RESTART_UNCONFIRMED_COOLDOWN")}
     }else if policy.tick(tunnel_recovery_eligible(local,tunnel,&public_probe,allowed),since.elapsed().as_secs()) && !guard.stop.load(Ordering::Acquire){
      let result=service::recover(&guard.stop);let elapsed=since.elapsed().as_secs();
      match result{Ok(ServiceRecovery::Started)=>{count+=1;state="TUNNEL_RECOVERING".into();guard.record_recovery("START_REQUESTED");policy.outcome(true,elapsed);},Ok(ServiceRecovery::Running)=>{guard.record_recovery("RUNNING_LEFT_UNCHANGED");policy.outcome(true,elapsed);},Err(_)=>{guard.record_recovery("START_UNCONFIRMED_OR_WAIT_TIMEOUT");policy.outcome(false,elapsed);}}
@@ -213,6 +217,13 @@ mod service {
   let zero=tunnel_probe(503,body);assert!(zero.zero);let missing=PublicProbe{ready:false,tunnel_missing:true};assert!(confirmed_dead(true,&zero,&missing));assert!(!confirmed_dead(false,&zero,&missing));assert!(!confirmed_dead(true,&zero,&PublicProbe::default()));assert!(!confirmed_dead(true,&zero,&PublicProbe{ready:true,tunnel_missing:true}));
   for(status,body)in[(503,"{}"),(503,"not json"),(200,body),(503,r#"{"status":503,"readyConnections":0,"connectorId":"unverified"}"#),(503,r#"{"status":503,"readyConnections":1,"connectorId":"00000000-0000-4000-8000-000000000001"}"#)]{assert!(!tunnel_probe(status,body).zero);}
   assert!(tunnel_probe(200,r#"{"status":200,"readyConnections":2}"#).ready);
+ }
+ #[test]fn rc228_false_ready_requires_exact_connector_public_1033_and_fresh_healthy_origin(){
+  let ready=tunnel_probe(200,r#"{"status":200,"readyConnections":2,"connectorId":"00000000-0000-4000-8000-000000000001"}"#);
+  let missing=PublicProbe{ready:false,tunnel_missing:true};assert!(confirmed_dead(true,&ready,&missing));
+  assert!(!confirmed_dead(false,&ready,&missing));assert!(!confirmed_dead(true,&ready,&PublicProbe::default()));assert!(!confirmed_dead(true,&ready,&PublicProbe{ready:true,tunnel_missing:false}));
+  assert!(!confirmed_dead(true,&tunnel_probe(200,r#"{"status":200,"readyConnections":2}"#),&missing));
+  let mut policy=DeadPolicy::default();let id=ready.connector.as_deref();assert!(!policy.tick(confirmed_dead(true,&ready,&missing),id,0));assert!(!policy.tick(true,id,119));assert!(policy.tick(true,id,120));assert!(!policy.tick(true,id,121));
  }
  struct FakeDead{states:std::collections::VecDeque<(u32,u32)>,stops:usize,starts:usize,waits:usize}
  impl FakeDead{fn new(states:&[(u32,u32)])->Self{Self{states:states.iter().copied().collect(),stops:0,starts:0,waits:0}}}

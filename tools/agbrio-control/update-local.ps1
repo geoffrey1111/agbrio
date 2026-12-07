@@ -98,7 +98,7 @@ try{
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed version differs'}
  $ready=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
- $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;runningMeaning='Already active at this one read, not automatic resume. Read WatchStatus again before sending Continue.'}
+ $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;runningMeaning='Already active at this one read, not automatic resume; an empty list does not prove all idle. Use ContinueConversation (ALREADY_RUNNING sends nothing) instead of AUTO.'}
  $result+=Read-PostInstallRunning
  $result|ConvertTo-Json -Depth 6
 }finally{$lock.Dispose()}
