@@ -1,3 +1,13 @@
+# Manager follow-up 2026-12-07: Kimodo long-turn export omission, source only
+
+Fix the source reader's 8 MiB cutoff for watched running/action-required Codex rounds:
+use their persisted state as a read-budget hint only, still prove activity from
+exact native lifecycle events. A stale running snapshot plus terminal must not
+be exported as active. Historical inactive sources retain the bounded scan.
+No new package, installer, production update, replay or continuation is requested.
+Kimodo was already restored by management. Explain captureUnconfirmedCount as
+unverified sources, not the number of active conversations or pending resumes.
+
 # Owner/manager final scope 2026-12-07: export file only during update
 
 Package rc.232; manager installs. Reuse the finite read-only script to export

@@ -22,12 +22,19 @@ const removed=add([event('task_started',randomUUID())]);db.prepare('INSERT INTO 
 const longTurn=randomUUID();const long=add([event('task_started',longTurn),...Array(20).fill(JSON.stringify({type:'event_msg',payload:{type:'agent_message',text:'x'.repeat(100000)}}))]);
 const partialTurn=randomUUID();const partial=add([event('task_started',partialTurn)],{partial:event('turn_aborted',partialTurn)});
 const oversizedTurn=randomUUID();const oversized=add([event('task_started',oversizedTurn),JSON.stringify({type:'event_msg',payload:{type:'agent_message',text:'x'.repeat(400000)}})]);
+// Reproduce the >20 MiB round begun through the normal local SEND path.
+const distantTurn=randomUUID();const fill=JSON.stringify({type:'event_msg',payload:{type:'agent_message',text:'x'.repeat(200000)}});
+const distant=add([event('task_started',distantTurn),...Array(110).fill(fill)]);
+db.prepare('UPDATE codex_watches SET snapshot_json=? WHERE thread_id=?').run(JSON.stringify({state:'RUNNING',turnId:distantTurn}),distant);
+// A stale RUNNING hint must not override a real terminal for that same round.
+const endedTurn=randomUUID();const ended=add([event('task_started',endedTurn),...Array(110).fill(fill),event('turn_aborted',endedTurn)]);
+db.prepare('UPDATE codex_watches SET snapshot_json=? WHERE thread_id=?').run(JSON.stringify({state:'RUNNING',turnId:endedTurn}),ended);
 const agy=(state,status,valid=true)=>{const thread='antigravity:'+randomUUID(),reply=randomUUID(),turn='managed:acp-agent:'+reply;db.prepare('INSERT INTO codex_watches(thread_id,label,cwd,snapshot_json,checked_at) VALUES(?,?,?,?,?)').run(thread,'AGY 中文测试',dir,JSON.stringify({state,turnId:valid?turn:'missing'}),Date.now());db.prepare('INSERT INTO watch_replies VALUES(?,?,?)').run(reply,thread,status);return {thread,turn};};
 const a=agy('RUNNING','SENDING'),b=agy('ACTION_REQUIRED','SENDING'),stale=agy('RUNNING','SENT'),uncertain=agy('UNKNOWN','SENDING'),bad=agy('RUNNING','SENDING',false);
 db.close();native.close();
 const hash=p=>createHash('sha256').update(fs.readFileSync(p)).digest('hex');const before=[hash(profile),hash(index)];
 const result=readActive(profile,home);const turns=new Map(result.runningConversations.map(r=>[r.threadId,r.turnId]));
 assert.equal(turns.get(active),activeTurn);assert.equal(turns.get(resumed),resumedTurn);assert.equal(turns.get(long),longTurn);assert.equal(turns.get(partial),partialTurn);assert.equal(turns.get(oversized),oversizedTurn);
-assert(!turns.has(closed));assert(!turns.has(mismatch));assert(!turns.has(outside));assert(!turns.has(removed));assert.equal(turns.get(late),lateTurn);assert.equal(turns.get(a.thread),a.turn);assert.equal(turns.get(b.thread),b.turn);assert(!turns.has(stale.thread));assert(!turns.has(uncertain.thread));assert(!turns.has(bad.thread));assert.equal(turns.size,8);assert.equal(result.unconfirmedConversations.length,4);
+assert(!turns.has(closed));assert(!turns.has(mismatch));assert(!turns.has(outside));assert(!turns.has(removed));assert.equal(turns.get(late),lateTurn);assert.equal(turns.get(a.thread),a.turn);assert.equal(turns.get(b.thread),b.turn);assert(!turns.has(stale.thread));assert(!turns.has(uncertain.thread));assert(!turns.has(bad.thread));assert.equal(turns.get(distant),distantTurn);assert(!turns.has(ended));assert.equal(turns.size,9);assert.equal(result.unconfirmedConversations.length,4);
 const agyOnly=readActive(profile,path.join(dir,'no-codex-home'));assert.equal(agyOnly.runningConversations.filter(r=>r.provider==='ANTIGRAVITY').length,2);assert.equal(agyOnly.runningConversations.filter(r=>r.provider==='CODEX').length,0);
 assert.deepEqual([hash(profile),hash(index)],before);console.log('REGISTERED_NATIVE_ACTIVE_READ_ONLY_LIFECYCLE_LONG_PARTIAL_IDENTITY_REMOVAL_PASS');

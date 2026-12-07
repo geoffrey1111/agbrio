@@ -19,7 +19,9 @@ The script uses the already installed, hash-pinned Node runtime for one finite
 read-only invocation. It reads registered source identities from the existing
 profile and validates native Codex index/rollout identity and cwd. It reads
 backwards to the latest task_started and matches completed/aborted/failed IDs;
-reads are capped at 8 MiB per registered rollout. Namespaced Windows paths use
+historical inactive-source reads are capped at 8 MiB. For a persisted running/action-required
+watch with an exact recorded turn ID, the reader continues backwards to the latest start if needed; snapshot
+state only chooses the read budget and never overrides a native terminal. Namespaced Windows paths use
 realpathSync.native. Incomplete/oversized lines and unconfirmed old sources never
 become fabricated active/idle state. Unconfirmed sources are counted, not sent as
 new questions or alerts. No Host session mutex or WatchStatus RPC is involved,
@@ -47,3 +49,13 @@ messages or provider prompts are sent. Current production capture is read only.
 Knowledge: Level 1 / METHOD-VALIDATION-004 (experimental): verify the exact script
 consumer on the old installed version. Project-local scope correction and tests;
 no new cross-project Candidate.
+
+
+Source correction after rc.232 installation: Kimodo's round started at 13:48:56Z,
+was still open at the 13:59:58Z export, and was aborted at 13:59:59Z. Its start
+was about 20.6 MB (19.7 MiB) before the tail, outside the old fixed 8 MiB scan. The local SEND
+transport is not an exclusion in the reader. Regression now covers a 22 MB open
+round and a 22 MB already-aborted round with a stale RUNNING hint: only the open
+round is exported. No package or production maintenance is part of this source
+repair. captureUnconfirmedCount counts unverified sources (old registrations,
+identity mismatches or insufficient source evidence), not live or resumable tasks.

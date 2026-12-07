@@ -10,9 +10,9 @@ try{
  $env:CODEX_HOME=Join-Path $FixtureDirectory 'home';$output=Join-Path $FixtureDirectory 'export.json'
  $global:LASTEXITCODE=0;$lines=& $source -StorageRoot $storage -Reader $reader -NodeExecutable $NodeExecutable -OutputFile $output
  $value=($lines -join "`n")|ConvertFrom-Json
- if(!$value.exportSucceeded -or $value.runningConversations.Count -ne 8 -or $LASTEXITCODE -ne 0){throw 'Actual standalone export failed'}
+ if(!$value.exportSucceeded -or $value.runningConversations.Count -ne 9 -or $LASTEXITCODE -ne 0){throw 'Actual standalone export failed'}
  $bytes=[IO.File]::ReadAllBytes($output);$saved=([Text.UTF8Encoding]::new($false,$true).GetString($bytes))|ConvertFrom-Json
- if($bytes[0] -eq 239 -or $saved.conversations.Count -ne 8 -or @($saved.conversations|Where-Object {$_.provider -eq 'ANTIGRAVITY'}).Count -ne 2){throw 'UTF-8 file lost provider IDs'}
+ if($bytes[0] -eq 239 -or $saved.conversations.Count -ne 9 -or @($saved.conversations|Where-Object {$_.provider -eq 'ANTIGRAVITY'}).Count -ne 2){throw 'UTF-8 file lost provider IDs'}
  if(@($saved.conversations|Where-Object {$_.provider -eq 'ANTIGRAVITY' -and $_.label -eq 'AGY 中文测试'}).Count -ne 2){throw 'Chinese label encoding changed'}
  $before=(Get-FileHash -LiteralPath $output).Hash
  $lines=& $source -StorageRoot $storage -Reader $reader -NodeExecutable $NodeExecutable -OutputFile $output
