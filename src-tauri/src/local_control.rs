@@ -19,7 +19,7 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
     if r.expected_instance.as_deref().is_some_and(|s|s!=host.instance_id()){return failure("APP_CONTROL_INSTANCE_CHANGED");}
     let write=matches!(r.command.as_str(),"CHAIN_AUTOSYNC_CONFIGURE"|"SHUTDOWN"|"RESUME_INTERRUPTED_QUEUE"|"PUBLISH_BOARD"|"PUBLISH_REVIEW_BOARD"|"REGISTER_CODEX_NOTICES"|"SET_ANTIGRAVITY_PERMISSIONS"|"SET_CLAUDE_MANAGER_WAKE"|"REFRESH_CLAUDE_PLUGIN"|"PATROL_ENABLE"|"PATROL_DISABLE"|"PATROL_CHANGE"|"PRODUCTION_MONITOR_CONFIGURE")
         && r.expected_instance.as_deref()==Some(host.instance_id());
-    let write=write || (r.command=="CONVERSATION_COMMAND" && r.conversation_command.as_ref().is_some_and(|v|!matches!(v["action"].as_str(),Some("READ"|"RECEIPT"))&&!(v["action"]=="MCP_TOOLS"&&v["statusOnly"]==true)) && r.expected_instance.as_deref()==Some(host.instance_id()));
+    let write=write || (r.command=="CONVERSATION_COMMAND" && r.conversation_command.as_ref().is_some_and(|v|!matches!(v["action"].as_str(),Some("READ"|"RECEIPT"|"NOTICE_RECEIPT"))&&!(v["action"]=="MCP_TOOLS"&&v["statusOnly"]==true)) && r.expected_instance.as_deref()==Some(host.instance_id()));
     if write {if let Err(code)=seen.reserve(&r){return failure(&code)}}
     let outcome=(||{
     let (data,shutdown)=match r.command.as_str(){
@@ -110,7 +110,7 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
     let reply=json!({"apiVersion":1,"requestId":r.request_id,"data":data});
     (reply,shutdown)
     })();
-    let write=write || (r.command=="CONVERSATION_COMMAND" && r.conversation_command.as_ref().is_some_and(|v|!matches!(v["action"].as_str(),Some("READ"|"RECEIPT"))&&!(v["action"]=="MCP_TOOLS"&&v["statusOnly"]==true)) && r.expected_instance.as_deref()==Some(host.instance_id()));
+    let write=write || (r.command=="CONVERSATION_COMMAND" && r.conversation_command.as_ref().is_some_and(|v|!matches!(v["action"].as_str(),Some("READ"|"RECEIPT"|"NOTICE_RECEIPT"))&&!(v["action"]=="MCP_TOOLS"&&v["statusOnly"]==true)) && r.expected_instance.as_deref()==Some(host.instance_id()));
     if write {if seen.complete(&r.request_id,&outcome.0).is_err(){if outcome.1{crate::update_safety::unseal_after_receipt_failure(core)}return failure("APP_CONTROL_REQUEST_UNCONFIRMED")}}
     outcome
 }

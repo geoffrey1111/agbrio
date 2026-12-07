@@ -3,6 +3,7 @@ const AGY_NOTICE_BACKFILL_SQL: &str = "SELECT w.thread_id,w.generation,w.snapsho
 const CLAUDE_NOTICE_BACKLOG_SQL:&str="SELECT n.* FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_sid=?1 AND s.receiver_cwd=?2 AND s.status='ACTIVE' AND s.management_zone_id IS NOT NULL AND n.kind='TURN_RESULT' AND n.status='BACKLOG' AND n.claimed_at IS NULL AND n.native_message_id IS NULL AND NOT EXISTS(SELECT 1 FROM claude_codex_notice_claims cl WHERE cl.notice_id=n.id) ORDER BY n.created_at,n.id LIMIT 64";
 use super::*;
 use serde::Deserialize;
+use serde_json::json;
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct Binding{pub receiver_sid:String,pub receiver_cwd:String,pub thread_id:String,pub generation:i64,pub source_cwd:String,pub anchor_turn:String,pub mode:String,pub goal_key:Option<String>,pub expires_at:i64}
@@ -113,6 +114,23 @@ impl RouterStore{
   let count:i64=tx.query_row("SELECT count(*) FROM claude_codex_subscriptions WHERE receiver_sid=?1 AND mode!='PI' AND status='ACTIVE' AND expires_at>?2",params![b.receiver_sid,now()],|r|r.get(0)).map_err(db_error)?;if b.mode!="PI"&&count>=128{return Err("CLAUDE_NOTICE_ACTIVE_LIMIT".into());}
   tx.execute("INSERT INTO claude_codex_subscriptions(id,receiver_sid,receiver_cwd,thread_id,generation,source_cwd,anchor_turn,mode,goal_key,expires_at,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id,b.receiver_sid,b.receiver_cwd,b.thread_id,b.generation,b.source_cwd,b.anchor_turn,b.mode,b.goal_key,b.expires_at,now()]).map_err(db_error)?;let result=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&id],subscription).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(result)
  })}
+ pub fn owner_delivery_notice(&self,source:&str,generation:i64,turn:&str,manager:&str,request:&str,blocked:bool)->Result<Value,String>{self.with_connection(|c|{
+  let receiver=manager.strip_prefix("claude_code:").filter(|id|crate::claude_code::native_id(id)).ok_or("CLAUDE_NOTICE_TARGET_INVALID")?;
+  let mut q=c.prepare("SELECT * FROM claude_codex_subscriptions WHERE thread_id=?1 AND generation=?2 AND receiver_sid=?3 AND receiver_provider='CLAUDE_CODE' AND mode='TASK' AND status='ACTIVE' AND expires_at>?4 LIMIT 1").map_err(db_error)?;
+  let sub=q.query_row(params![source,generation,receiver,now()],subscription).optional().map_err(db_error)?.ok_or("CLAUDE_NOTICE_BINDING_REQUIRED")?;drop(q);
+  if turn.is_empty()||turn.len()>256||uuid::Uuid::parse_str(request).is_err(){return Err("CLAUDE_NOTICE_TARGET_INVALID".into())}require_binding(c,&sub.binding)?;
+  if sub.management_zone_id.is_some(){super::management_zones::validate_subscription(c,&sub)?;}
+  let id=identifier(&["owner-delivery-notice-v1",&sub.id,request]);let state=if blocked{"BLOCKED_OWNER_REVIEW"}else{"DELIVERY_READY"};
+  let mut body=text(&sub,&id,turn,"OWNER_DELIVERY",state,None);
+  body.push_str(&format!("\nRemote MCP unavailable: use current-user local CLI: pwsh -NoProfile -File \"D:/apps/AI Work Router/app-control/control.ps1\" -Command ReadConversation -Compact -SessionId \"{source}\". This notice is not an instruction to install or resume."));
+  let old:Option<(String,String)>=c.query_row("SELECT text,status FROM claude_codex_notices WHERE id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
+  if let Some((prior,_))=old{if prior!=body{return Err("CLAUDE_NOTICE_REPLAY_CONFLICT".into())}}
+  else{let pending:i64=c.query_row("SELECT count(*) FROM claude_codex_notices WHERE subscription_id=?1 AND kind='OWNER_DELIVERY' AND status IN ('READY','UNKNOWN','OFFERED')",[&sub.id],|r|r.get(0)).map_err(db_error)?;if pending>=32{return Err("CLAUDE_NOTICE_PENDING_LIMIT".into())}
+   c.execute("INSERT INTO claude_codex_notices(id,subscription_id,turn_id,kind,source_state,text,created_at) VALUES(?1,?2,?3,'OWNER_DELIVERY',?4,?5,?6)",params![id,sub.id,turn,state,body,now()]).map_err(db_error)?;}
+  let status:String=c.query_row("SELECT status FROM claude_codex_notices WHERE id=?1",[&id],|r|r.get(0)).map_err(db_error)?;
+  Ok(json!({"noticeId":id,"status":status,"receiverId":manager,"transport":"EXISTING_LOCAL_TASK_NOTICE","nativeDeliveryConfirmed":status=="DELIVERED","remoteMcpRequired":false}))
+ })}
+ pub fn owner_delivery_notice_receipt(&self,id:&str)->Result<Value,String>{self.with_connection(|c|{c.query_row("SELECT status,native_message_id FROM claude_codex_notices WHERE id=?1 AND kind='OWNER_DELIVERY'",[id],|r|{let status:String=r.get(0)?;Ok(json!({"noticeId":id,"status":status,"nativeMessageId":r.get::<_,Option<String>>(1)?,"nativeDeliveryConfirmed":status=="DELIVERED"}))}).map_err(db_error)})}
  pub fn codex_notice_sources(&self,thread:Option<&str>)->Result<Vec<Subscription>,String>{self.with_connection(|c|{let mut q=c.prepare("SELECT * FROM claude_codex_subscriptions WHERE status='ACTIVE' AND mode!='PI' AND expires_at>?1 AND (?2 IS NULL OR thread_id=?2) ORDER BY created_at LIMIT 512").map_err(db_error)?;let rows=q.query_map(params![now(),thread],subscription).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)})}
  /// Native ACP result only; preserves all exact subscription and source guards.
  pub fn notify_antigravity_event(&self,thread:&str,generation:i64,turn:&str,kind:&str,state:&str,request:Option<&str>,at:i64)->Result<(),String>{self.with_connection(|c|{
@@ -275,6 +293,15 @@ impl RouterStore{
 
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn explicit_owner_delivery_uses_local_notice_and_original_id_once(){
+  let(_d,s,token,mut command,mut b)=fixture();b.mode="TASK".into();b.goal_key=None;b.expires_at=253402300799000;s.register_codex_notice(&b).unwrap();
+  let request=id();let manager=format!("claude_code:{}",b.receiver_sid);
+  let first=s.owner_delivery_notice(&b.thread_id,b.generation,"owner-turn",&manager,&request,false).unwrap();
+  assert_eq!(first["noticeId"],s.owner_delivery_notice(&b.thread_id,b.generation,"owner-turn",&manager,&request,false).unwrap()["noticeId"]);
+  assert!(s.owner_delivery_notice(&b.thread_id,b.generation,"owner-turn",&manager,&request,true).is_err());
+  command.action="OFFER".into();let offer=s.codex_notice_sync(&token,&command).unwrap();assert_eq!(offer["notice"]["kind"],"OWNER_DELIVERY");assert!(offer["notice"]["text"].as_str().unwrap().contains("ReadConversation"));
+  assert_ne!(s.owner_delivery_notice_receipt(first["noticeId"].as_str().unwrap()).unwrap()["status"],"DELIVERED");
+ }
  #[test]fn verified_pending_question_recovers_original_backlog_but_unknown_is_not_reoffered(){
   let(_d,s,token,mut p,mut b)=fixture();b.mode="TASK".into();b.goal_key=None;b.expires_at=253402300799000;
   let sub=s.register_codex_notice(&b).unwrap();

@@ -172,7 +172,7 @@ export function WatchChat({ original, api, onBack,backLabel=uiText("最近通知
  const piNotReady=pi&&state?.inputReady===false;
  const queueNext=claude||(!piNotReady&&(active||waitingExternal));
  const asyncDeliveryStatus=(id:string)=>asyncReceipts[id]?.status==='SENT'?'SENT':state?.replies.find(reply=>reply.id===id&&reply.threadId===original.threadId)?.status??asyncReceipts[id]?.status;
- const visibleAsyncQuestions=state?.asyncQuestions?.filter(r=>!isDismissed(asyncQuestionAttentionKey(original.threadId,r.requestId,r.revision)))??[];
+ const visibleAsyncQuestions=state?.asyncQuestions?.filter(r=>!r.ownerDismissed&&!isDismissed(asyncQuestionAttentionKey(original.threadId,r.requestId,r.revision)))??[];
  const pendingRequests=[...(state?.requests??[]),...visibleAsyncQuestions].filter(r=>!r.responseSent&&!('answerId' in r&&typeof r.answerId==='string'&&asyncDeliveryStatus(r.answerId)==='SENT'));
  const controlTurn=state?.controllableTurnId??state?.ownedTurnId;
  const nextMode=claude?"QUEUE":queueNext?followupMode:"SEND";

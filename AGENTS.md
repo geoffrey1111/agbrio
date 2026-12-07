@@ -1,3 +1,23 @@
+# Owner authorization 2026-12-07: publish rc.226 and generic web setup
+
+Finish the eight-item maintenance and add generic web AI custom-MCP setup in the
+existing MCP & CLI dialog. Publish the updated open-source Windows package.
+Public source must exclude local incident/native-ID records and credentials.
+Manager still owns production installation. Owner also requests immediate tunnel
+restoration; only the verified failed Cloudflared service may reconnect, never
+Host/providers or unrelated processes. Original READY action stays unexecuted.
+
+# Owner/manager 2026-12-07: eight-item outage follow-up
+
+Finish rc.226: optional questions do not block FIFO; failed native terminal turns
+release accepted queues; add exact local answer/dismiss and delivery-notice CLI;
+fresh idle send anchors, UTF-8 output and verified live snapshot publication.
+Reuse existing queue/notice workers, keep blocking approvals, active/retrying
+turns, FIFO and UNKNOWN protections. No Host/provider/process restart by this
+maintenance. Manager installs; copy installation handoffs to Root 01a24c50 through
+local CLI. Withdrawn 57cb355f and 944f942d never replay. c9cb5277 is already
+ACKNOWLEDGED and its linked continuation ae4931be is SENT; do not send it again.
+
 # Owner request 2026-12-07: restart FIFO repair
 
 Fix accepted Codex QUEUE dispatch after reconnect without replayed terminal

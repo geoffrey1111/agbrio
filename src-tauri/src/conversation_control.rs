@@ -4,6 +4,10 @@ use serde::Deserialize;
 use serde_json::{json,Value};
 #[derive(Deserialize)]#[serde(tag="action",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase",deny_unknown_fields)]
 enum Input {
+ NotifyManager{thread_id:String,generation:i64,turn_id:String,manager_id:String,#[serde(default)]blocked:bool},
+ NoticeReceipt{notice_id:String},
+ RespondQuestion{thread_id:String,request_id:String,revision:i64,answers:std::collections::HashMap<String,String>},
+ CloseQuestion{thread_id:String,generation:i64,request_id:String,revision:i64},
  McpTools{thread_id:String,#[serde(default)]status_only:bool},
  SendFallback{thread_id:String,text:String,queue_requested:bool,prior_mcp:PriorMcp},
  Read{thread_id:String,#[serde(default)]compact:bool},
@@ -20,17 +24,17 @@ fn fallback_result(id:&str,thread:&str,receipt:Option<Value>,error:Option<String
 }
 fn fallback(core:&RouterCore,id:&str,thread:&str,text:String,queue:bool,prior:PriorMcp)->Result<Value,String>{
  if prior.phase!="READ_ONLY_FAILED"||prior.prepare_attempts!=0||prior.execute_attempts!=0||prior.action_id.is_some(){return Err("FALLBACK_FORBIDDEN_RECONCILE_ORIGINAL_MCP_ACTION".into())}
- if !queue{return Err("FALLBACK_EXPLICIT_QUEUE_REQUIRED".into())}
+ if !queue&&thread.starts_with("claude_code:"){return Err("CLAUDE_QUEUE_REQUIRED".into())}
  if let Some(r)=core.store.watch_reply(id)?{
-  if r.thread_id!=thread||r.text!=text||r.mode!="QUEUE"{return Err("REPLY_ID_REUSED_WITH_DIFFERENT_CONTENT".into())}
+  if r.thread_id!=thread||r.text!=text||r.mode!=if queue{"QUEUE"}else{"SEND"}{return Err("REPLY_ID_REUSED_WITH_DIFFERENT_CONTENT".into())}
   return Ok(fallback_result(id,thread,Some(receipt_summary(&serde_json::to_value(r).map_err(|_|"REPLY_RESPONSE_INVALID")?)),None))
  }
  if core.store.watch_replies(thread)?.iter().any(|r|matches!(r.status.as_str(),"UNKNOWN"|"SENDING")){
   return Ok(fallback_result(id,thread,None,Some("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into())))
  }
  let attempt=(||{
-  let view=read(core,thread)?;let watch=core.store.codex_chat_context(thread)?;
-  let cmd=ChatCommand::Send{thread_id:thread.into(),id:id.into(),generation:watch.generation,source_sequence:None,expected_turn_id:view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned),mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
+  let view=read(core,thread)?;if !queue&&(view["externalBusy"]==true||view["ownedTurnId"].is_string()){return Err("REPLY_TARGET_ALREADY_RUNNING".into())}let watch=core.store.codex_chat_context(thread)?;
+  let cmd=ChatCommand::Send{thread_id:thread.into(),id:id.into(),generation:watch.generation,source_sequence:None,expected_turn_id:view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned),mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text,options:Default::default()};
   if thread.starts_with("claude_code:"){crate::claude_chat::command(core,cmd)}else{watch_chat::command(core,cmd)}
  })();
  let receipt=core.store.watch_reply(id)?.map(serde_json::to_value).transpose().map_err(|_|"REPLY_RESPONSE_INVALID")?.map(|r|receipt_summary(&r));
@@ -39,9 +43,25 @@ fn fallback(core:&RouterCore,id:&str,thread:&str,text:String,queue:bool,prior:Pr
 fn read(core:&RouterCore,id:&str)->Result<Value,String>{
  if id.starts_with("claude_code:"){crate::claude_chat::state(core,id)}else{watch_chat::read_value(core,id)}
 }
+fn close_question(core:&RouterCore,thread:&str,generation:i64,request:&str,revision:i64,view:&Value)->Result<Value,String>{
+ if view["watch"]["generation"]!=generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into())}
+ let card=view["asyncQuestions"].as_array().and_then(|qs|qs.iter().find(|q|q["requestId"]==request&&q["revision"]==revision)).ok_or("REPLY_REQUEST_EXPIRED")?;
+ if card["isBlocking"]!=false{return Err("QUESTION_BLOCKING_CANNOT_DISMISS".into())}
+ core.store.close_async_question(thread,generation,request,revision)?;
+ Ok(json!({"threadId":thread,"requestId":request,"ownerDismissed":true,"responseSent":card["responseSent"],"nativeSendPerformed":false}))
+}
 pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Value,String>{
  let input:Input=serde_json::from_value(input).map_err(|_|"CONVERSATION_COMMAND_INVALID")?;
  match input {
+  Input::NotifyManager{thread_id,generation,turn_id,manager_id,blocked}=>core.store.owner_delivery_notice(&thread_id,generation,&turn_id,&manager_id,request_id,blocked),
+  Input::NoticeReceipt{notice_id}=>core.store.owner_delivery_notice_receipt(&notice_id),
+  Input::RespondQuestion{thread_id,request_id,revision,answers}=>{
+   let id=router_core::codex::adapter::CodexAdapter::async_answer_id(&thread_id,&request_id);
+   watch_chat::command(core,ChatCommand::AsyncRespond{thread_id,id,request_id,revision,answers})
+  },
+  Input::CloseQuestion{thread_id,generation,request_id,revision}=>{
+   close_question(core,&thread_id,generation,&request_id,revision,&read(core,&thread_id)?)
+  },
   Input::McpTools{thread_id,status_only}=>{
    if uuid::Uuid::parse_str(&thread_id).is_err(){return Err("CODEX_EXACT_NATIVE_ID_REQUIRED".into());}
    let watch=core.store.codex_chat_context(&thread_id)?;if !watch.enabled{return Err("WATCH_PAUSED".into());}
@@ -67,6 +87,17 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
   Input::Send{thread_id,generation,expected_turn_id,mode,queue_requested,text,options}=>{
    if !matches!(mode.as_str(),"SEND"|"QUEUE"|"STEER")|| (mode=="QUEUE")!=queue_requested{return Err("REPLY_EXPLICIT_MODE_REQUIRED".into())}
    if thread_id.starts_with("claude_code:")&&mode!="QUEUE"{return Err("CLAUDE_QUEUE_REQUIRED".into())}
+   let mut expected_turn_id=expected_turn_id;
+   if mode=="SEND"&&expected_turn_id.is_none()&&!thread_id.starts_with("antigravity:")&&!thread_id.starts_with("claude_code:"){
+    if let Some(r)=core.store.watch_reply(request_id)?{
+     if r.thread_id!=thread_id||r.generation!=generation||r.mode!="SEND"||r.text!=text||r.options!=serde_json::to_value(&options).map_err(|_|"REPLY_OPTIONS_INVALID")?{return Err("REPLY_ID_REUSED_WITH_DIFFERENT_CONTENT".into())}
+     return serde_json::to_value(r).map_err(|_|"REPLY_RESPONSE_INVALID".into())
+    }
+    if let Ok(view)=read(core,&thread_id){
+     if view["externalBusy"]==true||view["ownedTurnId"].is_string(){return Err("REPLY_TARGET_ALREADY_RUNNING".into())}
+     expected_turn_id=view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned);
+    }
+   }
    let cmd=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation,source_sequence:None,expected_turn_id,mode,queue_requested,text,options};
    if thread_id.starts_with("claude_code:"){crate::claude_chat::command(core,cmd)}else{watch_chat::command(core,cmd)}
   },
@@ -108,7 +139,12 @@ fn receipt_summary(v:&Value)->Value{
   (d,RouterCore{store,session:Arc::new(Mutex::new(Default::default()))})
  }
  fn fallback_input()->Value{json!({"action":"SEND_FALLBACK","threadId":"exact","text":"authorized report","queueRequested":true,"priorMcp":{"phase":"READ_ONLY_FAILED","prepareAttempts":0,"executeAttempts":0,"actionId":null}})}
- #[test]fn fallback_rejects_any_prior_write_or_missing_queue_consent(){let(_d,c)=fixture();for field in ["prepareAttempts","executeAttempts","actionId","phase"]{let mut v=fallback_input();v["priorMcp"][field]=match field{"actionId"=>json!(Uuid::new_v4().to_string()),"phase"=>json!("EXECUTE_FAILED"),_=>json!(1)};let id=Uuid::new_v4().to_string();assert!(command(&c,&id,v).is_err());assert!(c.store.watch_reply(&id).unwrap().is_none());}let mut v=fallback_input();v["queueRequested"]=json!(false);assert!(command(&c,&Uuid::new_v4().to_string(),v).is_err());}
+ #[test]fn local_close_hides_only_exact_optional_card_and_never_answers(){
+  let(_d,c)=fixture();let view=json!({"watch":{"generation":1},"asyncQuestions":[{"requestId":"q","revision":1,"isBlocking":false,"responseSent":false}]});
+  let first=close_question(&c,"exact",1,"q",1,&view).unwrap();assert_eq!(first["responseSent"],false);assert_eq!(first["nativeSendPerformed"],false);assert_eq!(close_question(&c,"exact",1,"q",1,&view).unwrap(),first);assert_eq!(c.store.closed_async_questions().unwrap().len(),1);assert!(c.store.watch_replies("exact").unwrap().is_empty());
+  let mut blocking=view.clone();blocking["asyncQuestions"][0]["isBlocking"]=json!(true);assert_eq!(close_question(&c,"exact",1,"q",1,&blocking).unwrap_err(),"QUESTION_BLOCKING_CANNOT_DISMISS");assert!(close_question(&c,"exact",2,"q",1,&view).is_err());assert!(close_question(&c,"exact",1,"other",1,&view).is_err());assert_eq!(c.store.closed_async_questions().unwrap().len(),1);
+ }
+ #[test]fn fallback_rejects_any_prior_write_and_immediate_read_failure_is_actionable(){let(_d,c)=fixture();for field in ["prepareAttempts","executeAttempts","actionId","phase"]{let mut v=fallback_input();v["priorMcp"][field]=match field{"actionId"=>json!(Uuid::new_v4().to_string()),"phase"=>json!("EXECUTE_FAILED"),_=>json!(1)};let id=Uuid::new_v4().to_string();assert!(command(&c,&id,v).is_err());assert!(c.store.watch_reply(&id).unwrap().is_none());}let mut v=fallback_input();v["queueRequested"]=json!(false);assert_eq!(command(&c,&Uuid::new_v4().to_string(),v).unwrap()["status"],"NOT_SENT");}
  #[test]fn fallback_read_failure_returns_an_actionable_not_sent_result(){let(_d,c)=fixture();let id=Uuid::new_v4().to_string();let v=command(&c,&id,fallback_input()).unwrap();assert_eq!(v["status"],"NOT_SENT");assert!(v["errorCode"].is_string());assert_eq!(v["automaticRetry"],false);assert!(v["requiredNextAction"].as_str().unwrap().starts_with("REPORT_BLOCKED"));assert!(c.store.watch_reply(&id).unwrap().is_none());}
  #[test]fn owner_send_keeps_failed_intent_and_receipt_without_retry(){
   let(_d,c)=fixture();let id=Uuid::new_v4().to_string();let input=json!({"action":"SEND","threadId":"exact","generation":1,"expectedTurnId":null,"mode":"SEND","text":"isolated bytes"});

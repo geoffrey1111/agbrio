@@ -159,3 +159,18 @@ fn nonshared_completed_send_preserves_writer_conflicts_and_turn_races() {
         core.shutdown_owned_adapter();
     }
 }
+
+#[test]fn local_owner_send_captures_idle_anchor_once_and_replay_keeps_original(){
+ let(d,core)=fixture("IDLE",true);let request=uuid::Uuid::new_v4().to_string();let input=json!({"action":"SEND","threadId":THREAD,"generation":1,"mode":"SEND","text":"fictional owner delivery"});
+ let first=crate::conversation_control::command(&core,&request,input.clone()).unwrap();assert_eq!(first["status"],"SENT");assert_eq!(core.store.registered_codex_watch(THREAD).unwrap().snapshot.state,"RUNNING");assert_eq!(first["expectedTurnId"],"completed-empty");assert_eq!(crate::conversation_control::command(&core,&request,input.clone()).unwrap(),first);
+ let mut changed=input;changed["text"]=json!("different");assert!(crate::conversation_control::command(&core,&request,changed).is_err());
+ assert_eq!(std::fs::read_to_string(d.path().join("rpc.jsonl")).unwrap().lines().filter(|line|serde_json::from_str::<Value>(line).unwrap()["method"]=="turn/start").count(),1);core.shutdown_owned_adapter();
+}
+#[test]fn local_fallback_can_send_idle_without_queue_and_busy_remains_not_sent(){
+ for mode in ["IDLE","ACTIVE"]{let(d,core)=fixture(mode,true);let id=uuid::Uuid::new_v4().to_string();let input=json!({"action":"SEND_FALLBACK","threadId":THREAD,"text":"fictional idle fallback","queueRequested":false,"priorMcp":{"phase":"READ_ONLY_FAILED","prepareAttempts":0,"executeAttempts":0,"actionId":null}});
+ let result=crate::conversation_control::command(&core,&id,input).unwrap();assert_eq!(result["status"],if mode=="IDLE"{"SENT"}else{"NOT_SENT"});let writes=std::fs::read_to_string(d.path().join("rpc.jsonl")).unwrap().lines().filter(|line|serde_json::from_str::<Value>(line).unwrap()["method"]=="turn/start").count();assert_eq!(writes,if mode=="IDLE"{1}else{0});core.shutdown_owned_adapter();}
+}
+#[test]fn verified_live_read_replaces_stale_interrupted_management_snapshot(){
+ let(_d,core)=fixture("IDLE",true);let mut old=core.store.codex_chat_context(THREAD).unwrap().snapshot;old.state="INTERRUPTED".into();old.turn_id=Some("obsolete".into());core.store.record_codex_watch(THREAD,1,&old).unwrap();
+ let live=crate::watch_chat::state(&core,THREAD).unwrap();let saved=core.store.registered_codex_watch(THREAD).unwrap();assert_eq!(saved.snapshot.state,"RESULT_PENDING");assert_eq!(saved.snapshot.turn_id.as_deref(),Some("completed-empty"));assert_eq!(serde_json::to_value(live).unwrap()["watch"]["snapshot"]["state"],saved.snapshot.state);core.shutdown_owned_adapter();
+}

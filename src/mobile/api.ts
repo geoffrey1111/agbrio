@@ -98,6 +98,7 @@ export type MobileCodexRequestQuestion = {
 
 /** Sanitized live state only; raw app-server JSON-RPC is intentionally absent. */
 export type MobileCodexRequest = {
+  ownerDismissed?: boolean;
   requestId: string;
   revision: number;
   method: string;

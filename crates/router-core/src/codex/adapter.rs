@@ -580,7 +580,7 @@ impl CodexAdapter {
     /// backend. A completed result body is not required for execution to finish.
     /// No persisted/notLoaded/unknown projection is upgraded here.
     pub fn reconcile_shared_idle_terminal(&self,thread:&str,cwd:&str,metadata:&Value,turn:&Value)->bool{
-        if self.is_closed()||!self.is_shared_subscribed(thread)||metadata["id"].as_str()!=Some(thread)||metadata["cwd"].as_str()!=Some(cwd)||metadata.pointer("/status/type").and_then(Value::as_str)!=Some("idle")||!matches!(turn["status"].as_str(),Some("completed"|"interrupted")){return false}
+        if self.is_closed()||!self.is_shared_subscribed(thread)||metadata["id"].as_str()!=Some(thread)||metadata["cwd"].as_str()!=Some(cwd)||metadata.pointer("/status/type").and_then(Value::as_str)!=Some("idle")||!matches!(turn["status"].as_str(),Some("completed"|"interrupted"|"failed")){return false}
         let Some(id)=turn["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=256)else{return false};
         let Ok(mut registry)=self.turns.lock()else{return false};
         if registry.observed.get(thread).is_some_and(|current|current!=id)||registry.owned.get(thread).is_some_and(|current|current!=id){return false}

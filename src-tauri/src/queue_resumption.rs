@@ -26,12 +26,12 @@ pub(crate) fn release(core:&RouterCore,input:Value)->Result<Value,String>{
   }
  }
  let view=watch_chat::read_value(core,&input.thread_id)?;
- if view["watch"]["enabled"]!=true||view["watch"]["generation"]!=input.generation||view["watch"]["snapshot"]["turnId"]!=input.turn_id||view["watch"]["snapshot"]["state"]!="INTERRUPTED"||view["externalBusy"]!=false||!view["ownedTurnId"].is_null()||view["requests"].as_array().is_none_or(|q|!q.is_empty())||view["asyncQuestions"].as_array().is_some_and(|qs|qs.iter().any(|q|q["responseSent"]!=true))||view["latestTurn"]["confirmedTerminal"]!=true||view["latestTurn"]["status"]!="interrupted"{return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+ if view["watch"]["enabled"]!=true||view["watch"]["generation"]!=input.generation||view["watch"]["snapshot"]["turnId"]!=input.turn_id||view["watch"]["snapshot"]["state"]!="INTERRUPTED"||view["externalBusy"]!=false||!view["ownedTurnId"].is_null()||view["requests"].as_array().is_none_or(|qs|watch_chat::blocking_question(qs))||view["asyncQuestions"].as_array().is_some_and(|qs|watch_chat::blocking_question(qs))||view["latestTurn"]["confirmedTerminal"]!=true||view["latestTurn"]["status"]!="interrupted"{return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
  let mut session=core.session.lock().map_err(|_|"QUEUE_RESUME_NATIVE_STATE_CHANGED")?;
- if session.pending_codex_requests.values().any(|q|q.thread_id==input.thread_id&&!q.responded){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+ if session.pending_codex_requests.values().any(|q|q.thread_id==input.thread_id&&watch_chat::blocking_request(q)){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
  let a=session.adapter.as_mut().ok_or("QUEUE_RESUME_NATIVE_STATE_CHANGED")?;
  let m=watch_chat::metadata(a,&w)?;
- if a.read_async_owner_questions(&input.thread_id,m.pointer("/thread/path").and_then(Value::as_str)).iter().any(|q|q["responseSent"]!=true){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+ if watch_chat::blocking_question(&a.read_async_owner_questions(&input.thread_id,m.pointer("/thread/path").and_then(Value::as_str))){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
  let(_,cwd,fresh)=crate::codex_watch::inspect(a,&input.thread_id)?;
  if cwd!=w.cwd||a.is_turn_active(&input.thread_id)||m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active")||fresh.turn_id.as_deref()!=Some(&input.turn_id)||a.terminal_turn_status(&input.thread_id,&input.turn_id).as_deref()!=Some("interrupted"){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
  crate::role_bridge::require_idle_goal(&input.thread_id,&a.get_goal(&input.thread_id)?)?;

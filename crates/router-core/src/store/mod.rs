@@ -17,6 +17,7 @@ pub mod member_auto_continue;
 pub mod production_monitor;
 pub mod chain_autosync;
 pub mod queue_resumption;
+pub mod question_closures;
 pub mod management_reporting;
 pub mod management_reminders;
 pub mod patrol;
@@ -122,6 +123,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("production-monitor-v1", include_str!("../../migrations/normal/048_production_monitor.sql")),
     ("queue-resumption-v1", include_str!("../../migrations/normal/049_queue_resumption.sql")),
     ("chain-autosync-v1", include_str!("../../migrations/normal/050_chain_autosync.sql")),
+    ("owner-question-closures-v1", include_str!("../../migrations/normal/051_owner_question_closures.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[

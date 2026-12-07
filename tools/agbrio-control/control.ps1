@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('DeliveryHelp','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -27,8 +27,11 @@ param(
  [guid]$RequestId=[guid]::NewGuid()
 )
 $ErrorActionPreference='Stop'
+$OutputEncoding=[Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding=$OutputEncoding
+[Console]::InputEncoding=$OutputEncoding
 if($Command -eq 'DeliveryHelp'){
- @{schemaVersion=1;command='SendConversationFallback';cliPath=$PSCommandPath;requestId='Save one stable GUID before calling';input=@{threadId='<full native ID>';text='<authorized message>';queueRequested=$true;priorMcp=@{phase='READ_ONLY_FAILED';prepareAttempts=0;executeAttempts=0;actionId=$null}};usage='pwsh -NoProfile -File <cliPath> -Command SendConversationFallback -ChangeJsonFile <utf8.json> -RequestId <stable-guid>';authority='AUTHORIZED_LOCAL_SHELL_ONLY_NOT_REMOTE_MCP';forbidden='Any MCP prepare/execute attempt or actionId: reconcile original receipt instead';failure='Report BLOCKED with errorCode and replyId; do not silently finish at NOT_SENT';network='Does not call ChatGPT MCP gateway or restart any provider'}|ConvertTo-Json -Depth 6
+ @{schemaVersion=1;message='本地发送与问题卡操作';command='SendConversationFallback';cliPath=$PSCommandPath;requestId='Save one stable GUID before calling';input=@{threadId='<full native ID>';text='<authorized message>';queueRequested=$true;priorMcp=@{phase='READ_ONLY_FAILED';prepareAttempts=0;executeAttempts=0;actionId=$null}};usage='pwsh -NoProfile -File <cliPath> -Command SendConversationFallback -ChangeJsonFile <utf8.json> -RequestId <stable-guid>';authority='AUTHORIZED_LOCAL_SHELL_ONLY_NOT_REMOTE_MCP';forbidden='Any MCP prepare/execute attempt or actionId: reconcile original receipt instead';failure='Report BLOCKED with errorCode and replyId; do not silently finish at NOT_SENT';encoding='UTF-8 without BOM';directSend='SendConversation mode SEND: omitted/null expectedTurnId selects freshly read idle turn (rc.226+); explicit stale ID rejected; busy requires explicit QUEUE or STEER';fallbackModes='queueRequested false sends only when idle; true explicitly queues; Claude requires true';questions='RespondConversationQuestion {threadId,requestId,revision,answers:<exact-id map>}; CloseConversationQuestion {threadId,generation,requestId,revision} locally dismisses only isBlocking:false, never answers';noticeFallback='NotifyManager {threadId,generation,turnId,managerId,blocked:false} -RequestId <stable-guid> uses the existing local TASK subscription/plugin, metadata only; DeliveryNoticeReceipt {noticeId} distinguishes accepted vs native DELIVERED; ReadConversation works offline';network='Does not call ChatGPT MCP gateway or restart any provider'}|ConvertTo-Json -Depth 6
  return
 }
 
@@ -164,6 +167,10 @@ try {
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='SEND_FALLBACK';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
   }
+  'NotifyManager' {if(!$PSBoundParameters.ContainsKey('RequestId') -or !$ChangeJson){throw 'CLAUDE_NOTICE_ORIGINAL_REQUEST_REQUIRED'};$payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='NOTIFY_MANAGER';$ChangeJson=$payload|ConvertTo-Json -Depth 6 -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'DeliveryNoticeReceipt' {if(!$ChangeJson){throw 'CLAUDE_NOTICE_ID_REQUIRED'};$payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='NOTICE_RECEIPT';$ChangeJson=$payload|ConvertTo-Json -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'RespondConversationQuestion' {if(!$ChangeJson){throw 'QUESTION_INPUT_REQUIRED'};$payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='RESPOND_QUESTION';$ChangeJson=$payload|ConvertTo-Json -Depth 10 -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'CloseConversationQuestion' {if(!$ChangeJson){throw 'QUESTION_INPUT_REQUIRED'};$payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='CLOSE_QUESTION';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
   'SendConversation' {
    if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'REPLY_ORIGINAL_REQUEST_ID_REQUIRED'}
    if(!$ChangeJson){throw 'Exact threadId/generation/mode/text required'}
@@ -270,7 +277,7 @@ try {
  $result | ConvertTo-Json -Depth 30 -Compress
 } catch {
  $code=$_.Exception.Message
- if($code -notmatch '^(APP_|PUBLISHED_BOARD_|MANAGEMENT_|CONVERSATION_CREATION_|CONVERSATION_COMMAND_|ANTIGRAVITY_|PATROL_|REPLY_|FALLBACK_|WATCH_|QUEUE_RESUME_|CODEX_|AUTO_CONTINUE_|CLAUDE_)[A-Z_]+$'){$code='APP_CONTROL_UNREACHABLE'}
+ if($code -notmatch '^(APP_|PUBLISHED_BOARD_|MANAGEMENT_|CONVERSATION_CREATION_|CONVERSATION_COMMAND_|ANTIGRAVITY_|PATROL_|REPLY_|FALLBACK_|WATCH_|QUEUE_RESUME_|CODEX_|AUTO_CONTINUE_|QUESTION_|CLAUDE_)[A-Z_]+$'){$code='APP_CONTROL_UNREACHABLE'}
  @{errorCode=$code;state='UNCONFIRMED';automaticWriteRetry=$false;requestId=$RequestId.ToString();requiredNextAction='REPORT_BLOCKED_AND_RECONCILE_ORIGINAL_REQUEST_NO_RESEND'} | ConvertTo-Json -Compress
  exit 1
 }
