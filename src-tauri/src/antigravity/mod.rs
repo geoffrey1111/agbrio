@@ -903,6 +903,18 @@ pub(crate) fn auto_continue_state(core:&RouterCore,key:&str)->Result<Value,Strin
  if !svc.client.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?.as_ref().is_some_and(|c|!c.rpc.closed()){return Err("AUTO_CONTINUE_ADAPTER_NOT_LOADED".into())}
  state(core,key)
 }
+// Observe only an existing ACP client. Calling client() here would start a
+// provider merely to render the watch list.
+pub(crate) fn observe_watch(core:&RouterCore,w:&mut router_core::store::codex_watch::CodexWatch){
+ let client=core.session.try_lock().ok().and_then(|s|s.antigravity.client.try_lock().ok().and_then(|c|c.clone()));
+ let Some(c)=client.filter(|c|!c.rpc.closed())else{if w.snapshot.state=="RUNNING"{w.snapshot.state="UNKNOWN".into();}return};
+ let Ok(sessions)=c.sessions.try_lock()else{return};
+ let live=sessions.values().find(|s|s.key==w.thread_id);
+ let Some(live)=live else{if w.snapshot.state=="RUNNING"{w.snapshot.state="UNKNOWN".into();}return};
+ let permission=c.permissions.try_lock().ok().is_some_and(|p|p.values().any(|p|sessions.get(&p.session).is_some_and(|s|s.key==w.thread_id)));
+ w.snapshot.state=if permission{"ACTION_REQUIRED".into()}else if live.active.is_some(){"RUNNING".into()}else if w.snapshot.state=="RUNNING"{"IDLE".into()}else{w.snapshot.state.clone()};
+ w.checked_at=now();
+}
 pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
     let mut w = core.store.codex_chat_context(key)?;
     let meta = core.store.managed_conversation(key)?;

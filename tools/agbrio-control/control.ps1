@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
- [ValidateSet('DeliveryHelp','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','WatchStatus','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -177,6 +177,7 @@ try {
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='SEND';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
   }
+  'WatchStatus' {$ChangeJson='{"action":"WATCH_STATUS"}';$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
   'ReadMessageReceipt' {
    if(!$ChangeJson){throw 'Exact threadId/replyId required'}
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='RECEIPT';$ChangeJson=$payload|ConvertTo-Json -Compress

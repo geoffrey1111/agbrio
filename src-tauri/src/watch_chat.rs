@@ -92,7 +92,12 @@ pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
   json!({"oldestReplyId":r.id,"queuedCount":pending.len(),"waitingSince":r.created_at,"ageMs":view.checked_at.saturating_sub(r.created_at),"reason":reason,"automaticReplay":false})
  });
  let mut value=serde_json::to_value(view).map_err(|_|"WATCH_CHAT_FAILED")?;
- value["queueStatus"]=json!(wait);Ok(value)
+ value["queueStatus"]=json!(wait);separate_closed_questions(&mut value);Ok(value)
+}
+fn separate_closed_questions(value:&mut Value){
+ let Some(cards)=value["asyncQuestions"].as_array_mut()else{return};
+ let all=std::mem::take(cards);let (closed,open):(Vec<_>,Vec<_>)=all.into_iter().partition(|q|q["ownerDismissed"]==true);
+ *cards=open;value["closedAsyncQuestions"]=json!(closed);
 }
 pub(crate) fn state(core:&RouterCore,id:&str)->Result<ChatState,String>{
  if id.starts_with("pi:"){return pi_state(core,id);}
@@ -679,4 +684,5 @@ import readline from 'node:readline';const cwd=process.argv[2];readline.createIn
   rt.block_on(handle.shutdown());c.shutdown_owned_adapter();std::fs::write(root.join("host-http-proof.json"),serde_json::to_vec_pretty(&json!({"productionHostHttp":true,"sharedAdapter":true,"sameThread":true,"anonymousBlocked":true,"explicitFollowup":true,"replaySameAck":true,"onePersistedReply":true,"sharedLoadedGoalCheckedBeforeResume":true,"manualExternalTurnRunningWhileOldResultRetained":true,"newExecutionResultSyncedAfterManualTurn":true,"manualTurnNotOwnedByRouter":true,"noAutomaticHandoff":true,"sourceBlockHttp200":true,"wrongRoleBlockReadDenied":true,"interruptedRoleHttp200":true,"priorCompleteReplyRetained":true,"interruptedDoesNotCreateHandoff":true,"proxyExited":true,"userUat":false})).unwrap()).unwrap();
  }
 
+ #[test]fn closed_optional_cards_leave_pending_list_without_fake_native_answer(){let mut view=json!({"asyncQuestions":[{"requestId":"open","isBlocking":true,"responseSent":false},{"requestId":"closed","ownerDismissed":true,"responseSent":false}]});separate_closed_questions(&mut view);assert_eq!(view["asyncQuestions"].as_array().unwrap().len(),1);assert_eq!(view["asyncQuestions"][0]["requestId"],"open");assert_eq!(view["closedAsyncQuestions"][0]["requestId"],"closed");assert_eq!(view["closedAsyncQuestions"][0]["responseSent"],false);}
 }

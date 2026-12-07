@@ -69,7 +69,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  let g=store.connect_assistant_instance(AssistantConnectionInput{label:"compact fixture".into(),expires_at:expires}).unwrap();
  store.enable_codex_watch("exact","fixture",&dir.path().to_string_lossy(),&router_core::store::codex_watch::WatchSnapshot{state:"RUNNING".into(),turn_id:Some("turn".into()),item_id:None,text:"字".repeat(10000)}).unwrap();
  let core=RouterCore{store,session:Arc::new(Mutex::new(Session::default())),};
- let result=call(&core,&g.id,"agbrio_read_app",json!({"view":"WATCHES"})).unwrap();assert_eq!(result["view"],"WATCHES");assert_eq!(result["watches"][0]["turnId"],"turn");assert_eq!(result["watches"][0]["summary"].as_str().unwrap().chars().count(),600);assert_eq!(result["watches"][0]["summaryTruncated"],true);assert!(result.get("actions").is_none());assert!(result.get("inbox").is_none());assert!(core.session.lock().unwrap().adapter.is_none());
+ let result=call(&core,&g.id,"agbrio_read_app",json!({"view":"WATCHES"})).unwrap();assert_eq!(result["view"],"WATCHES");assert_eq!(result["watches"][0]["turnId"],"turn");assert_eq!(result["watches"][0]["lastTurnResult"],Value::Null);assert_eq!(result["watches"][0]["state"],"RUNNING");assert!(result["watches"][0].get("runtime").is_none());assert!(result.get("actions").is_none());assert!(result.get("inbox").is_none());assert!(core.session.lock().unwrap().adapter.is_none());
  assert!(call(&core,&g.id,"agbrio_read_app",json!({"view":"BOGUS"})).is_err());assert!(call(&core,&g.id,"agbrio_read_app",json!({"view":"WATCHES","extra":true})).is_err());
 }
 

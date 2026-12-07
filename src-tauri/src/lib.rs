@@ -122,6 +122,7 @@ mod push;
 mod runtime_reconciler;
 mod role_bridge;
 mod assistant_mcp;
+mod watch_status;
 mod assistant_files;
 mod conversation_control;
 mod assistant_events;

@@ -181,3 +181,21 @@ The native app/installed forceRefresh API targets that loaded thread's hosted
 Apps tool snapshot on its original backend at the next turn boundary.
 No configuration file is written. Status metadata is retained only while the
 original thread/backend is loaded, not as a growing persistent task journal.
+
+## Post-install state and closed questions (rc.227)
+
+`WatchStatus` reads existing in-memory active native/ACP turns. It starts no
+provider and sends nothing. The installer prints this list once after readiness;
+`runningObservationAvailable:false` means the read was unavailable, not all idle.
+The list does not prove who started a turn. Read it again before sending Continue.
+
+Use `CloseConversationQuestion -ChangeJsonFile <utf8.json>` with exact
+`{threadId,generation,requestId,revision}` to dismiss an optional card already
+answered by ordinary SEND. It never marks a native answer as sent. In rc.227,
+read_chat/ReadConversation lists these under `closedAsyncQuestions`, apart from
+pending `asyncQuestions`. Blocking native questions still require a real answer.
+
+`agbrio_read_app` with `view:"WATCHES"` returns a compact first page. Continue with
+`offset:nextOffset` until `hasMore:false`; `limit` defaults to 32, max50 and bounded
+response bytes. `state` is a top-level field; there is no nested `snapshot` here.
+AGY UNKNOWN means activity could not be observed, not that it is safe to send.

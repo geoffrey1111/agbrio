@@ -56,6 +56,12 @@ function Start-UpdatedHost {
  }
  Wait-UpdatedHost -TargetVersion $TargetVersion -TargetExecutable $TargetExecutable
 }
+function Read-PostInstallRunning {
+ param([scriptblock]$Observe={Read-Control 'WatchStatus'})
+ # One optional read after installation. Never a gate, retry loop or resume.
+ try{$observed=& $Observe;return @{runningObservationAvailable=$true;runningConversations=@($observed.runningConversations);runningObservationAt=$observed.checkedAt}}
+ catch{return @{runningObservationAvailable=$false;runningConversations=$null;runningObservationError=$_.Exception.Message}}
+}
 
 function Stop-UpdateHost($Owner){
  try{$stopped=Read-Control 'Stop' $Owner.instanceId;if($stopped.state -ne 'STOPPED'){throw 'APP_CONTROL_SHUTDOWN_UNCONFIRMED'}}catch{
@@ -92,5 +98,7 @@ try{
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed version differs'}
  $ready=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
- [pscustomobject]@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false}|ConvertTo-Json
+ $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;runningMeaning='Already active at this one read, not automatic resume. Read WatchStatus again before sending Continue.'}
+ $result+=Read-PostInstallRunning
+ $result|ConvertTo-Json -Depth 6
 }finally{$lock.Dispose()}

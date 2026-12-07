@@ -1,3 +1,13 @@
+# Manager follow-up 2026-12-07: rc.226 post-install repairs
+
+Package rc.227, manager installs. Close the exact already-answered optional Root
+card locally, never resend its answer. Distinguish another manager's SEND from
+Host automatic replay. Add one optional post-install in-memory active-list read,
+not admission, pre/post snapshots, persistence, backup or automatic continuation.
+WATCHES must be compact, paginated and show AGY activity without starting ACP.
+Continue read-only tunnel diagnosis; do not change Windows/network settings or
+restart Host/providers. Production business messages are not test fixtures.
+
 # Owner authorization 2026-12-07: publish rc.226 and generic web setup
 
 Finish the eight-item maintenance and add generic web AI custom-MCP setup in the
