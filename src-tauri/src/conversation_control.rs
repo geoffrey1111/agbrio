@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::{json,Value};
 #[derive(Deserialize)]#[serde(tag="action",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase",deny_unknown_fields)]
 enum Input {
+ TurnOutcomes{previous_turns:Vec<crate::watch_status::PreviousTurn>},
  WatchStatus{#[serde(default)]previous_turns:Vec<crate::watch_status::PreviousTurn>},
  NotifyManager{thread_id:String,generation:i64,turn_id:String,manager_id:String,#[serde(default)]blocked:bool},
  NoticeReceipt{notice_id:String},
@@ -61,6 +62,7 @@ pub(crate) fn dismiss_optional(core:&RouterCore,thread:&str,generation:i64,reque
 pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Value,String>{
  let input:Input=serde_json::from_value(input).map_err(|_|"CONVERSATION_COMMAND_INVALID")?;
  match input {
+  Input::TurnOutcomes{previous_turns}=>crate::watch_status::turn_outcomes(core,&previous_turns),
   Input::WatchStatus{previous_turns}=>crate::watch_status::owner_running(core,&previous_turns),
   Input::NotifyManager{thread_id,generation,turn_id,manager_id,blocked}=>core.store.owner_delivery_notice(&thread_id,generation,&turn_id,&manager_id,request_id,blocked),
   Input::NoticeReceipt{notice_id}=>core.store.owner_delivery_notice_receipt(&notice_id),

@@ -4,6 +4,8 @@ pub fn current(thread:&str,cwd:&str,turn:&str)->Result<Option<&'static str>,Stri
  let home=std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(||std::env::var_os("USERPROFILE").map(|v|PathBuf::from(v).join(".codex"))).ok_or("CODEX_SOURCE_INDEX_UNAVAILABLE")?;
  read_at(&home,thread,cwd,turn)
 }
+#[cfg(feature="test-support")]
+pub fn fixture_at(home:&Path,thread:&str,cwd:&str,turn:&str)->Result<Option<&'static str>,String>{read_at(home,thread,cwd,turn)}
 fn read_at(home:&Path,thread:&str,cwd:&str,turn:&str)->Result<Option<&'static str>,String>{
  use rusqlite::OptionalExtension;
  let fail=||"CODEX_TURN_OUTCOME_UNCONFIRMED".to_owned();

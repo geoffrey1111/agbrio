@@ -211,3 +211,10 @@ For MCP idle-only continuation use SEND_CHAT mode SEND with fresh generation and
 expectedTurnId; do not use AUTO. Already-active threads need no continuation.
 For exact already-answered optional cards, RESPOND_CHAT input may contain only
 {generation,revision,closeOptional:true}; this closes locally without an answer.
+
+
+### Captured interruptions (rc.231)
+The direct updater now calls ReadTurnOutcomes once for its in-memory pre-Stop
+threadId/turnId pairs, independently of WatchStatus and the provider session lock.
+It makes no post-update WatchStatus observation and adds no retry/background
+worker. The list contains exact original turn_aborted IDs; unknown remains unknown.

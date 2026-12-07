@@ -1,3 +1,12 @@
+# Manager/owner correction 2026-12-07: minimal interruption comparison
+
+Package rc.231; manager installs. Remember active IDs and turnIds once in memory
+before Stop, then compare those exact native rollout terminals once after update.
+No post-update WatchStatus dependency, new retry layers, admission, backups,
+ledgers, background worker or task continuation. Session BUSY must not suppress
+this lock-independent comparison. The four rc.230 interruptions were already
+resumed by management; do not resend to them. Copy the actual handoff to Root.
+
 # Manager follow-up 2026-12-07: rc.229 installation feedback
 
 Package rc.230; manager installs. BUSY optional status reads retry at most three
