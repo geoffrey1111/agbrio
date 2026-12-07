@@ -76,12 +76,12 @@ fn shared_idle_completed_without_assistant_accepts_next_reviewed_send_once() {
     core.shutdown_owned_adapter();
 }
 #[test]
-fn persisted_cold_active_unknown_and_interrupted_never_become_confirmed() {
+fn persisted_cold_active_unknown_and_nonshared_never_become_confirmed() {
     for (mode, shared) in [
         ("COLD", true),
         ("ACTIVE", true),
         ("UNKNOWN", true),
-        ("INTERRUPTED", true),
+        ("INTERRUPTED", false),
         ("IDLE", false),
     ] {
         let (d, core) = fixture(mode, shared);
@@ -107,15 +107,15 @@ fn terminal_reconcile_preserves_newer_owned_turn_and_exact_identity() {
         .unwrap();
     let metadata = json!({"id":THREAD,"cwd":d.path().to_str().unwrap(),"status":{"type":"idle"}});
     let turn = json!({"id":"completed-empty","status":"completed"});
-    assert!(!adapter.reconcile_shared_idle_completed(
+    assert!(!adapter.reconcile_shared_idle_terminal(
         "other",
         d.path().to_str().unwrap(),
         &metadata,
         &turn
     ));
-    assert!(!adapter.reconcile_shared_idle_completed(THREAD, "wrong-cwd", &metadata, &turn));
+    assert!(!adapter.reconcile_shared_idle_terminal(THREAD, "wrong-cwd", &metadata, &turn));
     adapter.mark_turn_started(THREAD, "newer");
-    assert!(!adapter.reconcile_shared_idle_completed(
+    assert!(!adapter.reconcile_shared_idle_terminal(
         THREAD,
         d.path().to_str().unwrap(),
         &metadata,

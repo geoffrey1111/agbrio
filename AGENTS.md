@@ -1,3 +1,12 @@
+# Owner request 2026-12-07: restart FIFO repair
+
+Fix accepted Codex QUEUE dispatch after reconnect without replayed terminal
+notifications, and preserve ResumeInterruptedQueue errors in owner CLI. Package
+rc.225 for manager installation; no Host/provider/process restarts by maintenance.
+The requested reply 57cb355f is already CANCELLED and Root is running; do not
+resend that withdrawn message. Preserve FIFO, original hashes and UNKNOWN fences.
+See docs/QUEUE_RESTART_RC225.md.
+
 # Owner authorization 2026-12-07: restore 530 and light dead-tunnel recovery
 
 The owner requests immediate restoration plus automatic recovery without CPU/UI

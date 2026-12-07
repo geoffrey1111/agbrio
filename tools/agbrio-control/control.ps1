@@ -270,7 +270,7 @@ try {
  $result | ConvertTo-Json -Depth 30 -Compress
 } catch {
  $code=$_.Exception.Message
- if($code -notmatch '^(APP_|PUBLISHED_BOARD_|MANAGEMENT_|CONVERSATION_CREATION_|CONVERSATION_COMMAND_|ANTIGRAVITY_|PATROL_|REPLY_|FALLBACK_|WATCH_|CLAUDE_)[A-Z_]+$'){$code='APP_CONTROL_UNREACHABLE'}
+ if($code -notmatch '^(APP_|PUBLISHED_BOARD_|MANAGEMENT_|CONVERSATION_CREATION_|CONVERSATION_COMMAND_|ANTIGRAVITY_|PATROL_|REPLY_|FALLBACK_|WATCH_|QUEUE_RESUME_|CODEX_|AUTO_CONTINUE_|CLAUDE_)[A-Z_]+$'){$code='APP_CONTROL_UNREACHABLE'}
  @{errorCode=$code;state='UNCONFIRMED';automaticWriteRetry=$false;requestId=$RequestId.ToString();requiredNextAction='REPORT_BLOCKED_AND_RECONCILE_ORIGINAL_REQUEST_NO_RESEND'} | ConvertTo-Json -Compress
  exit 1
 }

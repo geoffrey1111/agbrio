@@ -53,3 +53,10 @@ OAuth MCP proxy independence does not preserve that execution channel on Host
 replacement. Without a new execution service, wait for AGY's current prompt to
 finish before upgrading. The owner's explicit Force direct-install behavior is
 unchanged; no new admission gate, automatic resume, polling or daemon is added.
+
+rc.225 restart repair: accepted FIFO can load its exact cold interrupted target,
+then confirms terminal status only from the same loaded shared backend while
+idle. Replayed turn/completed events are not required. ResumeInterruptedQueue
+preserves QUEUE_RESUME_* reasons instead of masking them as a transport outage.
+Pending human questions, active Goals, SENDING/UNKNOWN and cancelled receipts
+retain their normal guards. See [restart evidence](QUEUE_RESTART_RC225.md).

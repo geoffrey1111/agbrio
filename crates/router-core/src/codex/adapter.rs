@@ -576,17 +576,18 @@ impl CodexAdapter {
             if let Some(id)=turn["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=256){if let Ok(mut r)=self.turns.lock(){r.reconcile_shared_current(thread,id);}}
         }
     }
-    /// Reconcile a missed completion notification from the SAME loaded shared
+    /// Reconcile a missed terminal notification from the SAME loaded shared
     /// backend. A completed result body is not required for execution to finish.
-    /// No persisted/notLoaded/unknown/interrupted projection is upgraded here.
-    pub fn reconcile_shared_idle_completed(&self,thread:&str,cwd:&str,metadata:&Value,turn:&Value)->bool{
-        if self.is_closed()||!self.is_shared_subscribed(thread)||metadata["id"].as_str()!=Some(thread)||metadata["cwd"].as_str()!=Some(cwd)||metadata.pointer("/status/type").and_then(Value::as_str)!=Some("idle")||turn["status"]!="completed"{return false}
+    /// No persisted/notLoaded/unknown projection is upgraded here.
+    pub fn reconcile_shared_idle_terminal(&self,thread:&str,cwd:&str,metadata:&Value,turn:&Value)->bool{
+        if self.is_closed()||!self.is_shared_subscribed(thread)||metadata["id"].as_str()!=Some(thread)||metadata["cwd"].as_str()!=Some(cwd)||metadata.pointer("/status/type").and_then(Value::as_str)!=Some("idle")||!matches!(turn["status"].as_str(),Some("completed"|"interrupted")){return false}
         let Some(id)=turn["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=256)else{return false};
         let Ok(mut registry)=self.turns.lock()else{return false};
         if registry.observed.get(thread).is_some_and(|current|current!=id)||registry.owned.get(thread).is_some_and(|current|current!=id){return false}
+        let status=turn["status"].as_str().unwrap();
         let key=(thread.to_owned(),id.to_owned());
-        if registry.terminal.get(&key).is_some_and(|status|status!="completed"){return false}
-        if !registry.terminal.contains_key(&key){registry.finish(thread,id,"completed");registry.read_confirmed.insert(key);}
+        if registry.terminal.get(&key).is_some_and(|old|old!=status){return false}
+        if !registry.terminal.contains_key(&key){registry.finish(thread,id,status);registry.read_confirmed.insert(key);}
         drop(registry);self.note_turn_diagnostic(thread,turn);true
     }
     pub fn note_turn_diagnostic(&self,thread:&str,turn:&Value){
