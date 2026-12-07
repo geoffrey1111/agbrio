@@ -31,12 +31,13 @@ pub fn prepare() -> Result<(), String> {
     if !ready {
         // First launch creates only empty D folders and compatibility links.
         // Existing real data requires the independently run stopped-Host updater.
-        use base64ct::Encoding;
-        let script=format!("& {{ {} }}",include_str!("../../tools/agbrio-control/storage-layout.ps1"));
-        let wide:Vec<u8>=script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let installed_script=std::env::current_exe().map_err(|_|"AGBRIO_STORAGE_PREPARE_FAILED")?.parent().ok_or("AGBRIO_STORAGE_PREPARE_FAILED")?.join("app-control/storage-layout.ps1");
+        #[cfg(debug_assertions)]
+        let installed_script=if installed_script.is_file(){installed_script}else{PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tools/agbrio-control/storage-layout.ps1")};
+        if std::fs::read(&installed_script).map_err(|_|"AGBRIO_STORAGE_HELPER_MISSING")?.as_slice()!=include_bytes!("../../tools/agbrio-control/storage-layout.ps1"){return Err("AGBRIO_STORAGE_HELPER_CHANGED".into())}
         let standard_shell=PathBuf::from(std::env::var_os("ProgramFiles").ok_or("PROGRAMFILES_UNAVAILABLE")?).join("PowerShell/7/pwsh.exe");
         let shell=if standard_shell.is_file(){standard_shell}else{PathBuf::from("pwsh.exe")};
-        let output=Command::new(shell).args(["-NoProfile","-NonInteractive","-EncodedCommand",&base64ct::Base64::encode_string(&wide)])
+        let output=Command::new(shell).args(["-NoProfile","-NonInteractive","-File"]).arg(&installed_script)
             .env("AGBRIO_STORAGE_ROOT",&root).creation_flags(0x08000000).output()
             .map_err(|_|"AGBRIO_STORAGE_PREPARE_FAILED")?;
         if !output.status.success() {return Err("AGBRIO_STORAGE_MIGRATION_REQUIRED".into());}

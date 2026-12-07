@@ -269,15 +269,39 @@ mod service {
 /// watchdog never elevates and receives only the existing service's query/start rights (0x14).
 #[cfg(windows)]
 pub(crate) fn request_setup(resource_dir:std::path::PathBuf)->Result<(),String>{
- use base64ct::{Base64,Encoding};use std::os::windows::process::CommandExt;
- let script=resource_dir.join("web-availability/setup-service-recovery.ps1");if !script.is_file(){return Err("WEB_RECOVERY_SETUP_MISSING".into());}
- let evidence=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("WEB_RECOVERY_SETUP_UNAVAILABLE")?).join("AIWorkRouter/data/web-recovery");
- let quote=|p:&std::path::Path|format!("'{}'",p.to_string_lossy().replace('\'',"''"));
- let command=format!(r#"$ErrorActionPreference='Stop';$owner=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$script={};$evidence={};New-Item -ItemType Directory -Path $evidence -Force|Out-Null;try{{$setupArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$script+'"'),'-OwnerSid',$owner,'-EvidenceDirectory',('"'+$evidence+'"'));$p=Start-Process -FilePath $PSHOME\powershell.exe -ArgumentList $setupArgs -Verb RunAs -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){{throw 'Setup did not complete'}}}}catch{{@{{status='ADMIN_SETUP_NOT_COMPLETED'}}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $evidence 'setup-result.json') -Encoding utf8}}"#,quote(&script),quote(&evidence));
- let bytes:Vec<u8>=command.encode_utf16().flat_map(u16::to_le_bytes).collect();
+ use windows::{core::PCWSTR,Win32::{Foundation::{CloseHandle,HANDLE},UI::{Shell::{ShellExecuteExW,SHELLEXECUTEINFOW,SEE_MASK_NOCLOSEPROCESS},WindowsAndMessaging::SW_HIDE},System::{Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED,COINIT_DISABLE_OLE1DDE},Threading::{GetCurrentProcess,GetExitCodeProcess,WaitForSingleObject,INFINITE}}}};
+ let script=resource_dir.join("web-availability/setup-service-recovery.ps1");
+ verify_setup_script(&script)?;
+ let evidence=crate::storage_layout::app_root()?.join("data/web-recovery");
+ std::fs::create_dir_all(&evidence).map_err(|_|"WEB_RECOVERY_SETUP_UNAVAILABLE")?;
+ let owner=crate::local_control::process_owner_sid(unsafe{GetCurrentProcess()})?;
+ let parameters=setup_parameters(&script,&evidence,&owner);
  let executable=std::path::PathBuf::from(std::env::var_os("WINDIR").ok_or("WEB_RECOVERY_SETUP_UNAVAILABLE")?).join("System32/WindowsPowerShell/v1.0/powershell.exe");
  if SETUP_PENDING.swap(true,Ordering::AcqRel){return Err("WEB_RECOVERY_SETUP_ALREADY_PENDING".into());}
- let child=std::process::Command::new(executable).args(["-NoProfile","-NonInteractive","-EncodedCommand",&Base64::encode_string(&bytes)]).creation_flags(0x08000000).spawn();
- match child {Ok(mut child)=>{std::thread::spawn(move||{let _=child.wait();SETUP_PENDING.store(false,Ordering::Release);});Ok(())},Err(_)=>{SETUP_PENDING.store(false,Ordering::Release);Err("WEB_RECOVERY_SETUP_UNAVAILABLE".into())}}
+ // An explicit UI setup request uses normal Windows UAC and -File. No inline
+ // command, encoded payload or execution-policy override. Never block the UI.
+ std::thread::spawn(move||{
+  let com=unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE)}.is_ok();
+  let wide=|s:&str|s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+  let verb=wide("runas");let file=wide(&executable.to_string_lossy());let args=wide(&parameters);
+  let mut launch=SHELLEXECUTEINFOW{cbSize:std::mem::size_of::<SHELLEXECUTEINFOW>()as u32,fMask:SEE_MASK_NOCLOSEPROCESS,lpVerb:PCWSTR(verb.as_ptr()),lpFile:PCWSTR(file.as_ptr()),lpParameters:PCWSTR(args.as_ptr()),nShow:SW_HIDE.0,..Default::default()};
+  let success=unsafe{ShellExecuteExW(&mut launch)}.is_ok();
+  if success&&!launch.hProcess.is_invalid(){let mut code=1;unsafe{WaitForSingleObject(HANDLE(launch.hProcess.0),INFINITE);let _=GetExitCodeProcess(launch.hProcess,&mut code);let _=CloseHandle(launch.hProcess);}if code!=0{let _=std::fs::write(evidence.join("setup-result.json"),br#"{"status":"ADMIN_SETUP_NOT_COMPLETED","reason":"CHILD_EXIT_FAILED_CHECK_EXECUTION_POLICY"}"#);}}
+  else{let _=std::fs::write(evidence.join("setup-result.json"),br#"{"status":"ADMIN_SETUP_NOT_COMPLETED"}"#);}
+  if com{unsafe{CoUninitialize()}}
+  SETUP_PENDING.store(false,Ordering::Release);
+ });Ok(())
+}
+fn verify_setup_script(script:&std::path::Path)->Result<(),String>{
+ if std::fs::read(script).map_err(|_|"WEB_RECOVERY_SETUP_MISSING")?.as_slice()!=include_bytes!("../resources/web-availability/setup-service-recovery.ps1"){return Err("WEB_RECOVERY_SETUP_CHANGED".into())}Ok(())
+}
+fn setup_parameters(script:&std::path::Path,evidence:&std::path::Path,owner:&str)->String{
+ format!("-NoProfile -NonInteractive -File \"{}\" -OwnerSid \"{}\" -EvidenceDirectory \"{}\"",script.display(),owner,evidence.display())
 }
 #[cfg(not(windows))]pub(crate) fn request_setup(_:std::path::PathBuf)->Result<(),String>{Err("WEB_RECOVERY_SETUP_UNAVAILABLE".into())}
+
+#[cfg(test)]mod setup_launch_tests{
+ use super::*;
+ #[test]fn plaintext_setup_arguments_keep_paths_literal_and_do_not_override_policy(){let args=setup_parameters(std::path::Path::new("D:/Owner's Apps/Agbrio/setup.ps1"),std::path::Path::new("D:/data/诊断"),"S-1-5-21-123-1001");assert!(args.contains("-File \"D:/Owner's Apps/Agbrio/setup.ps1\""));assert!(args.contains("-EvidenceDirectory \"D:/data/诊断\""));assert!(!args.to_ascii_lowercase().contains("encodedcommand"));assert!(!args.to_ascii_lowercase().contains("executionpolicy"));}
+ #[test]fn altered_setup_resource_is_rejected_before_elevation(){let d=tempfile::tempdir().unwrap();let path=d.path().join("setup.ps1");std::fs::write(&path,include_bytes!("../resources/web-availability/setup-service-recovery.ps1")).unwrap();assert!(verify_setup_script(&path).is_ok());std::fs::write(&path,b"changed").unwrap();assert_eq!(verify_setup_script(&path).unwrap_err(),"WEB_RECOVERY_SETUP_CHANGED");}
+}

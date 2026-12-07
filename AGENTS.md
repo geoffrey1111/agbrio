@@ -1,3 +1,15 @@
+# Owner correction 2026-12-07: transparent maintenance, preserve Defender
+
+Defender flagged the temporary inline PowerShell recovery command as ClickFix;
+the exact rule is unconfirmed. Do not rerun it, encode/rename/split it to evade
+inspection, restore the detection, disable protection or add exclusions. Routine
+recovery uses existing native service APIs only. Explicit setup uses plain -File,
+normal Windows UAC/execution policy and verified bundled helper bytes. Remove
+encoded bootstrap and policy overrides from these setup/storage launch paths.
+Package rc.229 including rc.228 repairs; manager installs. Current bridge recovered
+without a rerun of the blocked command. Logging was explicitly approved and the
+service arguments are configured for next start; no healthy restart for logging.
+
 # Owner restoration scope 2026-12-07: confirmed HTTP2 false readiness
 
 The ongoing owner instruction to restore the failed bridge includes the observed
