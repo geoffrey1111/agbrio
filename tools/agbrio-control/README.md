@@ -199,3 +199,15 @@ pending `asyncQuestions`. Blocking native questions still require a real answer.
 `offset:nextOffset` until `hasMore:false`; `limit` defaults to 32, max50 and bounded
 response bytes. `state` is a top-level field; there is no nested `snapshot` here.
 AGY UNKNOWN means activity could not be observed, not that it is safe to send.
+
+
+### Direct updater status (rc.230)
+The installer reports exact original interrupted Codex turns and current active
+threads separately, from one in-memory before/after observation. No task ledger,
+idle wait or automatic resume is created. Optional WatchStatus BUSY retries at
+most three reads and cannot turn INSTALLED_AND_RUNNING into helper exit 1.
+Missing observation is explicitly unavailable, never an empty idle claim.
+For MCP idle-only continuation use SEND_CHAT mode SEND with fresh generation and
+expectedTurnId; do not use AUTO. Already-active threads need no continuation.
+For exact already-answered optional cards, RESPOND_CHAT input may contain only
+{generation,revision,closeOptional:true}; this closes locally without an answer.

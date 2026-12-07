@@ -4,8 +4,12 @@ $tree=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoo
 $fn=$tree.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-PostInstallRunning'},$true)
 . ([scriptblock]::Create($fn.Extent.Text))
 $script:calls=0
-$r=Read-PostInstallRunning { $script:calls++;@{runningConversations=@(@{threadId='exact';turnId='native'});checkedAt=12}}
-if($script:calls -ne 1 -or !$r.runningObservationAvailable -or $r.runningConversations[0].threadId -ne 'exact'){throw 'Running observation lost or repeated'}
-$r=Read-PostInstallRunning {$script:calls++;throw 'fixture busy'}
-if($script:calls -ne 2 -or $r.runningObservationAvailable -or $null -ne $r.runningConversations){throw 'Optional observation became a gate or empty-success claim'}
-'ONE_POST_INSTALL_READ_NO_GATE_RETRY_OR_RESUME_PASS'
+$r=Read-PostInstallRunning -PollMilliseconds 0 -Observe { $script:calls++;if($script:calls -lt 3){$global:LASTEXITCODE=1;throw 'WATCH_STATUS_BUSY_RETRY_READ'};@{runningConversations=@(@{threadId='exact';turnId='new'});checkedAt=12;turnOutcomes=@(@{threadId='exact';turnId='old';outcome='INTERRUPTED';alreadyRunning=$true});interruptedConversations=@(@{threadId='exact';turnId='old';outcome='INTERRUPTED';alreadyRunning=$true})}} -PreviousTurns @(@{threadId='exact';turnId='old'})
+if($script:calls -ne 3 -or !$r.runningObservationAvailable -or $LASTEXITCODE -ne 0 -or $r.interruptedConversations[0].turnId -ne 'old' -or !$r.interruptedConversations[0].alreadyRunning){throw 'BUSY retry lost interruption or leaked exit 1'}
+$script:calls=0
+$r=Read-PostInstallRunning -PollMilliseconds 0 -Observe {$script:calls++;$global:LASTEXITCODE=1;throw 'WATCH_STATUS_BUSY_RETRY_READ'}
+if($script:calls -ne 3 -or $r.runningObservationAvailable -or $null -ne $r.runningConversations -or $LASTEXITCODE -ne 0){throw 'Permanent BUSY changed successful install exit or claimed idle'}
+$script:calls=0
+$r=Read-PostInstallRunning -PollMilliseconds 0 -Observe {$script:calls++;$global:LASTEXITCODE=1;throw 'different failure'}
+if($script:calls -ne 1 -or $r.runningObservationAvailable -or $LASTEXITCODE -ne 0){throw 'Non-BUSY observation retried or exit leaked'}
+'POSTINSTALL_BOUNDED_BUSY_RETRY_NO_EXIT_LEAK_NO_REPLAY_PASS'

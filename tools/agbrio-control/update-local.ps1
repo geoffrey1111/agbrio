@@ -19,9 +19,10 @@ $ErrorActionPreference='Stop'
 function Assert-Hash([string]$Path,[string]$Expected){
  if((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $Expected){throw "Checksum mismatch: $Path"}
 }
-function Read-Control([string]$Operation,[string]$Expected=''){
+function Read-Control([string]$Operation,[string]$Expected='',[string]$Change=''){
  $global:LASTEXITCODE=0
- $lines=& $control -Command $Operation -Executable $exe -ExpectedInstance $Expected
+ $controlArguments=@{Command=$Operation;Executable=$exe;ExpectedInstance=$Expected};if($Change){$controlArguments.ChangeJson=$Change}
+ $lines=& $control @controlArguments
  if($LASTEXITCODE -ne 0){throw "Agbrio CLI failed: $Operation. $lines"}
  $value=($lines -join "`n")|ConvertFrom-Json
  if($value.errorCode){throw [string]$value.errorCode}
@@ -57,10 +58,17 @@ function Start-UpdatedHost {
  Wait-UpdatedHost -TargetVersion $TargetVersion -TargetExecutable $TargetExecutable
 }
 function Read-PostInstallRunning {
- param([scriptblock]$Observe={Read-Control 'WatchStatus'})
- # One optional read after installation. Never a gate, retry loop or resume.
- try{$observed=& $Observe;return @{runningObservationAvailable=$true;runningConversations=@($observed.runningConversations);runningObservationAt=$observed.checkedAt}}
- catch{return @{runningObservationAvailable=$false;runningConversations=$null;runningObservationError=$_.Exception.Message}}
+ param([scriptblock]$Observe={param($previous)
+   $change=if($previous.Count){@{previousTurns=@($previous|ForEach-Object {@{threadId=$_.threadId;turnId=$_.turnId}})}|ConvertTo-Json -Depth 5 -Compress}else{''}
+   Read-Control 'WatchStatus' '' $change
+  },[object[]]$PreviousTurns=@(),[ValidateRange(1,3)][int]$Attempts=3,[int]$PollMilliseconds=200)
+ # Bounded observation retries only; never idle admission, a ledger or task replay.
+ try{
+  for($attempt=1;$attempt -le $Attempts;$attempt++){
+   try{$observed=& $Observe $PreviousTurns;return @{runningObservationAvailable=$true;runningConversations=@($observed.runningConversations);runningObservationAt=$observed.checkedAt;interruptionObservationAvailable=($PreviousTurns.Count -eq 0 -or $null -ne $observed.turnOutcomes);interruptedConversations=@($observed.interruptedConversations);turnOutcomes=@($observed.turnOutcomes)}}
+   catch{$message=$_.Exception.Message;$global:LASTEXITCODE=0;if($message -notmatch 'WATCH_STATUS_BUSY_RETRY_READ' -or $attempt -eq $Attempts){return @{runningObservationAvailable=$false;runningConversations=$null;interruptedConversations=$null;interruptionObservationAvailable=$false;runningObservationError=$message}};if($PollMilliseconds -gt 0){Start-Sleep -Milliseconds $PollMilliseconds}}
+  }
+ }finally{$global:LASTEXITCODE=0}
 }
 
 function Stop-UpdateHost($Owner){
@@ -89,7 +97,8 @@ try{
  if($installed -eq [semver]$Version){Assert-Hash $exe $NativeSha256;Wait-UpdatedHost -TargetVersion $Version -TargetExecutable $exe|ConvertTo-Json;return}
  Write-Host "Direct update: Agbrio $installed -> $Version"
  $running=@(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'"|Where-Object {$_.ExecutablePath -ieq $exe})
- if($running.Count){$owner=Read-Control 'Status';if($owner.appVersion -cne "$installed"){throw 'Installed/running version differs'};Stop-UpdateHost $owner}
+ $before=@{runningObservationAvailable=$true;runningConversations=@()}
+ if($running.Count){$owner=Read-Control 'Status';if($owner.appVersion -cne "$installed"){throw 'Installed/running version differs'};$before=Read-PostInstallRunning;Stop-UpdateHost $owner}
  $until=[datetime]::UtcNow.AddSeconds(30)
  while(@(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'"|Where-Object {$_.ExecutablePath -ieq $exe}).Count){if([datetime]::UtcNow -ge $until){throw 'Installed Host still running'};Start-Sleep -Milliseconds 250}
  $priorTemp=$env:TEMP;$priorTmp=$env:TMP;$scratch=Join-Path $StorageRoot 'temp';New-Item -ItemType Directory -Path $scratch -Force|Out-Null
@@ -98,7 +107,11 @@ try{
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed version differs'}
  $ready=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
- $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;runningMeaning='Already active at this one read, not automatic resume; an empty list does not prove all idle. Use ContinueConversation (ALREADY_RUNNING sends nothing) instead of AUTO.'}
- $result+=Read-PostInstallRunning
+ $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;runningMeaning='Already active at this one read, not automatic resume; an empty list does not prove all idle. Use local ContinueConversation (ALREADY_RUNNING sends nothing), or MCP SEND_CHAT mode SEND with fresh generation/expectedTurnId; never AUTO for continuation.'}
+ $previous=@($before.runningConversations|Select-Object -First 32)
+ $result+=Read-PostInstallRunning -PreviousTurns $previous
+ $result.activeCaptureTruncated=@($before.runningConversations).Count -gt 32
+ if(!$before.runningObservationAvailable){$result.interruptionObservationAvailable=$false;$result.interruptedConversations=$null;$result.interruptionObservationError="BEFORE_ACTIVE_SET_UNAVAILABLE"}
  $result|ConvertTo-Json -Depth 6
+ $global:LASTEXITCODE=0
 }finally{$lock.Dispose()}

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json,Value};
 #[derive(Deserialize)]#[serde(tag="action",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase",deny_unknown_fields)]
 enum Input {
- WatchStatus,
+ WatchStatus{#[serde(default)]previous_turns:Vec<crate::watch_status::PreviousTurn>},
  NotifyManager{thread_id:String,generation:i64,turn_id:String,manager_id:String,#[serde(default)]blocked:bool},
  NoticeReceipt{notice_id:String},
  RespondQuestion{thread_id:String,request_id:String,revision:i64,answers:std::collections::HashMap<String,String>},
@@ -44,17 +44,24 @@ fn fallback(core:&RouterCore,id:&str,thread:&str,text:String,queue:bool,prior:Pr
 fn read(core:&RouterCore,id:&str)->Result<Value,String>{
  if id.starts_with("claude_code:"){crate::claude_chat::state(core,id)}else{watch_chat::read_value(core,id)}
 }
-fn close_question(core:&RouterCore,thread:&str,generation:i64,request:&str,revision:i64,view:&Value)->Result<Value,String>{
+fn optional_card<'a>(generation:i64,request:&str,revision:i64,view:&'a Value)->Result<&'a Value,String>{
  if view["watch"]["generation"]!=generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into())}
- let card=view["asyncQuestions"].as_array().and_then(|qs|qs.iter().find(|q|q["requestId"]==request&&q["revision"]==revision)).ok_or("REPLY_REQUEST_EXPIRED")?;
- if card["isBlocking"]!=false{return Err("QUESTION_BLOCKING_CANNOT_DISMISS".into())}
+ let card=["asyncQuestions","closedAsyncQuestions"].into_iter().filter_map(|key|view[key].as_array()).flatten().find(|q|q["requestId"]==request&&q["revision"]==revision).ok_or("REPLY_REQUEST_EXPIRED")?;
+ if card["isBlocking"]!=false{return Err("QUESTION_BLOCKING_CANNOT_DISMISS".into())}Ok(card)
+}
+fn close_question(core:&RouterCore,thread:&str,generation:i64,request:&str,revision:i64,view:&Value)->Result<Value,String>{
+ let card=optional_card(generation,request,revision,view)?;
  core.store.close_async_question(thread,generation,request,revision)?;
- Ok(json!({"threadId":thread,"requestId":request,"ownerDismissed":true,"responseSent":card["responseSent"],"nativeSendPerformed":false}))
+ Ok(json!({"threadId":thread,"requestId":request,"ownerDismissed":true,"resolution":"CLOSED_LOCALLY","responseSent":card["responseSent"],"nativeSendPerformed":false}))
+}
+pub(crate) fn validate_optional_dismissal(core:&RouterCore,thread:&str,generation:i64,request:&str,revision:i64)->Result<(),String>{optional_card(generation,request,revision,&read(core,thread)?)?;Ok(())}
+pub(crate) fn dismiss_optional(core:&RouterCore,thread:&str,generation:i64,request:&str,revision:i64)->Result<Value,String>{
+ close_question(core,thread,generation,request,revision,&read(core,thread)?)
 }
 pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Value,String>{
  let input:Input=serde_json::from_value(input).map_err(|_|"CONVERSATION_COMMAND_INVALID")?;
  match input {
-  Input::WatchStatus=>crate::watch_status::owner_running(core),
+  Input::WatchStatus{previous_turns}=>crate::watch_status::owner_running(core,&previous_turns),
   Input::NotifyManager{thread_id,generation,turn_id,manager_id,blocked}=>core.store.owner_delivery_notice(&thread_id,generation,&turn_id,&manager_id,request_id,blocked),
   Input::NoticeReceipt{notice_id}=>core.store.owner_delivery_notice_receipt(&notice_id),
   Input::RespondQuestion{thread_id,request_id,revision,answers}=>{

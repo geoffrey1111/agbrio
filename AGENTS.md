@@ -1,3 +1,13 @@
+# Manager follow-up 2026-12-07: rc.229 installation feedback
+
+Package rc.230; manager installs. BUSY optional status reads retry at most three
+short reads and must never leak exit 1 after successful installation. Capture
+active turns once in memory, report exact original interrupted turns and current
+active threads after installation; no idle gate, backup, ledger or task replay.
+Expose MCP idle-only continuation using explicit SEND_CHAT, never AUTO-to-STEER.
+Optional question dismissal is explicit, revision-bound, local and sends no answer.
+Keep compact WATCHES and AGY activity projections. Copy actual handoff to Root.
+
 # Owner correction 2026-12-07: transparent maintenance, preserve Defender
 
 Defender flagged the temporary inline PowerShell recovery command as ClickFix;

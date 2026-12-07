@@ -22,6 +22,7 @@ pub(crate) enum Operation{
  RespondChat{thread_id:String,request_id:String,input:crate::host_application::MobileCodexResponseInput},
  AcknowledgeUnknownChat{thread_id:String,reply_id:String,generation:i64},
  RecoverUnknownChat{thread_id:String,reply_id:String,generation:i64},
+ DismissChatQuestion{thread_id:String,generation:i64,request_id:String,revision:i64},
 }
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -59,12 +60,19 @@ pub(crate) fn normalize(input:&mut router_core::store::assistant_actions::Action
   Operation::SendChat{thread_id,mode,queue_requested,..}=>{
    if thread_id.starts_with(router_core::store::claude_manual::PREFIX)&&matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"){
     input.input["mode"]=json!("QUEUE");input.input["queueRequested"]=json!(true);
-   }else if !queue_requested&&matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"){input.input["mode"]=json!("AUTO");}
+   }else if !queue_requested&&matches!(mode.as_str(),"AUTO"|"QUEUE"){input.input["mode"]=json!("AUTO");}
   },_=>{}
  }Ok(())
 }
 pub(crate) fn decode(operation:&str,mut input:Value)->Result<Operation,String>{
  normalize_pi_control(operation,&mut input)?;
+ if operation=="RESPOND_CHAT"&&input.pointer("/input/closeOptional").is_some(){
+  #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]struct Close{thread_id:String,request_id:String,input:Body}
+  #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]struct Body{generation:i64,revision:i64,close_optional:bool}
+  let close:Close=serde_json::from_value(input).map_err(|_|"ASSISTANT_ARGUMENTS_INVALID: closeOptional requires only generation/revision and true, never answers or decision")?;
+  if !close.input.close_optional||close.input.generation<1||close.input.revision<1{return Err("ASSISTANT_ARGUMENTS_INVALID: exact optional card identity required".into())}
+  return Ok(Operation::DismissChatQuestion{thread_id:close.thread_id,generation:close.input.generation,request_id:close.request_id,revision:close.input.revision});
+ }
  if operation=="RESPOND_CHAT"{validate_response_shape(&input)?;}
  if operation=="CREATE_CHAT"{validate_create_shape(&input)?;}
  let mut obj=input.as_object().cloned().ok_or("ASSISTANT_ARGUMENTS_INVALID")?;
@@ -141,6 +149,7 @@ pub(crate) fn validate(core:&RouterCore,op:&Operation)->Result<(),String>{
   Operation::AcknowledgeUnknownChat{thread_id,reply_id,generation}=>{if thread_id.starts_with("pi:"){let task=core.store.pi_task(thread_id)?;if task.generation!=*generation||core.store.pi_command_receipt(&task.id,reply_id)?.status!="UNKNOWN"{return Err("PI_UNKNOWN_RECEIPT_REQUIRED".into());}return Ok(());}chat_context(core,thread_id,*generation)?;let r=core.store.watch_reply(reply_id)?.ok_or("REPLY_NOT_FOUND")?;if r.thread_id!=*thread_id||r.status!="UNKNOWN"{return Err("ASSISTANT_UNKNOWN_RECEIPT_REQUIRED".into());}},
   Operation::RemoveWatchItem{kind,id,generation,removed}=>{if kind=="WATCH"{let expected=generation.ok_or("ASSISTANT_WATCH_GENERATION_REQUIRED")?;if *removed{watch(core,id,expected)?;}else if core.store.registered_codex_watch(id)?.generation!=expected{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}}else if kind=="EVENT"{core.store.codex_watch_event(id.parse().map_err(|_|"WATCH_SEQUENCE_INVALID")?)?;}else{return Err("WATCH_REMOVAL_INVALID".into());}},
   Operation::MarkNotificationRead{sequence}=>{core.store.codex_watch_event(*sequence)?;},
+  Operation::DismissChatQuestion{thread_id,generation,request_id,revision}=>{crate::conversation_control::validate_optional_dismissal(core,thread_id,*generation,request_id,*revision)?;},
   Operation::RespondChat{thread_id,request_id,input}=>{crate::watch_chat::assistant_response_command(core,thread_id,request_id,input)?;},
   Operation::EnableWatch{thread_id,pi_access,management}=>{if let Some(m)=management {if pi_access.is_some(){return Err("MANAGEMENT_JOIN_ACCESS_CHANGE_UNSUPPORTED".into());}return validate_management_join(core,thread_id,m);}if thread_id.trim().is_empty()||thread_id.len()>256{return Err("ASSISTANT_ARGUMENTS_INVALID".into());}if let Some(access)=pi_access{if !thread_id.starts_with("pi:"){return Err("PI_ACCESS_REQUIRES_PI_TASK".into());}crate::pi::application::validate_access_change(core,thread_id,access)?;}},
   Operation::StopChat{thread_id,..}=>if thread_id.trim().is_empty()||thread_id.len()>256{return Err("ASSISTANT_ARGUMENTS_INVALID".into());},
@@ -177,7 +186,7 @@ pub(crate) fn execute(core:&RouterCore,aid:&str,op:Operation)->Result<Value,Stri
    if thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::send(core,&thread_id,aid,generation,&mode,text,options,true);}
    if thread_id.starts_with("pi:"){return crate::pi::application::send(core,&thread_id,aid,generation,&mode,queue_requested,text,&options);}
    if thread_id.starts_with(router_core::store::claude_manual::PREFIX){return crate::assistant_claude::send(core,aid,thread_id,generation,source_sequence,mode,queue_requested,expected_turn_id,text,options);}
-   let (mode,expected_turn_id)=if mode=="STEER"||(mode=="QUEUE"&&queue_requested){(mode,expected_turn_id)}else{
+   let (mode,expected_turn_id)=if matches!(mode.as_str(),"SEND"|"STEER")||(mode=="QUEUE"&&queue_requested){(mode,expected_turn_id)}else{
     crate::watch_chat::automatic_reply_target(core,&thread_id,generation,expected_turn_id)?
    };
    crate::watch_chat::command(core,crate::watch_chat::ChatCommand::Send{thread_id,id:aid.into(),generation,source_sequence,expected_turn_id,mode,queue_requested,text,options})
@@ -187,6 +196,26 @@ pub(crate) fn execute(core:&RouterCore,aid:&str,op:Operation)->Result<Value,Stri
   Operation::StopChat{thread_id,turn_id}=>{if thread_id.starts_with("pi:"){crate::pi::application::stop(core,&thread_id,aid,&turn_id)}else{crate::watch_chat::command(core,crate::watch_chat::ChatCommand::Stop{thread_id,turn_id})}},
   Operation::RespondChat{thread_id,request_id,input}=>{let command=crate::watch_chat::assistant_response_command(core,&thread_id,&request_id,&input)?;crate::watch_chat::command(core,command)},
   Operation::RecoverUnknownChat{thread_id,reply_id,generation}=>crate::watch_chat::recover_unknown(core,aid,&thread_id,&reply_id,generation),
+  Operation::DismissChatQuestion{thread_id,generation,request_id,revision}=>crate::conversation_control::dismiss_optional(core,&thread_id,generation,&request_id,revision),
   Operation::AcknowledgeUnknownChat{thread_id,reply_id,..}=>crate::watch_chat::command(core,crate::watch_chat::ChatCommand::AcknowledgeUnknown{thread_id,id:reply_id,confirmed:true}),
+ }
+}
+
+#[cfg(test)] mod maintenance_tests {
+ use super::*;
+ #[test] fn optional_close_works_with_cached_operation_enum_and_rejects_answers() {
+  let good=json!({"threadId":"exact","requestId":"q","input":{"generation":1,"revision":2,"closeOptional":true}});
+  assert!(matches!(decode("RESPOND_CHAT",good.clone()).unwrap(),Operation::DismissChatQuestion{generation:1,revision:2,..}));
+  for key in ["answers","decision"] {let mut v=good.clone();v["input"][key]=json!({"q":"invented"});assert!(decode("RESPOND_CHAT",v).is_err());}
+  let mut v=good;v["input"]["closeOptional"]=json!(false);assert!(decode("RESPOND_CHAT",v).is_err());
+ }
+ #[test] fn explicit_send_keeps_idle_only_semantics_and_never_resolves_auto() {
+  let mut input:router_core::store::assistant_actions::ActionInput=serde_json::from_value(json!({"requestId":"fixture","operation":"SEND_CHAT","input":{"threadId":"exact","generation":1,"mode":"SEND","text":"continue fixture"}})).unwrap();
+  normalize(&mut input).unwrap();assert_eq!(input.input["mode"],"SEND");
+  let d=tempfile::tempdir().unwrap();let store=std::sync::Arc::new(router_core::store::RouterStore::open_at(d.path().join("db")).unwrap());
+  store.enable_codex_watch("exact","isolated",&d.path().to_string_lossy(),&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+  let core=RouterCore{store,session:std::sync::Arc::new(std::sync::Mutex::new(Default::default()))};let id=uuid::Uuid::new_v4().to_string();
+  assert!(execute(&core,&id,decode("SEND_CHAT",input.input).unwrap()).is_err());
+  assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().mode,"SEND");
  }
 }

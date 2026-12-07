@@ -177,7 +177,7 @@ try {
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='SEND';$ChangeJson=$payload|ConvertTo-Json -Depth 8 -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
   }
-  'WatchStatus' {$ChangeJson='{"action":"WATCH_STATUS"}';$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
+  'WatchStatus' {$statusInput=if($ChangeJson){ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}else{@{}};$statusInput.action='WATCH_STATUS';$ChangeJson=$statusInput|ConvertTo-Json -Depth 6 -Compress;$owner=Invoke-Control 'STATUS' $ExpectedInstance;Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId}
   'ReadMessageReceipt' {
    if(!$ChangeJson){throw 'Exact threadId/replyId required'}
    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable;$payload.action='RECEIPT';$ChangeJson=$payload|ConvertTo-Json -Compress
