@@ -47,6 +47,45 @@ enum ServiceStep{Start,Running,Wait,Timeout}
 fn service_step(state:u32,elapsed:u64)->ServiceStep{
  match state {1=>ServiceStep::Start,4=>ServiceStep::Running,2|3 if elapsed<90=>ServiceStep::Wait,_=>ServiceStep::Timeout}
 }
+#[derive(Default)]
+struct DeadPolicy{connector:Option<String>,since:Option<u64>,last:Option<u64>,attempts:std::collections::VecDeque<u64>}
+impl DeadPolicy{
+ fn tick(&mut self,eligible:bool,connector:Option<&str>,now:u64)->bool{
+  self.attempts.retain(|at|now.saturating_sub(*at)<3600);
+  let Some(id)=connector.filter(|_|eligible)else{self.connector=None;self.since=None;return false};
+  if self.connector.as_deref()!=Some(id){self.connector=Some(id.into());self.since=Some(now);return false}
+  if now.saturating_sub(self.since.unwrap_or(now))<120||self.last.is_some_and(|at|now.saturating_sub(at)<600)||self.attempts.len()>=2{return false}
+  self.last=Some(now);self.attempts.push_back(now);true
+ }
+}
+#[derive(Default)]struct TunnelProbe{ready:bool,zero:bool,connector:Option<String>}
+fn tunnel_probe(status:u16,body:&str)->TunnelProbe{
+ let value:serde_json::Value=serde_json::from_str(body).unwrap_or_default();
+ let count=value["readyConnections"].as_u64();
+ let connector=value["connectorId"].as_str().filter(|s|uuid::Uuid::parse_str(s).is_ok()).map(str::to_owned);
+ TunnelProbe{ready:status==200&&count.is_some_and(|n|n>0),zero:status==503&&value["status"]==503&&count==Some(0)&&connector.is_some(),connector}
+}
+fn inspect_tunnel(response:reqwest::blocking::Response)->TunnelProbe{
+ let status=response.status().as_u16();let mut body=String::new();if response.take(4096).read_to_string(&mut body).is_err(){return TunnelProbe::default()}tunnel_probe(status,&body)
+}
+fn confirmed_dead(local:bool,tunnel:&TunnelProbe,public:&PublicProbe)->bool{local&&tunnel.zero&&!public.ready&&public.tunnel_missing}
+#[derive(Debug,PartialEq)]enum DeadRecovery{Started,Unchanged}
+trait DeadService{fn identity(&mut self)->Result<(u32,u32),()>;fn stop(&mut self)->Result<(),()>;fn start(&mut self)->Result<(),()>;fn wait(&mut self);}
+// No stop unless the exact service instance is still Running and a fresh
+// local-zero/public-1033/healthy-Host check agrees. Never kills a process.
+fn restart_dead(service:&mut impl DeadService,cancel:&AtomicBool,fresh:impl FnOnce()->bool)->Result<DeadRecovery,()>{
+ if cancel.load(Ordering::Acquire){return Err(())}
+ let identity=service.identity()?;if identity.0!=4||identity.1==0||!fresh(){return Ok(DeadRecovery::Unchanged)}
+ if cancel.load(Ordering::Acquire){return Err(())}if service.identity()?!=identity{return Ok(DeadRecovery::Unchanged)}
+ service.stop()?;
+ for elapsed in 0..=90{
+  if cancel.load(Ordering::Acquire){return Err(())}
+  let current=service.identity()?;
+  if current.0==1{service.start()?;return Ok(DeadRecovery::Started)}
+  if current.0==4&&current.1!=identity.1{return Ok(DeadRecovery::Unchanged)}
+  if elapsed==90{return Err(())}service.wait();
+ }Err(())
+}
 #[derive(Clone,Copy,Debug,PartialEq)]
 enum ServiceRecovery{Started,Running}
 #[derive(Default)]
@@ -68,7 +107,7 @@ fn tunnel_recovery_eligible(local:bool,tunnel:bool,public:&PublicProbe,allowed:b
 impl Watchdog {
  pub(crate) fn status(&self)->Status {let mut status=self.status.lock().map(|s|s.clone()).unwrap_or_default();status.setup_pending=SETUP_PENDING.load(Ordering::Acquire);status}
  pub(crate) fn recovery_history(&self)->serde_json::Value{self.recovery.lock().map(|r|serde_json::json!(r.iter().cloned().collect::<Vec<_>>())).unwrap_or_default()}
- fn record_recovery(&self,outcome:&str){if let Ok(mut rows)=self.recovery.lock(){if rows.len()>=16{rows.pop_front();}rows.push_back(serde_json::json!({"at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"operation":"START_STOPPED_SERVICE_ONLY","outcome":outcome}));}}
+ fn record_recovery(&self,outcome:&str){if let Ok(mut rows)=self.recovery.lock(){if outcome=="RUNNING_LEFT_UNCHANGED"&&rows.back().is_some_and(|r|r["outcome"]==outcome){return;}if rows.len()>=16{rows.pop_front();}rows.push_back(serde_json::json!({"at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"operation":if outcome.contains("DEAD_TUNNEL")||outcome.contains("ZERO_CONNECTION")||outcome.contains("SERVICE_INSTANCE"){"RECOVER_CONFIRMED_DEAD_TUNNEL"}else{"START_STOPPED_SERVICE_ONLY"},"outcome":outcome}));}}
  pub(crate) fn retry(&self){self.wake.store(true,Ordering::Release);}
  pub(crate) fn stop(&self){self.stop.store(true,Ordering::Release);if let Ok(mut slot)=self.worker.lock(){if let Some(t)=slot.take(){let _=t.join();}}}
  pub(crate) fn start(self:&Arc<Self>,host:crate::HostRuntime,core:crate::RouterCore,config:crate::mobile_http::MobileHttpConfig){
@@ -77,13 +116,13 @@ impl Watchdog {
    let client=match reqwest::blocking::Client::builder().timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build(){Ok(c)=>c,Err(_)=>return};
    let local_client=match reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build(){Ok(c)=>c,Err(_)=>return};
    let private_client=match reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(5)).redirect(reqwest::redirect::Policy::none()).build(){Ok(c)=>c,Err(_)=>return};
-   let since=Instant::now();let mut policy=TunnelPolicy::default();let mut local_policy=RecoveryPolicy::default();let mut count=0;
+   let since=Instant::now();let mut dead_policy=DeadPolicy::default();let mut policy=TunnelPolicy::default();let mut local_policy=RecoveryPolicy::default();let mut count=0;
    while !guard.stop.load(Ordering::Acquire){
     let config=crate::mobile_http::managed_config(&config);
     host.ensure_mobile(core.clone(),config.clone());
     let local=local_client.get(format!("http://127.0.0.1:{}/v1/mobile/auth/session",config.port)).header("host",&config.allowed_host).send().is_ok_and(|r|r.status().is_success()&&r.headers().get("x-aiwr-host-instance").and_then(|v|v.to_str().ok())==Some(host.instance_id()));
     let legacy=crate::mobile_http::legacy_cloudflare_recovery(&config);
-    let tunnel=legacy&&local_client.get("http://127.0.0.1:20241/ready").send().is_ok_and(|r|r.status().is_success());
+    let tunnel_probe=if legacy{local_client.get("http://127.0.0.1:20241/ready").send().map(inspect_tunnel).unwrap_or_default()}else{TunnelProbe::default()};let tunnel=tunnel_probe.ready;
     let allowed=legacy&&service::can_recover();
     let external_client=if crate::mobile_http::config_method(&config)=="TAILSCALE_SERVE"{&private_client}else{&client};
     let configured=config.allowed_origin.starts_with("https://");
@@ -95,7 +134,21 @@ impl Watchdog {
     if local_policy.tick(!local,since.elapsed().as_secs()) && !guard.stop.load(Ordering::Acquire){host.restart_mobile_listener(core.clone(),config.clone());}
     // A positive /ready can outlive a usable edge connection. Only explicit
     // Cloudflare 1033 overrides it; Access/DNS/origin errors do not.
-    if policy.tick(tunnel_recovery_eligible(local,tunnel,&public_probe,allowed),since.elapsed().as_secs()) && !guard.stop.load(Ordering::Acquire){
+    let restart=dead_policy.tick(legacy&&confirmed_dead(local,&tunnel_probe,&public_probe)&&service::can_restart(),tunnel_probe.connector.as_deref(),since.elapsed().as_secs());
+    if restart&&!guard.stop.load(Ordering::Acquire){
+     let expected=tunnel_probe.connector.as_deref();
+     let result=service::recover_dead(&guard.stop,||{
+      // Public/local checks first; the final zero-connection probe is adjacent
+      // to the service PID recheck and Stop, rather than several network waits old.
+      let fresh_public=external_client.get(format!("{}/v1/mobile/auth/session",config.allowed_origin.trim_end_matches('/'))).header("cache-control","no-cache").send().map(|r|inspect_public(r,host.instance_id())).unwrap_or_default();
+      if fresh_public.ready||!fresh_public.tunnel_missing{return false}
+      let fresh_local=local_client.get(format!("http://127.0.0.1:{}/v1/mobile/auth/session",config.port)).header("host",&config.allowed_host).send().is_ok_and(|r|r.status().is_success()&&r.headers().get("x-aiwr-host-instance").and_then(|v|v.to_str().ok())==Some(host.instance_id()));
+      if !fresh_local{return false}
+      let fresh_tunnel=local_client.get("http://127.0.0.1:20241/ready").send().map(inspect_tunnel).unwrap_or_default();
+      fresh_tunnel.connector.as_deref()==expected&&confirmed_dead(fresh_local,&fresh_tunnel,&fresh_public)
+     });
+     match result{Ok(DeadRecovery::Started)=>{count+=1;state="TUNNEL_RECOVERING".into();guard.record_recovery("CONFIRMED_ZERO_CONNECTION_RESTART_REQUESTED");},Ok(DeadRecovery::Unchanged)=>guard.record_recovery("RECOVERED_OR_SERVICE_INSTANCE_CHANGED_NO_STOP"),Err(_)=>guard.record_recovery("DEAD_TUNNEL_RESTART_UNCONFIRMED_COOLDOWN")}
+    }else if policy.tick(tunnel_recovery_eligible(local,tunnel,&public_probe,allowed),since.elapsed().as_secs()) && !guard.stop.load(Ordering::Acquire){
      let result=service::recover(&guard.stop);let elapsed=since.elapsed().as_secs();
      match result{Ok(ServiceRecovery::Started)=>{count+=1;state="TUNNEL_RECOVERING".into();guard.record_recovery("START_REQUESTED");policy.outcome(true,elapsed);},Ok(ServiceRecovery::Running)=>{guard.record_recovery("RUNNING_LEFT_UNCHANGED");policy.outcome(true,elapsed);},Err(_)=>{guard.record_recovery("START_UNCONFIRMED_OR_WAIT_TIMEOUT");policy.outcome(false,elapsed);}}
     }
@@ -117,10 +170,21 @@ mod service {
   fn CloseServiceHandle(handle:Handle)->i32;
   fn QueryServiceStatusEx(handle:Handle,level:u32,buffer:*mut u8,size:u32,needed:*mut u32)->i32;
   fn StartServiceW(handle:Handle,count:u32,args:*const *const u16)->i32;
+  fn ControlService(handle:Handle,control:u32,status:*mut ServiceStatus)->i32;
  }
  struct Owned(Handle);impl Drop for Owned{fn drop(&mut self){unsafe{CloseServiceHandle(self.0);}}}
- fn open()->Result<Owned,()> {unsafe{let manager=Owned(OpenSCManagerW(std::ptr::null(),std::ptr::null(),1));if manager.0.is_null(){return Err(());}let name:Vec<u16>="Cloudflared\0".encode_utf16().collect();let handle=OpenServiceW(manager.0,name.as_ptr(),0x14);if handle.is_null(){Err(())}else{Ok(Owned(handle))}}}
+ fn open_access(access:u32)->Result<Owned,()> {unsafe{let manager=Owned(OpenSCManagerW(std::ptr::null(),std::ptr::null(),1));if manager.0.is_null(){return Err(());}let name:Vec<u16>="Cloudflared\0".encode_utf16().collect();let handle=OpenServiceW(manager.0,name.as_ptr(),access);if handle.is_null(){Err(())}else{Ok(Owned(handle))}}}
+ fn open()->Result<Owned,()>{open_access(0x14)}
  fn state(handle:&Owned)->Result<u32,()> {let mut s=ProcessStatus::default();let mut needed=0;unsafe{if QueryServiceStatusEx(handle.0,0,(&mut s as *mut ProcessStatus).cast(),std::mem::size_of::<ProcessStatus>() as u32,&mut needed)==0{Err(())}else{Ok(s.status.state)}}}
+ struct NativeDead(Owned);
+ impl DeadService for NativeDead{
+  fn identity(&mut self)->Result<(u32,u32),()>{let mut value=ProcessStatus::default();let mut needed=0;unsafe{if QueryServiceStatusEx(self.0.0,0,(&mut value as *mut ProcessStatus).cast(),std::mem::size_of::<ProcessStatus>()as u32,&mut needed)==0{Err(())}else{Ok((value.status.state,value.pid))}}}
+  fn stop(&mut self)->Result<(),()>{let mut value=ServiceStatus::default();unsafe{if ControlService(self.0.0,1,&mut value)==0{Err(())}else{Ok(())}}}
+  fn start(&mut self)->Result<(),()>{unsafe{if StartServiceW(self.0.0,0,std::ptr::null())==0{Err(())}else{Ok(())}}}
+  fn wait(&mut self){std::thread::sleep(Duration::from_secs(1));}
+ }
+ pub(super) fn can_restart()->bool{open_access(0x34).is_ok()}
+ pub(super) fn recover_dead(cancel:&AtomicBool,fresh:impl FnOnce()->bool)->Result<DeadRecovery,()>{restart_dead(&mut NativeDead(open_access(0x34)?),cancel,fresh)}
  pub(super) fn can_recover()->bool{open().is_ok()}
  pub(super) fn recover(stop:&AtomicBool)->Result<ServiceRecovery,()> {
   let handle=open()?;let since=Instant::now();
@@ -136,9 +200,38 @@ mod service {
   }
  }
 }
-#[cfg(not(windows))] mod service {use super::*;pub(super) fn can_recover()->bool{false}pub(super) fn recover(_: &AtomicBool)->Result<ServiceRecovery,()>{Err(())}}
+#[cfg(not(windows))] mod service {use super::*;pub(super) fn can_restart()->bool{false}pub(super) fn recover_dead(_: &AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super) fn can_recover()->bool{false}pub(super) fn recover(_: &AtomicBool)->Result<ServiceRecovery,()>{Err(())}}
 #[cfg(test)] mod tests {
  use super::*;
+ #[test]fn rc224_restart_requires_continuous_same_connector_and_keeps_budget_after_recovery(){
+  let mut p=DeadPolicy::default();assert!(!p.tick(true,Some("one"),0));assert!(!p.tick(true,Some("one"),119));assert!(p.tick(true,Some("one"),120));assert!(!p.tick(true,Some("one"),719));assert!(p.tick(true,Some("one"),720));assert!(!p.tick(true,Some("one"),1800));
+  assert!(!p.tick(false,None,1900));assert!(!p.tick(true,Some("two"),2000));assert!(!p.tick(true,Some("two"),2120));assert!(p.tick(true,Some("two"),3721));
+  let mut p=DeadPolicy::default();assert!(!p.tick(true,Some("old"),0));assert!(!p.tick(true,Some("new"),119));assert!(!p.tick(true,Some("new"),238));assert!(p.tick(true,Some("new"),239));assert!(!p.tick(false,None,240));assert!(!p.tick(true,Some("new"),1000));assert!(!p.tick(true,Some("new"),1119));
+ }
+ #[test]fn rc224_only_exact_zero_and_public_1033_with_healthy_host_can_restart(){
+  let body=r#"{"status":503,"readyConnections":0,"connectorId":"00000000-0000-4000-8000-000000000001"}"#;
+  let zero=tunnel_probe(503,body);assert!(zero.zero);let missing=PublicProbe{ready:false,tunnel_missing:true};assert!(confirmed_dead(true,&zero,&missing));assert!(!confirmed_dead(false,&zero,&missing));assert!(!confirmed_dead(true,&zero,&PublicProbe::default()));assert!(!confirmed_dead(true,&zero,&PublicProbe{ready:true,tunnel_missing:true}));
+  for(status,body)in[(503,"{}"),(503,"not json"),(200,body),(503,r#"{"status":503,"readyConnections":0,"connectorId":"unverified"}"#),(503,r#"{"status":503,"readyConnections":1,"connectorId":"00000000-0000-4000-8000-000000000001"}"#)]{assert!(!tunnel_probe(status,body).zero);}
+  assert!(tunnel_probe(200,r#"{"status":200,"readyConnections":2}"#).ready);
+ }
+ struct FakeDead{states:std::collections::VecDeque<(u32,u32)>,stops:usize,starts:usize,waits:usize}
+ impl FakeDead{fn new(states:&[(u32,u32)])->Self{Self{states:states.iter().copied().collect(),stops:0,starts:0,waits:0}}}
+ impl DeadService for FakeDead{
+  fn identity(&mut self)->Result<(u32,u32),()>{if self.states.len()>1{Ok(self.states.pop_front().unwrap())}else{self.states.front().copied().ok_or(())}}
+  fn stop(&mut self)->Result<(),()>{self.stops+=1;Ok(())}fn start(&mut self)->Result<(),()>{self.starts+=1;Ok(())}fn wait(&mut self){self.waits+=1;}
+ }
+ #[test]fn rc224_recovery_rechecks_live_health_and_exact_service_before_any_stop(){
+  let cancel=AtomicBool::new(false);
+  let mut healthy=FakeDead::new(&[(4,42)]);assert_eq!(restart_dead(&mut healthy,&cancel,||false),Ok(DeadRecovery::Unchanged));assert_eq!((healthy.stops,healthy.starts),(0,0));
+  let mut replaced=FakeDead::new(&[(4,42),(4,43)]);assert_eq!(restart_dead(&mut replaced,&cancel,||true),Ok(DeadRecovery::Unchanged));assert_eq!((replaced.stops,replaced.starts),(0,0));
+  let mut pending=FakeDead::new(&[(3,42)]);assert_eq!(restart_dead(&mut pending,&cancel,||panic!("not a running instance")),Ok(DeadRecovery::Unchanged));assert_eq!((pending.stops,pending.starts),(0,0));
+  let mut cancelled=FakeDead::new(&[(4,42)]);assert!(restart_dead(&mut cancelled,&AtomicBool::new(true),||true).is_err());assert_eq!((cancelled.stops,cancelled.starts),(0,0));
+ }
+ #[test]fn rc224_graceful_dead_restart_starts_once_only_after_stopped_and_waits_are_bounded(){
+  let cancel=AtomicBool::new(false);let mut states=vec![(4,42),(4,42)];states.extend(std::iter::repeat_n((3,42),30));states.push((1,0));let mut service=FakeDead::new(&states);assert_eq!(restart_dead(&mut service,&cancel,||true),Ok(DeadRecovery::Started));assert_eq!((service.stops,service.starts,service.waits),(1,1,30));
+  let mut stuck=FakeDead::new(&[(4,42)]);assert!(restart_dead(&mut stuck,&cancel,||true).is_err());assert_eq!((stuck.stops,stuck.starts,stuck.waits),(1,0,90));
+  let mut externally_restarted=FakeDead::new(&[(4,42),(4,42),(4,43)]);assert_eq!(restart_dead(&mut externally_restarted,&cancel,||true),Ok(DeadRecovery::Unchanged));assert_eq!((externally_restarted.stops,externally_restarted.starts),(1,0));
+ }
  #[test]fn loopback_bootstrap_is_local_ready_but_never_public_ready(){
   let d=tempfile::tempdir().unwrap();std::fs::write(d.path().join("index.html"),"fixture").unwrap();let core=crate::RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("db")).unwrap()),session:Arc::default(),};let host=crate::HostRuntime::default();let mut c=crate::mobile_http::MobileHttpConfig::controlled_host_acceptance(d.path().into());c.port=0;c.access_issuer.clear();c.access_audience.clear();c.access_jwks_url.clear();host.ensure_mobile(core.clone(),c.clone());c.port=host.mobile_address().unwrap().port();c.allowed_origin=format!("http://127.0.0.1:{}",c.port);c.allowed_host=format!("127.0.0.1:{}",c.port);host.ensure_mobile(core.clone(),c.clone());host.web.start(host.clone(),core.clone(),c);let until=Instant::now()+Duration::from_secs(5);while host.web.status().checked_at==0&&Instant::now()<until{std::thread::sleep(Duration::from_millis(50));}let s=host.web.status();host.shutdown(&core);assert!(s.local_ready);assert!(!s.public_ready);assert_eq!(s.state,"CONFIG_REQUIRED");
  }

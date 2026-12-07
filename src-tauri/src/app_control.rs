@@ -46,7 +46,7 @@ pub(crate) fn diagnostics(core: &RouterCore, host: Option<&HostRuntime>) -> Resu
     let runtime=host.map(|h| {
         let web=h.web.status();
         json!({"instanceId":h.instance_id(),"pid":std::process::id(),"mobileListening":h.mobile_address().is_some(),
-            "web":{"localReady":web.local_ready,"tunnelReady":web.tunnel_ready,"publicReady":web.public_ready,"checkedAt":web.checked_at,"recoveryAllowed":web.recovery_allowed,"recoveryCount":web.recovery_count,"recentRecovery":h.web.recovery_history()}})
+            "web":{"localReady":web.local_ready,"tunnelReady":web.tunnel_ready,"publicReady":web.public_ready,"checkedAt":web.checked_at,"recoveryAllowed":web.recovery_allowed,"recoveryCount":web.recovery_count,"recentRecovery":h.web.recovery_history(),"deadTunnelPolicy":{"sameConnectorZeroConnectionsSeconds":120,"requiresPublic1033":true,"requiresHealthyLocalHost":true,"requiresExistingStopPermission":true,"freshHealthAndPidCheck":true,"cooldownSeconds":600,"maxAttemptsPerHourPerHost":2,"extraResidentProcess":false,"historyPolling":false}}})
     });
     Ok(json!({"apiVersion":API_VERSION,"appVersion":version(),"checkedAt":now,"host":runtime,
         "store":{"readable":true},"codex":codex,

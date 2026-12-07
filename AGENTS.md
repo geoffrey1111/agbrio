@@ -1,3 +1,16 @@
+# Owner authorization 2026-12-07: restore 530 and light dead-tunnel recovery
+
+The owner requests immediate restoration plus automatic recovery without CPU/UI
+regressions. One manual restart of the exact Cloudflared service restored the
+zero-connection outage; do not restart Host/providers or replay business messages.
+Supplement the earlier start-only rule: healthy running tunnels must never stop.
+A running tunnel may reconnect only after the same connector has explicit zero
+connections plus public Cloudflare 1033 and healthy local Host for 120 seconds;
+freshly recheck all facts and service PID before Stop. Keep 10-minute cooldown,
+max two attempts/hour, bounded waits, existing 15-second loop, no new daemon,
+history scan, credentials/routes or Windows settings changes. Package rc.224;
+the manager owns installation using the existing direct Force/no-backup flow.
+
 # Owner/manager authorization 2026-12-07: performance repair, manager installs
 
 Fix UI blocking/history reads and unnecessary queue scans, then package rc.223.

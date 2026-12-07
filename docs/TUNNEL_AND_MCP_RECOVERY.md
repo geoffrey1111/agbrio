@@ -1,9 +1,11 @@
-# Tunnel and MCP metadata recovery — rc.222
+# Tunnel and MCP metadata recovery — rc.224
 
 Owner authorization 2026-12-06: code and package only. Do not install, restart a
 Host/provider or change Windows service settings during this maintenance task.
 
-The resident tunnel watchdog never sends Stop to a running Cloudflared service.
+The resident tunnel watchdog never sends Stop to a healthy running Cloudflared service.
+rc.224 adds narrowly gated recovery for a continuously zero-connection connector;
+see TUNNEL_DEAD_RECOVERY_RC224.md for the 120-second/fresh-check/rate-limit rules.
 It reuses current query/start permissions, starts an already-stopped service, and
 waits up to 90 seconds for an existing transition with a final status check.
 Failed starts retry with 15/30/60-second backoff, not the former one-hour delay.
