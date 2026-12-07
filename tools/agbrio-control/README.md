@@ -163,3 +163,21 @@ startup. Version 0.1.27 recognizes Antigravity fixed task metadata under the sam
 claim/nonce/native-row receipt rules as Codex, Pi and Claude Code.
 
 Maintainers must follow [the local update contract](../../docs/WINDOWS_LOCAL_UPDATE.md), including delayed-readiness reconciliation and its required regression script.
+
+
+## Refresh native Codex MCP metadata (rc.222)
+
+`RefreshCodexMcpTools -SessionId <full-native-thread-id>` queues metadata refresh
+on that thread's existing local backend. It sends no prompt, interrupts no turn,
+and applies before the next ordinary authorized turn. `CodexMcpToolsStatus` reads
+its result; only `DESCRIPTION_VERIFIED` confirms the live read_chat description
+contains DeliveryHelp/SendConversationFallback. OWNER_NOT_AVAILABLE means no
+refresh was applied; Desktop-owned threads are not silently moved or cloned.
+New local backend threads also refresh once before their first turn. A metadata
+refresh failure does not cancel or replay an authorized business message.
+This does not repair remote gateway/network failures or automate CLI sending.
+
+The native app/installed forceRefresh API targets that loaded thread's hosted
+Apps tool snapshot on its original backend at the next turn boundary.
+No configuration file is written. Status metadata is retained only while the
+original thread/backend is loaded, not as a growing persistent task journal.

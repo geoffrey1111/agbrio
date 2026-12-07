@@ -576,17 +576,18 @@ impl CodexAdapter {
             if let Some(id)=turn["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=256){if let Ok(mut r)=self.turns.lock(){r.reconcile_shared_current(thread,id);}}
         }
     }
-    /// Reconcile a missed completion notification from the SAME loaded shared
+    /// Reconcile a missed terminal notification from the SAME loaded shared
     /// backend. A completed result body is not required for execution to finish.
-    /// No persisted/notLoaded/unknown/interrupted projection is upgraded here.
-    pub fn reconcile_shared_idle_completed(&self,thread:&str,cwd:&str,metadata:&Value,turn:&Value)->bool{
-        if self.is_closed()||!self.is_shared_subscribed(thread)||metadata["id"].as_str()!=Some(thread)||metadata["cwd"].as_str()!=Some(cwd)||metadata.pointer("/status/type").and_then(Value::as_str)!=Some("idle")||turn["status"]!="completed"{return false}
+    /// No persisted/notLoaded/unknown projection is upgraded here.
+    pub fn reconcile_shared_idle_terminal(&self,thread:&str,cwd:&str,metadata:&Value,turn:&Value)->bool{
+        if self.is_closed()||!self.is_shared_subscribed(thread)||metadata["id"].as_str()!=Some(thread)||metadata["cwd"].as_str()!=Some(cwd)||metadata.pointer("/status/type").and_then(Value::as_str)!=Some("idle")||!matches!(turn["status"].as_str(),Some("completed"|"interrupted"|"failed")){return false}
         let Some(id)=turn["id"].as_str().filter(|id|!id.is_empty()&&id.len()<=256)else{return false};
         let Ok(mut registry)=self.turns.lock()else{return false};
         if registry.observed.get(thread).is_some_and(|current|current!=id)||registry.owned.get(thread).is_some_and(|current|current!=id){return false}
+        let status=turn["status"].as_str().unwrap();
         let key=(thread.to_owned(),id.to_owned());
-        if registry.terminal.get(&key).is_some_and(|status|status!="completed"){return false}
-        if !registry.terminal.contains_key(&key){registry.finish(thread,id,"completed");registry.read_confirmed.insert(key);}
+        if registry.terminal.get(&key).is_some_and(|old|old!=status){return false}
+        if !registry.terminal.contains_key(&key){registry.finish(thread,id,status);registry.read_confirmed.insert(key);}
         drop(registry);self.note_turn_diagnostic(thread,turn);true
     }
     pub fn note_turn_diagnostic(&self,thread:&str,turn:&Value){
@@ -767,11 +768,13 @@ impl CodexAdapter {
     /// Native async questions are omitted from thread/items/list by the current
     /// Desktop serializer. Read only their allowlisted public rollout records.
     pub fn async_answer_id(thread:&str,request:&str)->String{super::async_questions::answer_id(thread,request)}
-    pub fn read_async_owner_questions(&self,thread:&str,path:Option<&str>)->Vec<Value>{
+    pub fn read_async_owner_questions(&self,thread:&str,path:Option<&str>)->Vec<Value>{self.read_async_owner_questions_inner(thread,path,false)}
+    pub fn read_async_owner_questions_for_list(&self,thread:&str,path:Option<&str>)->Vec<Value>{self.read_async_owner_questions_inner(thread,path,true)}
+    fn read_async_owner_questions_inner(&self,thread:&str,path:Option<&str>,list:bool)->Vec<Value>{
       if self.guard.is_some()||thread.is_empty()||thread.len()>256{return vec![]}
       let Some(path)=path else{return vec![]};
       let root=std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).or_else(||std::env::var_os("USERPROFILE").map(|p|std::path::PathBuf::from(p).join(".codex")));
-      root.map(|r|super::async_questions::read(std::path::Path::new(path),&r.join("sessions"),thread)).unwrap_or_default()
+      root.map(|r|if list{super::async_questions::read_for_list(std::path::Path::new(path),&r.join("sessions"),thread)}else{super::async_questions::read(std::path::Path::new(path),&r.join("sessions"),thread)}).unwrap_or_default()
     }
     pub fn unobserved_reply_evidence(&self,thread:&str,cwd:&str,path:Option<&str>,latest:&str,created:i64,reply_id:&str,original:&str,replacement:&str)->Result<Value,String>{
       if self.guard.is_some()||uuid::Uuid::parse_str(thread).is_err(){return Err("REPLY_RECOVERY_HISTORY_UNVERIFIED".into())}

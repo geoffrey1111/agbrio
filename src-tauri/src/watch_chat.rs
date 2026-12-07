@@ -75,6 +75,8 @@ pub(crate) fn metadata(a:&mut crate::codex::adapter::CodexAdapter,w:&CodexWatch)
  let v=a.request_with_timeout("thread/read",json!({"threadId":w.thread_id,"includeTurns":false}),CODEX_OBSERVER_REQUEST_TIMEOUT)?;
  if v.pointer("/thread/id").and_then(Value::as_str)!=Some(&w.thread_id)||v.pointer("/thread/cwd").and_then(Value::as_str)!=Some(&w.cwd){return Err("REPLY_TARGET_CHANGED_REFRESH".into());}Ok(v)
 }
+pub(crate) fn blocking_question(rows:&[Value])->bool{rows.iter().any(|q|q["responseSent"]!=true&&q["isBlocking"]!=false)}
+pub(crate) fn blocking_request(r:&crate::host_application::PendingCodexRequest)->bool{!r.responded&&crate::host_application::mobile_codex_request_projection(r).is_none_or(|q|q.is_blocking)}
 pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
  if id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::state(core,id)}
  let view=state(core,id)?;
@@ -82,10 +84,10 @@ pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
  let oldest=pending.iter().min_by_key(|r|r.created_at);
  let wait=oldest.map(|r|{
   let reason=if view.replies.iter().any(|p|matches!(p.status.as_str(),"SENDING"|"UNKNOWN")){"PREVIOUS_WRITE_UNCONFIRMED"}
-   else if !view.requests.is_empty()||view.async_questions.iter().any(|q|q["responseSent"]!=true){"NATIVE_DECISION_PENDING"}
+   else if view.requests.iter().any(|q|q.is_blocking&&!q.response_sent)||blocking_question(&view.async_questions){"NATIVE_DECISION_PENDING"}
    else if view.external_busy||view.owned_turn_id.is_some(){"NATIVE_TURN_RUNNING"}
    else if view.goal.as_ref().is_some_and(|g|matches!(g.status.as_str(),"paused"|"blocked"|"usageLimited")){"GOAL_UNAVAILABLE"}
-   else if matches!(view.watch.snapshot.state.as_str(),"UNKNOWN"|"INCOMPLETE"|"RESULT_PENDING")&&!view.latest_turn.as_ref().is_some_and(|t|t.confirmed_terminal&&t.status=="completed"&&Some(t.turn_id.as_str())==view.watch.snapshot.turn_id.as_deref()){"NATIVE_COMPLETION_UNCONFIRMED"}
+   else if matches!(view.watch.snapshot.state.as_str(),"UNKNOWN"|"INCOMPLETE"|"RESULT_PENDING"|"FAILED")&&!view.latest_turn.as_ref().is_some_and(|t|t.confirmed_terminal&&matches!(t.status.as_str(),"completed"|"failed")&&Some(t.turn_id.as_str())==view.watch.snapshot.turn_id.as_deref()){"NATIVE_COMPLETION_UNCONFIRMED"}
    else{"AWAITING_FIFO_DISPATCH"};
   json!({"oldestReplyId":r.id,"queuedCount":pending.len(),"waitingSince":r.created_at,"ageMs":view.checked_at.saturating_sub(r.created_at),"reason":reason,"automaticReplay":false})
  });
@@ -103,7 +105,11 @@ pub(crate) fn state(core:&RouterCore,id:&str)->Result<ChatState,String>{
  if owned.is_some()&&activity.is_none(){activity=Some("EXECUTING".into());}
  let controllable=owned.clone().or_else(||(a.is_shared_subscribed(id)&&busy).then(||a.observed_turn_id(id)).flatten());
  let shared=a.is_shared_subscribed(id);
- let async_questions=a.read_async_owner_questions(id,m.pointer("/thread/path").and_then(Value::as_str));
+ let mut async_questions=a.read_async_owner_questions(id,m.pointer("/thread/path").and_then(Value::as_str));
+ let closed=core.store.closed_async_questions()?;for q in &mut async_questions{if closed.iter().any(|c|c["threadId"]==id&&c["generation"]==w.generation&&c["requestId"]==q["requestId"]&&c["revision"]==q["revision"]){q["ownerDismissed"]=json!(true);}}
+ // Publish an already verified live phase/turn through the normal observer path.
+ // No new polling, native load or fabricated completion for management snapshots.
+ if w.enabled&&core.store.registered_codex_watch(id).is_ok_and(|old|old.snapshot.state!=w.snapshot.state||old.snapshot.turn_id!=w.snapshot.turn_id){core.store.record_codex_watch(id,w.generation,&w.snapshot)?;}
  core.store.reconcile_async_answer_replies(id,w.generation,&async_questions)?;
  let latest_turn=a.latest_turn_diagnostic(id).filter(|d|w.snapshot.turn_id.as_deref()==Some(&d.turn_id));
  let goal=read_codex_goal_from_session(&mut s,id)?;let requests:Vec<MobileCodexRequest>=s.pending_codex_requests.values().filter(|r|r.thread_id==id&&(shared||owned.as_deref()==Some(&r.turn_id))).filter_map(mobile_codex_request_projection).collect();
@@ -232,11 +238,11 @@ fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource
  if s.update_shutdown{return Err("APP_CONTROL_UPDATE_WRITER_BUSY".into())}
  let is_async_answer=r.text.trim_start().starts_with("<send_user_message_question_reply>");
  let (owned,busy,latest,loaded_shared)={let a=s.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("Codex backend disconnected")?;let mut m=metadata(a,w)?;if m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded"){if !matches!(r.mode.as_str(),"SEND"|"QUEUE"){return Err("REPLY_THREAD_NOT_LOADED_USE_AUTO_NOT_SENT".into());}if r.mode=="QUEUE"{crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?)?;}a.resume_unloaded_for_send(&w.thread_id,&w.cwd)?;s.ready_threads.insert(w.thread_id.clone());m=metadata(a,w)?;}let (_,_,snap)=crate::codex_watch::inspect(a,&w.thread_id).map_err(|e|format!("REPLY_TARGET_READ_UNAVAILABLE_NOT_SENT: {e}; refresh this exact chat and prepare a new reviewed request after recovery; do not replay this action or silently queue"))?;(a.active_turn_id(&w.thread_id),m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"),snap,a.is_shared()&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("idle"))};
- if r.mode=="QUEUE"&&latest.state=="INTERRUPTED"{
+ if r.mode=="QUEUE"&&matches!(latest.state.as_str(),"INTERRUPTED"|"FAILED"){
   let turn=latest.turn_id.as_deref().ok_or("QUEUE_RESUME_NATIVE_STATE_CHANGED")?;
-  if s.pending_codex_requests.values().any(|q|q.thread_id==w.thread_id&&!q.responded){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+  if s.pending_codex_requests.values().any(|q|q.thread_id==w.thread_id&&blocking_request(q)){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
   let a=s.adapter.as_mut().unwrap();let m=metadata(a,w)?;
-  if a.terminal_turn_status(&w.thread_id,turn).as_deref()!=Some("interrupted")||a.read_async_owner_questions(&w.thread_id,m.pointer("/thread/path").and_then(Value::as_str)).iter().any(|q|q["responseSent"]!=true)||crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?).is_err(){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
+  if a.terminal_turn_status(&w.thread_id,turn).as_deref()!=Some(if latest.state=="FAILED"{"failed"}else{"interrupted"})||blocking_question(&a.read_async_owner_questions(&w.thread_id,m.pointer("/thread/path").and_then(Value::as_str)))||crate::role_bridge::require_idle_goal(&w.thread_id,&a.get_goal(&w.thread_id)?).is_err(){return Err("QUEUE_RESUME_NATIVE_STATE_CHANGED".into())}
  }
  if core.store.is_member_auto_continue(&r.id)?{
   if latest.state!="RESULT_READY"||owned.is_some()||busy||latest.turn_id.as_deref().and_then(|t|s.adapter.as_ref().unwrap().terminal_turn_status(&w.thread_id,t)).as_deref()!=Some("completed"){return Err("AUTO_CONTINUE_NATIVE_STATE_CHANGED".into())}
@@ -285,7 +291,7 @@ fn dispatch(core:&RouterCore,s:&mut Session,w:&CodexWatch,r:&WatchReply,resource
  core.store.claim_watch_reply_with_recovery(&r.id,recovery.zip(evidence.as_ref()).map(|(original,proof)|(original,r,proof)))?;
  let a=s.adapter.as_mut().unwrap();let response=a.request(if r.mode=="STEER"{"turn/steer"}else{"turn/start"},params);
  match response {Ok(v)=>{let t=reply_ack_turn(&r,&v);
-   if let Some(t)=t{if r.mode!="STEER"{a.mark_turn_started(&w.thread_id,t);}if r.text.trim().starts_with("<send_user_message_question_reply>"){core.store.finish_watch_reply(&r.id,"UNKNOWN",Some(t),Some("REPLY_ASYNC_ACCEPTED_UNCONFIRMED"))?;let m=metadata(a,w)?;let cards=a.read_async_owner_questions(&w.thread_id,m.pointer("/thread/path").and_then(Value::as_str));core.store.reconcile_async_answer_replies(&w.thread_id,w.generation,&cards)?;}else{core.store.finish_watch_reply(&r.id,"SENT",Some(t),None)?;}}else{core.store.finish_watch_reply(&r.id,"UNKNOWN",None,Some("REPLY_ACK_UNOBSERVED"))?;}
+   if let Some(t)=t{if r.mode!="STEER"{a.mark_turn_started(&w.thread_id,t);if a.active_turn_id(&w.thread_id).as_deref()==Some(t){let live=router_core::store::codex_watch::WatchSnapshot{state:"RUNNING".into(),turn_id:Some(t.into()),item_id:None,text:String::new()};let _=core.store.record_codex_watch(&w.thread_id,w.generation,&live);}}if r.text.trim().starts_with("<send_user_message_question_reply>"){core.store.finish_watch_reply(&r.id,"UNKNOWN",Some(t),Some("REPLY_ASYNC_ACCEPTED_UNCONFIRMED"))?;let m=metadata(a,w)?;let cards=a.read_async_owner_questions(&w.thread_id,m.pointer("/thread/path").and_then(Value::as_str));core.store.reconcile_async_answer_replies(&w.thread_id,w.generation,&cards)?;}else{core.store.finish_watch_reply(&r.id,"SENT",Some(t),None)?;}}else{core.store.finish_watch_reply(&r.id,"UNKNOWN",None,Some("REPLY_ACK_UNOBSERVED"))?;}
  },Err(_)=>{core.store.finish_watch_reply(&r.id,"UNKNOWN",None,Some("REPLY_ACK_UNOBSERVED"))?;}}
  core.store.watch_reply(&r.id)?.ok_or("REPLY_NOT_FOUND".into())
 }
@@ -427,7 +433,7 @@ fn command_with_deadline(core:&RouterCore,c:ChatCommand,resource_deadline:Option
  }
 }}
 pub(crate) fn start_queue(core:RouterCore){let _=core.store.recover_watch_replies();std::thread::spawn(move||loop{std::thread::sleep(Duration::from_secs(3));dispatch_queue_once(&core);});}
-fn dispatch_queue_once(core:&RouterCore){let _=core.store.expire_claude_queued_replies(crate::local_safety::now());crate::antigravity::dispatch_queue(core);let Ok(rs)=core.store.queued_watch_replies()else{return};for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||r.thread_id.starts_with(crate::antigravity::PREFIX){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
+fn dispatch_queue_once(core:&RouterCore){let _=core.store.expire_claude_queued_replies(crate::local_safety::now());let Ok(rs)=core.store.queued_watch_replies()else{return};crate::antigravity::dispatch_queue(core,&rs);for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||r.thread_id.starts_with(crate::antigravity::PREFIX){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
  let Ok(mut s)=core.session.lock()else{continue};let Some(a)=s.adapter.as_mut().filter(|a|!a.is_closed())else{continue};let Ok(m)=metadata(a,&w)else{continue};let Ok((_,_,snap))=crate::codex_watch::inspect(a,&w.thread_id)else{continue};if w.generation!=r.generation||w.cwd!=r.cwd{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;}
  if a.is_turn_active(&w.thread_id)||m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"){continue;}
  // A final answer is a presentation artifact, not execution liveness. A
@@ -436,26 +442,40 @@ fn dispatch_queue_once(core:&RouterCore){let _=core.store.expire_claude_queued_r
  // An accepted queue may load its exact cold thread, then dispatch rechecks
  // live idle/completion and all ordinary native writer guards before claiming.
  let cold_completed=snap.state=="RESULT_PENDING"&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded")&&a.latest_turn_diagnostic(&w.thread_id).is_some_and(|d|Some(d.turn_id.as_str())==snap.turn_id.as_deref()&&d.status=="completed"&&d.will_retry==Some(false));
- let released_interruption=snap.state=="INTERRUPTED"&&snap.turn_id.as_deref().is_some_and(|turn|a.terminal_turn_status(&w.thread_id,turn).as_deref()==Some("interrupted"));
- if !matches!(snap.state.as_str(),"RESULT_READY"|"IDLE")&&!completed&&!cold_completed&&!released_interruption{continue;}
+ let cold_interrupted=matches!(snap.state.as_str(),"INCOMPLETE"|"FAILED")&&m.pointer("/thread/status/type").and_then(Value::as_str)==Some("notLoaded")&&a.latest_turn_diagnostic(&w.thread_id).is_some_and(|d|Some(d.turn_id.as_str())==snap.turn_id.as_deref()&&matches!(d.status.as_str(),"interrupted"|"failed")&&d.will_retry==Some(false));
+ let released_interruption=matches!(snap.state.as_str(),"INTERRUPTED"|"FAILED")&&snap.turn_id.as_deref().is_some_and(|turn|a.terminal_turn_status(&w.thread_id,turn).as_deref()==Some(if snap.state=="FAILED"{"failed"}else{"interrupted"}));
+ if !matches!(snap.state.as_str(),"RESULT_READY"|"IDLE")&&!completed&&!cold_completed&&!cold_interrupted&&!released_interruption{continue;}
  if let Err(error)=dispatch(&core,&mut s,&w,&r,None,None){if matches!(error.as_str(),"REPLY_TARGET_ALREADY_RUNNING"|"REPLY_TURN_CHANGED_REFRESH"|"QUEUE_RESUME_NATIVE_STATE_CHANGED"|"APP_CONTROL_UPDATE_WRITER_BUSY"|"CODEX_ADAPTER_CLOSING_NO_WRITE")&&core.store.watch_reply(&r.id).ok().flatten().is_some_and(|p|p.status=="QUEUED"){continue;}let code=match error.as_str(){"REPLY_MODEL_UNAVAILABLE"=>"REPLY_MODEL_UNAVAILABLE","REPLY_EFFORT_UNAVAILABLE"=>"REPLY_EFFORT_UNAVAILABLE","REPLY_MODEL_CONTEXT_UNAVAILABLE"=>"REPLY_MODEL_CONTEXT_UNAVAILABLE",_=>"REPLY_QUEUE_PREWRITE_FAILED"};let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some(code));}
  }}
 
 #[cfg(test)]mod tests{
- #[test]fn interrupted_queue_dispatches_after_restart_without_owner_review_once(){
+ #[test]fn optional_async_questions_never_become_queue_blockers(){
+  assert!(!blocking_question(&[json!({"isBlocking":false,"responseSent":false})]));
+  assert!(!blocking_question(&[json!({"isBlocking":true,"responseSent":true})]));
+  assert!(blocking_question(&[json!({"isBlocking":true,"responseSent":false})]));
+  assert!(blocking_question(&[json!({"responseSent":false})]));
+ }
+ #[test]fn interrupted_queue_dispatches_after_restart_without_owner_review_once(){interrupted_queue_after_restart(false,false,"interrupted")}
+ #[test]fn cold_interrupted_queue_dispatches_after_restart_without_event_replay_once(){interrupted_queue_after_restart(true,false,"interrupted")}
+ #[test]fn owner_resume_cold_interrupted_queue_preserves_original_fifo(){interrupted_queue_after_restart(true,true,"interrupted")}
+ #[test]fn failed_queue_dispatches_after_restart_once(){interrupted_queue_after_restart(false,false,"failed")}
+ #[test]fn cold_failed_queue_dispatches_after_restart_once(){interrupted_queue_after_restart(true,false,"failed")}
+ fn interrupted_queue_after_restart(cold:bool,owner_release:bool,terminal:&str){
   use super::*;use std::sync::{Arc,Mutex};use router_core::store::codex_watch::WatchSnapshot;
   let d=tempfile::tempdir().unwrap();let thread=Uuid::new_v4().to_string();let stage=d.path().join("stage.json");let calls=d.path().join("calls.json");let script=d.path().join("interrupted-queue.mjs");
   std::fs::write(&stage,r#"{"status":"inProgress","turn":"original"}"#).unwrap();
   std::fs::write(&script,r#"
-import fs from 'node:fs';import readline from 'node:readline';const [cwd,thread,stage,calls]=process.argv.slice(2);readline.createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const s=JSON.parse(fs.readFileSync(stage));let result;
-if(q.method==='initialize')result={};else if(q.method==='thread/read'||q.method==='thread/resume'){if(s.status==='interrupted')process.stdout.write(JSON.stringify({method:'turn/completed',params:{threadId:thread,turn:{id:s.turn,status:'interrupted'}}})+'\n');result={thread:{id:thread,cwd,status:{type:s.status==='inProgress'?'active':'idle'}}};}
+import fs from 'node:fs';import readline from 'node:readline';const [cwd,thread,stage,calls]=process.argv.slice(2);let loaded=false;readline.createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const s=JSON.parse(fs.readFileSync(stage));let result;
+if(q.method==='initialize')result={};else if(q.method==='thread/read'||q.method==='thread/resume'){if(q.method==='thread/resume')loaded=true;result={thread:{id:thread,cwd,status:{type:s.status==='inProgress'?'active':s.cold&&!loaded?'notLoaded':'idle'}}};}
 else if(q.method==='thread/turns/list')result={data:[{id:s.turn,status:s.status,itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){const log=fs.existsSync(calls)?JSON.parse(fs.readFileSync(calls)):[];log.push(q.params.input[0].text);fs.writeFileSync(calls,JSON.stringify(log));fs.writeFileSync(stage,JSON.stringify({status:'inProgress',turn:'new-turn'}));result={turn:{id:'new-turn'}};}else throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});
 "#).unwrap();
   let connect=||{let mut command=std::process::Command::new("node");command.arg(&script).arg(d.path()).arg(&thread).arg(&stage).arg(&calls);#[cfg(windows)]{use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}let mut a=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();a.initialize().unwrap();a};
   let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default()))};core.store.enable_codex_watch(&thread,"fixture",&d.path().to_string_lossy(),&WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();core.session.lock().unwrap().adapter=Some(connect());
   let id=Uuid::new_v4().to_string();command(&core,ChatCommand::Send{thread_id:thread.clone(),id:id.clone(),generation:1,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),queue_requested:true,text:"original accepted bytes".into(),options:Default::default()}).unwrap();
-  let hash=core.store.watch_reply(&id).unwrap().unwrap().payload_hash;std::fs::write(&stage,r#"{"status":"interrupted","turn":"original"}"#).unwrap();core.session.lock().unwrap().update_shutdown=true;dispatch_queue_once(&core);assert!(!calls.exists());assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().status,"QUEUED");core.shutdown_owned_adapter();drop(core);
-  let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default()))};core.store.recover_watch_replies().unwrap();core.session.lock().unwrap().adapter=Some(connect());dispatch_queue_once(&core);let sent=core.store.watch_reply(&id).unwrap().unwrap();assert_eq!(sent.status,"SENT");assert_eq!(sent.payload_hash,hash);assert_eq!(sent.turn_id.as_deref(),Some("new-turn"));dispatch_queue_once(&core);assert_eq!(std::fs::read_to_string(&calls).unwrap(),r#"["original accepted bytes"]"#);let already=crate::conversation_control::command(&core,&Uuid::new_v4().to_string(),json!({"action":"CONTINUE","threadId":thread})).unwrap();assert_eq!(already["state"],"ALREADY_RUNNING");
+  let hash=core.store.watch_reply(&id).unwrap().unwrap().payload_hash;std::fs::write(&stage,json!({"status":terminal,"turn":"original","cold":cold}).to_string()).unwrap();core.session.lock().unwrap().update_shutdown=true;dispatch_queue_once(&core);assert!(!calls.exists());assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().status,"QUEUED");core.shutdown_owned_adapter();drop(core);
+  let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default()))};core.store.recover_watch_replies().unwrap();core.session.lock().unwrap().adapter=Some(connect());
+  if owner_release{let result=crate::queue_resumption::release(&core,json!({"threadId":thread,"generation":1,"turnId":"original","replyId":id,"payloadHash":hash})).unwrap();assert_eq!(result["state"],"RELEASED_TO_ORIGINAL_FIFO");assert!(!calls.exists());}
+  dispatch_queue_once(&core);let sent=core.store.watch_reply(&id).unwrap().unwrap();assert_eq!(sent.status,"SENT");assert_eq!(sent.payload_hash,hash);assert_eq!(sent.turn_id.as_deref(),Some("new-turn"));dispatch_queue_once(&core);assert_eq!(std::fs::read_to_string(&calls).unwrap(),r#"["original accepted bytes"]"#);let already=crate::conversation_control::command(&core,&Uuid::new_v4().to_string(),json!({"action":"CONTINUE","threadId":thread})).unwrap();assert_eq!(already["state"],"ALREADY_RUNNING");
   std::fs::write(&stage,r#"{"status":"interrupted","turn":"new-turn"}"#).unwrap();
   let continue_id=Uuid::new_v4().to_string();let next=crate::conversation_control::command(&core,&continue_id,json!({"action":"CONTINUE","threadId":thread,"generation":1})).unwrap();assert_eq!(next["status"],"SENT");
   assert_eq!(crate::conversation_control::command(&core,&continue_id,json!({"action":"CONTINUE","threadId":thread,"generation":1})).unwrap(),next);

@@ -579,3 +579,9 @@ it('explains an interrupted queue and cancels the original without sending',asyn
  render(<WatchChat original={original} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'已排队'}));expect(await screen.findByText('上一轮已停止，尚未发送的排队消息将在空闲时依次投递。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'取消排队'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='CANCEL')).toBe(true));expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);
 });
+
+it('hides owner-closed async cards without marking them answered',async()=>{
+ const card={requestId:'closed-card',answerId:'closed-answer',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,ownerDismissed:true,questions:[{id:'q',label:'Closed optional question',options:[]}]};
+ const api:WatchChatApi={state:async()=>({...state,asyncQuestions:[card]}),command:vi.fn(async()=>({messages:[],nextCursor:null})) as WatchChatApi['command']};
+ render(<WatchChat original={original} api={api} onBack={()=>{}}/>);await act(async()=>{await Promise.resolve()});expect(screen.queryByText('Closed optional question')).toBeNull();expect(api.command).not.toHaveBeenCalledWith(expect.objectContaining({action:'ASYNC_RESPOND'}));
+});

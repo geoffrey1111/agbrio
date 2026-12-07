@@ -16,6 +16,8 @@
 #[cfg(windows)]
 mod backend;
 #[cfg(windows)]
+mod mcp_refresh;
+#[cfg(windows)]
 mod hub;
 #[cfg(windows)]
 mod ipc;

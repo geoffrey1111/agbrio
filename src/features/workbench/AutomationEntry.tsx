@@ -38,6 +38,14 @@ export function AutomationEntry({onConfigure,api=isTauri()?desktop:phone}:{onCon
      <h3><Link2 size={20} aria-hidden/>Agbrio MCP</h3>
      <p>{t('复制提示词，发给 Codex 或 Claude Code，即可开始配置。')}</p>
      {prompt?<><pre>{prompt}</pre><CopyAction text={prompt} label={t('复制提示词')} showLabel/></>:endpoint===undefined?<p role="status">{t('正在读取连接状态…')}</p>:<div className="agbrio-automation-fallback"><p>{t('暂时没有可用的 MCP 地址。请在 AI 助手设置检查连接。')}</p>{onConfigure&&<button type="button" onClick={()=>{setOpen(false);onConfigure();}}>{t('打开 AI 助手设置')}</button>}</div>}
+     <div className="agbrio-automation-web">
+      <h4>{t('在网页 AI 中添加')}</h4>
+      <p>{t('先在网页中添加自定义 MCP 服务器，再在对话里选择 Agbrio。')}</p>
+      {endpoint&&<div className="agbrio-automation-command"><pre><code>{endpoint}</code></pre><CopyAction text={endpoint} label={t('复制 MCP 地址')}/></div>}
+      <ol><li>{t('打开网页 AI 的设置、应用或插件，选择「添加自定义 MCP 服务器」。')}</li><li>{t('名称填 Agbrio，地址填上方 MCP 地址，身份验证选 OAuth，再按提示登录并同意授权。')}</li><li>{t('回到对话，从应用或工具列表选择 Agbrio；支持 @ 的网页也可以输入 @ 选择。')}</li></ol>
+      <p>{t('入口名称可能不同；是否支持自定义 MCP 及读写工具，以当前账号和工作区权限为准。')}</p>
+      <p>{t('添加后，让网页 AI 运行 agbrio_capabilities，只读检查连接与实际授权范围。本机 CLI 仍在运行 Agbrio 的电脑上使用。')}</p>
+     </div>
     </section>
     <section>
      <h3><Terminal size={20} aria-hidden/>Agbrio CLI</h3>

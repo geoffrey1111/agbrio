@@ -32,7 +32,15 @@ ordinary test suites do not write messages into your existing conversations.
 
 For local updates, prepare and verify the signed installer first, then give the owner a version-pinned PowerShell command to run at their chosen time. Use `tools/agbrio-control/update-local.ps1 -Installer <absolute-package> -InstallerSha256 <verified-sha256> -Version <exact-version> -NativeSha256 <bundled-native-sha256> -Executable <installed-ai-work-router.exe>`. A retained wrapper can pin these arguments for a single short command. `-ValidateOnly` checks the package and paths without quitting or installing.
 
-At execution the script gracefully stops the exact current Host through the CLI, waits for its transport processes to exit, backs up the installation and local profile, installs in place, checks native hashes/version and independently starts the new Host. Backups and the installation receipt stay under `%LOCALAPPDATA%/AIWorkRouter/updates/backups/`; they include private profile data and must not be uploaded. Installer failure stops with the backup path; there is no blind retry, force kill or automatic database rollback. A restart can interrupt tasks; conversation retention is not proof of execution continuation. Keep the installer and wrapper available until the owner runs them. Preparation does not authorize immediate restart or public release.
+The current owner-run wrapper is a direct updater: it verifies package/native
+bytes, closes only the verified installed Host, installs in place and issues one
+Start followed by read-only readiness reconciliation. Explicit `-Force` skips
+idle/UNKNOWN admission and may close that exact Host if graceful exit refuses.
+It does not back up profiles, checkpoint, replay or automatically resume tasks.
+A Host restart can interrupt running Codex/AGY turns. Preserve the verified package
+and prior signed installer; preparation does not authorize an installation or a
+public release. See WINDOWS_LOCAL_UPDATE.md for the current owner decision.
+
 
 ## Validation labels
 

@@ -27,3 +27,7 @@
 .agbrio-automation-command{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:var(--v7-s2)}
 .agbrio-automation-command .r2-copy-error{grid-column:1/-1}
 .agbrio-automation-fallback button{margin-top:var(--v7-s2);color:var(--v7-accent-ink)}
+.agbrio-automation-web{display:grid;gap:var(--v7-s2);margin-top:var(--v7-s2);padding-top:var(--v7-s3);border-top:1px solid var(--v7-line)}
+.agbrio-automation-web h4{margin:0;font-size:var(--v7-fs-row);font-weight:650}
+.agbrio-automation-web ol{margin:var(--v7-s1) 0 var(--v7-s2);padding-inline-start:var(--v7-s5);font-size:var(--v7-fs-body);line-height:1.6;color:var(--v7-ink-2)}
+.agbrio-automation-web li+li{margin-top:var(--v7-s2)}

@@ -13,9 +13,22 @@ pub(super) fn read(path:&Path,thread:&str,cwd:&str)->Option<String>{
  let mut file=File::open(&path).ok()?;let mut first=String::new();BufReader::new((&mut file).take(2*1024*1024)).read_line(&mut first).ok()?;
  let header:Value=serde_json::from_str(&first).ok()?;
  if header["type"]!="session_meta"||header["payload"]["id"].as_str()!=Some(thread)||!Path::new(header["payload"]["cwd"].as_str()?).canonicalize().ok()?.eq(&Path::new(cwd).canonicalize().ok()?){return None;}
- let start=stamp.0.saturating_sub(16*1024*1024);file.seek(SeekFrom::Start(start)).ok()?;let mut bytes=Vec::new();file.take(16*1024*1024).read_to_end(&mut bytes).ok()?;
- let result=project(&bytes);
- if let Ok(mut c)=CACHE.get_or_init(Default::default).lock(){if c.len()>=64{c.clear();}c.insert(key,(stamp,result.clone()));}result
+ let result=recent_time(&mut file,stamp.0);
+ if let Ok(mut c)=CACHE.get_or_init(Default::default).lock(){if c.len()>=64&&!c.contains_key(&key){if let Some(evict)=c.keys().next().cloned(){c.remove(&evict);}}c.insert(key,(stamp,result.clone()));}result
+}
+#[cfg(test)]thread_local!{static TAIL_BYTES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+// The newest public timestamp is normally in the final few records. Grow only
+// when necessary; preserve the original 16 MiB ceiling and complete-line rule.
+fn recent_time(file:&mut File,len:u64)->Option<String>{
+ let mut window=64*1024u64;
+ loop{
+  let start=len.saturating_sub(window);let aligned=if start>0{file.seek(SeekFrom::Start(start-1)).ok()?;let mut byte=[0];file.read_exact(&mut byte).ok()?;byte[0]==b'\n'}else{file.seek(SeekFrom::Start(0)).ok()?;true};
+  let mut bytes=Vec::new();(&mut *file).take(window).read_to_end(&mut bytes).ok()?;
+  #[cfg(test)]TAIL_BYTES.with(|v|v.set(v.get()+bytes.len()));
+  let skip=if !aligned{bytes.iter().position(|b|*b==b'\n').map(|i|i+1).unwrap_or(bytes.len())}else{0};
+  let value=project(&bytes[skip..]);if value.is_some()||start==0||window==16*1024*1024{return value}
+  window=(window*4).min(16*1024*1024);
+ }
 }
 fn project(bytes:&[u8])->Option<String>{
  // Skip a partial appended row. Native order owns "last", not clock maximum.
@@ -54,4 +67,20 @@ fn project(bytes:&[u8])->Option<String>{
   let d=tempfile::tempdir().unwrap();let p=d.path().join("session.jsonl");let header=json!({"type":"session_meta","payload":{"id":"exact","cwd":d.path()}}).to_string()+"\n";std::fs::write(&p,&header).unwrap();assert_eq!(read(&p,"wrong",d.path().to_str().unwrap()),None);
   let row=json!({"type":"response_item","timestamp":"2026-10-23T00:03:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fixture"}]}}).to_string()+"\n";std::fs::write(&p,header+&row).unwrap();assert_eq!(read(&p,"exact",d.path().to_str().unwrap()).as_deref(),Some("2026-10-23T00:03:00Z"));assert!(read(&p,"exact",d.path().join("missing").to_str().unwrap()).is_none());
  }
+ #[test]fn rc223_recent_time_reads_a_small_tail_and_expands_for_large_public_records(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("time.jsonl");
+  let row=|role:&str,phase:&str,at:&str,text:&str|json!({"type":"response_item","timestamp":at,"payload":{"type":"message","role":role,"phase":phase,"content":[{"type":"output_text","text":text}]}}).to_string()+"\n";
+  let visible=row("assistant","commentary","2026-12-07T00:01:00Z","visible");
+  std::fs::write(&p,format!("{}\n{visible}","x".repeat(8*1024*1024))).unwrap();
+  let mut f=File::open(&p).unwrap();let before=TAIL_BYTES.with(|n|n.get());assert_eq!({let len=f.metadata().unwrap().len();recent_time(&mut f,len)}.as_deref(),Some("2026-12-07T00:01:00Z"));assert!(TAIL_BYTES.with(|n|n.get())-before<=64*1024);
+  let bytes=row("user","","2026-12-07T00:00:00Z","old")+&row("assistant","commentary","2026-12-07T00:02:00Z",&"v".repeat(160*1024))+&row("assistant","analysis","2026-12-07T00:09:00Z",&"hidden".repeat(12000));
+  std::fs::write(&p,&bytes).unwrap();let mut f=File::open(&p).unwrap();let len=f.metadata().unwrap().len();assert_eq!(recent_time(&mut f,len),project(bytes.as_bytes()));
+  let partial=row("user","","2026-12-07T00:10:00Z","partial");let appended=bytes+partial.trim_end();std::fs::write(&p,&appended).unwrap();let mut f=File::open(&p).unwrap();let len=f.metadata().unwrap().len();assert_eq!(recent_time(&mut f,len).as_deref(),Some("2026-12-07T00:02:00Z"));
+ }
+
+ #[test]fn rc223_timestamp_at_exact_tail_ceiling_boundary_is_not_skipped(){
+  let d=tempfile::tempdir().unwrap();let p=d.path().join("boundary.jsonl");let row=json!({"type":"response_item","timestamp":"2026-12-07T00:02:00Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"at boundary"}]}}).to_string()+"\n";
+  let tail=row.clone()+&"x".repeat(16*1024*1024-row.len()-1)+"\n";std::fs::write(&p,format!("prefix\n{tail}")).unwrap();let mut f=File::open(&p).unwrap();let len=f.metadata().unwrap().len();assert_eq!(recent_time(&mut f,len),project(tail.as_bytes()));assert_eq!(recent_time(&mut f,len).as_deref(),Some("2026-12-07T00:02:00Z"));
+ }
+
 }

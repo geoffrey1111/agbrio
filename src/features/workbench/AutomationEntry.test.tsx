@@ -33,3 +33,16 @@ it('routes missing MCP setup to the actual settings and does not offer a fabrica
  expect(onConfigure).toHaveBeenCalledOnce();
  expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('shows web AI instructions and copies only the actual MCP URL',async()=>{
+ const writeText=vi.fn().mockResolvedValue(undefined);
+ vi.stubGlobal('navigator',Object.assign(Object.create(navigator),{clipboard:{writeText}}));
+ render(<AutomationEntry api={{mcp:async()=> 'https://owner.example/mcp'}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'MCP & CLI'}));
+ fireEvent.click(await screen.findByRole('button',{name:'复制 MCP 地址'}));
+ await waitFor(()=>expect(writeText).toHaveBeenCalledWith('https://owner.example/mcp'));
+ expect(screen.getByText(/打开网页 AI 的设置、应用或插件/)).toBeVisible();
+ expect(screen.getByText(/身份验证选 OAuth/)).toBeVisible();
+ expect(document.querySelector('details')).toBeNull();
+ expect(screen.getByText(/本机 CLI 仍在/)).toBeVisible();
+});

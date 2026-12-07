@@ -83,7 +83,7 @@ fn native_async(core: &RouterCore, w: &CodexWatch) -> Vec<Value> {
         .and_then(|s| {
             s.adapter
                 .as_ref()
-                .map(|a| a.read_async_owner_questions(&w.thread_id, Some(&path)))
+                .map(|a| a.read_async_owner_questions_for_list(&w.thread_id, Some(&path)))
         })
         .unwrap_or_default()
 }

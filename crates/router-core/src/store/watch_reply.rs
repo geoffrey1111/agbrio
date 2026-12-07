@@ -217,4 +217,10 @@ fn setup()->(tempfile::TempDir,RouterStore,WatchReply){let d=tempfile::tempdir()
  let mut next=reply.clone();next.id=Uuid::new_v4().to_string();next.text="a new independent followup".into();assert!(store.prepare_watch_reply(&next).is_ok());
 }
 
+#[test]fn rc223_pending_index_preserves_fifo_and_unknown_fence(){
+ let(_d,s,mut a)=setup();a.mode="QUEUE".into();s.prepare_watch_reply(&a).unwrap();let mut b=a.clone();b.id=Uuid::new_v4().to_string();s.prepare_watch_reply(&b).unwrap();
+ let plan=s.with_connection(|c|{let mut q=c.prepare("EXPLAIN QUERY PLAN SELECT id FROM watch_replies WHERE status='QUEUED' AND mode='QUEUE' AND NOT EXISTS (SELECT 1 FROM watch_replies p WHERE p.thread_id=watch_replies.thread_id AND (p.status IN ('SENDING','UNKNOWN') OR (p.status='QUEUED' AND p.rowid<watch_replies.rowid))) ORDER BY rowid LIMIT 100").map_err(db_error)?;let rows=q.query_map([],|r|r.get::<_,String>(3)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows.join("\n"))}).unwrap();assert!(plan.contains("watch_replies_queued_fifo"),"{plan}");
+ assert_eq!(s.queued_watch_replies().unwrap().iter().map(|r|r.id.as_str()).collect::<Vec<_>>(),vec![a.id.as_str()]);s.claim_watch_reply(&a.id).unwrap();s.finish_watch_reply(&a.id,"UNKNOWN",None,Some("fixture")).unwrap();assert!(s.queued_watch_replies().unwrap().is_empty());assert!(s.claim_watch_reply(&b.id).is_err());
+}
+
 }

@@ -36,7 +36,7 @@ if(!$failed){throw 'Unsaved request identity accepted'}
 $mainTry=$ast.EndBlock.Statements | Where-Object {$_ -is [Management.Automation.Language.TryStatementAst]} | Select-Object -Last 1
 $handler=$mainTry.CatchClauses[0].Body.Extent.Text.Replace('exit 1','')
 $RequestId=$id
-foreach($code in @('REPLY_PREVIOUS_PENDING_CHECK_FIRST','FALLBACK_FORBIDDEN_RECONCILE_ORIGINAL_MCP_ACTION')){
+foreach($code in @('REPLY_PREVIOUS_PENDING_CHECK_FIRST','FALLBACK_FORBIDDEN_RECONCILE_ORIGINAL_MCP_ACTION','QUEUE_RESUME_INPUT_INVALID','QUEUE_RESUME_NATIVE_STATE_CHANGED','QUEUE_RESUME_HEAD_CHANGED','QUEUE_RESUME_PREDECESSOR_PENDING')){
  $probe=[scriptblock]::Create('try {throw "'+$code+'"} catch '+$handler)
  $errorResult=& $probe | ConvertFrom-Json
  if($errorResult.errorCode -ne $code -or $errorResult.automaticWriteRetry -ne $false){throw 'Specific reply error was masked or retried'}

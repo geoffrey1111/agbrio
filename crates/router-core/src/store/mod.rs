@@ -17,6 +17,7 @@ pub mod member_auto_continue;
 pub mod production_monitor;
 pub mod chain_autosync;
 pub mod queue_resumption;
+pub mod question_closures;
 pub mod management_reporting;
 pub mod management_reminders;
 pub mod patrol;
@@ -122,6 +123,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("production-monitor-v1", include_str!("../../migrations/normal/048_production_monitor.sql")),
     ("queue-resumption-v1", include_str!("../../migrations/normal/049_queue_resumption.sql")),
     ("chain-autosync-v1", include_str!("../../migrations/normal/050_chain_autosync.sql")),
+    ("owner-question-closures-v1", include_str!("../../migrations/normal/051_owner_question_closures.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -828,6 +830,7 @@ impl RouterStore {
         // Indexed latest-receipt lookup and daily journal maintenance share the store.
         // Retain old publisher instances as evidence; event intake never prunes.
         connection.execute_batch("CREATE INDEX IF NOT EXISTS watch_replies_latest_generation ON watch_replies(thread_id,generation,updated_at);
+CREATE INDEX IF NOT EXISTS watch_replies_queued_fifo ON watch_replies(mode) WHERE status='QUEUED';
 CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON claude_event_journal(session_id,instance_id,sequence);
             CREATE TABLE IF NOT EXISTS claude_journal_maintenance(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_run_at INTEGER NOT NULL)").map_err(db_error)?;
         claude_manual::migrate(&mut connection)?;
