@@ -1,3 +1,34 @@
+# Owner/manager final scope 2026-12-07: export file only during update
+
+Package rc.232; manager installs. Reuse the finite read-only script to export
+running Codex AND AGY conversation IDs and observed turnIds to one D-drive JSON
+file before Stop; print the list and return file/list in the installation result.
+Export failure is a warning, never an installation blocker. No session mutex,
+WatchStatus dependency, extra retries, residents, idle waits, backups, automatic
+post-update comparison or continuation. Management compares/restores manually.
+AGY IDs use the persisted ACP observation token, not an invented native turn UUID.
+The final instruction supersedes the cancellation and earlier comparison scope.
+
+# Owner/manager cancellation 2026-12-07: stop rc.232 capture work
+
+Stop the pre-Stop capture task. Do not package, install or publish rc.232.
+Recording active IDs, comparing after update and manual continuation belong to
+management's own update operation. Current production rc.231 remains unchanged.
+The rc.230/231 interruption list need not be repaired; it may be retained or
+removed during another authorized fix if quiet and error-free. Current uncommitted
+rc.232 reader/updater edits are cancelled local WIP, not release authorization.
+
+# Owner/manager correction 2026-12-07: pre-Stop capture must also bypass Host lock
+
+Package rc.232; manager installs. Pre-Stop reads registered Codex native lifecycle
+metadata once through the existing bundled Node runtime, not the busy Host
+session or WatchStatus RPC. Pin the small finite reader and runtime bytes; no
+new resident, retry layer, idle gate, backup, saved task ledger or continuation.
+Current rc.231 must work as the source Host for this update. Compare the exact
+captured IDs/turnIds once afterward using the existing lock-free comparison.
+Prove capture against the actual old Host while its WatchStatus is BUSY. Preserve
+UNKNOWN; already manually resumed production lines receive no duplicate messages.
+
 # Manager/owner correction 2026-12-07: minimal interruption comparison
 
 Package rc.231; manager installs. Remember active IDs and turnIds once in memory

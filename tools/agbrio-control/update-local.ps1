@@ -12,6 +12,9 @@ param(
  [switch]$LegacyIdleWindowConfirmed,
  [switch]$Force=$true,
  [string]$StorageRoot='',
+ [string]$ExportScript=(Join-Path $PSScriptRoot 'export-running-conversations.ps1'),
+ [string]$ActiveReader=(Join-Path $PSScriptRoot 'read-update-active.mjs'),
+ [string]$NodeExecutable='',
  [string]$StorageLayoutScript=(Join-Path $PSScriptRoot 'storage-layout.ps1'),
  [switch]$ValidateOnly
 )
@@ -57,28 +60,19 @@ function Start-UpdatedHost {
  }
  Wait-UpdatedHost -TargetVersion $TargetVersion -TargetExecutable $TargetExecutable
 }
-function Read-ActiveForUpdate {
- param([scriptblock]$Observe={Read-Control 'WatchStatus'},[ValidateRange(1,3)][int]$Attempts=3,[int]$PollMilliseconds=200)
- # Bounded observation retries only; never idle admission, a ledger or task replay.
- try{
-  for($attempt=1;$attempt -le $Attempts;$attempt++){
-   try{$observed=& $Observe;return @{runningObservationAvailable=$true;runningConversations=@($observed.runningConversations);runningObservationAt=$observed.checkedAt}}
-   catch{$message=$_.Exception.Message;$global:LASTEXITCODE=0;if($message -notmatch 'WATCH_STATUS_BUSY_RETRY_READ' -or $attempt -eq $Attempts){return @{runningObservationAvailable=$false;runningConversations=$null;runningObservationError=$message}};if($PollMilliseconds -gt 0){Start-Sleep -Milliseconds $PollMilliseconds}}
-  }
- }finally{$global:LASTEXITCODE=0}
-}
-
-function Read-CapturedTurnOutcomes {
- param([object[]]$PreviousTurns,[scriptblock]$Compare={param($previous)
-  $change=@{previousTurns=@($previous|ForEach-Object {@{threadId=$_.threadId;turnId=$_.turnId}})}|ConvertTo-Json -Depth 5 -Compress
-  Read-Control 'ReadTurnOutcomes' '' $change
+function Export-UpdateActive {
+ param([scriptblock]$Export={
+  if(!$ExportScript){throw 'RUNNING_EXPORT_HELPER_UNAVAILABLE'}
+  $lines=& $ExportScript -Executable $exe -StorageRoot $StorageRoot -Reader $ActiveReader -NodeExecutable $NodeExecutable
+  ($lines -join "`n")|ConvertFrom-Json
  })
  try{
-  if(!$PreviousTurns.Count){return @{interruptionObservationAvailable=$true;interruptedConversations=@();turnOutcomes=@()}}
-  $value=& $Compare $PreviousTurns
-  if($null -eq $value.turnOutcomes -or $value.turnOutcomes.Count -ne $PreviousTurns.Count){throw 'TURN_OUTCOMES_INCOMPLETE'}
-  return @{interruptionObservationAvailable=$true;interruptedConversations=@($value.interruptedConversations);turnOutcomes=@($value.turnOutcomes)}
- }catch{return @{interruptionObservationAvailable=$false;interruptedConversations=$null;interruptionObservationError=$_.Exception.Message}}
+  $value=& $Export
+  if(!$value.exportSucceeded){throw [string]$value.exportError}
+  Write-Host ('Running conversations exported: '+$value.exportPath)
+  foreach($row in $value.runningConversations){Write-Host ($row.provider+' '+$row.threadId+' turnId='+$row.turnId)}
+  return @{runningConversationsExport=$value.exportPath;exportedRunningConversations=@($value.runningConversations);captureUnconfirmedCount=$value.captureUnconfirmedCount}
+ }catch{Write-Warning ('Running conversations export unavailable; continuing installation. '+$_.Exception.Message);return @{runningConversationsExport=$null;exportedRunningConversations=@();runningExportError=$_.Exception.Message}}
  finally{$global:LASTEXITCODE=0}
 }
 
@@ -95,6 +89,7 @@ function Stop-UpdateHost($Owner){
 $package=(Resolve-Path -LiteralPath $Installer).Path
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 $installRoot=Split-Path -Parent $exe
+if(!$NodeExecutable){$NodeExecutable=Join-Path $installRoot 'browser-executor-node.exe'}
 $control=if($ControlScript){(Resolve-Path -LiteralPath $ControlScript).Path}else{Join-Path $installRoot 'app-control/control.ps1'}
 Assert-Hash $package $InstallerSha256
 $installed=[semver](Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
@@ -108,8 +103,8 @@ try{
  if($installed -eq [semver]$Version){Assert-Hash $exe $NativeSha256;Wait-UpdatedHost -TargetVersion $Version -TargetExecutable $exe|ConvertTo-Json;return}
  Write-Host "Direct update: Agbrio $installed -> $Version"
  $running=@(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'"|Where-Object {$_.ExecutablePath -ieq $exe})
- $before=@{runningObservationAvailable=$true;runningConversations=@()}
- if($running.Count){$owner=Read-Control 'Status';if($owner.appVersion -cne "$installed"){throw 'Installed/running version differs'};$before=Read-ActiveForUpdate;Stop-UpdateHost $owner}
+ $before=Export-UpdateActive
+ if($running.Count){$owner=Read-Control 'Status';if($owner.appVersion -cne "$installed"){throw 'Installed/running version differs'};Stop-UpdateHost $owner}
  $until=[datetime]::UtcNow.AddSeconds(30)
  while(@(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'"|Where-Object {$_.ExecutablePath -ieq $exe}).Count){if([datetime]::UtcNow -ge $until){throw 'Installed Host still running'};Start-Sleep -Milliseconds 250}
  $priorTemp=$env:TEMP;$priorTmp=$env:TMP;$scratch=Join-Path $StorageRoot 'temp';New-Item -ItemType Directory -Path $scratch -Force|Out-Null
@@ -118,10 +113,8 @@ try{
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed version differs'}
  $ready=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
- $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;continuation='Captured interrupted turns only; re-read before manual MCP SEND with fresh generation/expectedTurnId. No automatic continuation.'}
- $previous=@($before.runningConversations)
- if($before.runningObservationAvailable){$result+=Read-CapturedTurnOutcomes -PreviousTurns $previous}
- else{$result.interruptionObservationAvailable=$false;$result.interruptedConversations=$null;$result.interruptionObservationError='BEFORE_ACTIVE_SET_UNAVAILABLE'}
+ $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;nextAction='Management compares the exported IDs and restores conversations manually.'}
+ $result+=$before
  $result|ConvertTo-Json -Depth 6
  $global:LASTEXITCODE=0
 }finally{$lock.Dispose()}

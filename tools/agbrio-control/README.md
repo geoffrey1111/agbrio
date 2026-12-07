@@ -218,3 +218,16 @@ The direct updater now calls ReadTurnOutcomes once for its in-memory pre-Stop
 threadId/turnId pairs, independently of WatchStatus and the provider session lock.
 It makes no post-update WatchStatus observation and adds no retry/background
 worker. The list contains exact original turn_aborted IDs; unknown remains unknown.
+
+
+### Running conversations export during update (rc.232)
+The update script calls Export-RunningConversations-rc232.ps1 once before stopping
+Host. It writes one UTF-8 JSON file under the D storage root's
+updates/running-conversations directory, prints exact IDs/turnIds and returns
+runningConversationsExport plus exportedRunningConversations in the install
+result. Management checks/restores the originals manually after installation.
+Read/write failure is a warning and does not block installation. No post-update
+comparison or continuation is run. Codex uses native turn IDs; AGY uses its
+existing managed:acp-agent observation token with its explicit source kind.
+The version-pinned export script also works alone; its generated default paths
+point to the existing installed runtime and the adjacent pinned reader.

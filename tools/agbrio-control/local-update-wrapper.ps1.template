@@ -12,6 +12,10 @@ $helper=Join-Path $PSScriptRoot 'update-local-@@SHORT_VERSION@@.ps1'
 $layout=Join-Path $PSScriptRoot 'storage-layout-@@SHORT_VERSION@@.ps1'
 $controlHelper=Join-Path $PSScriptRoot 'control-update-@@SHORT_VERSION@@.ps1'
 if((Get-FileHash -LiteralPath $controlHelper).Hash -ine '@@CONTROL_HASH@@'){throw 'Pinned owner CLI changed'}
+$exportScript=Join-Path $PSScriptRoot 'Export-RunningConversations-@@SHORT_VERSION@@.ps1'
+$activeReader=Join-Path $PSScriptRoot 'read-update-active-@@SHORT_VERSION@@.mjs'
+$node='@@NODE_PATH@@'
+try{if((Get-FileHash -LiteralPath $exportScript).Hash -ine '@@EXPORT_SCRIPT_HASH@@' -or (Get-FileHash -LiteralPath $activeReader).Hash -ine '@@ACTIVE_READER_HASH@@' -or (Get-FileHash -LiteralPath $node).Hash -ine '@@NODE_HASH@@'){throw 'changed'}}catch{$exportScript='';Write-Warning 'Optional running exporter unavailable or changed; it will not execute. Installation can continue.'}
 $exe='@@EXECUTABLE@@'
 $control=Join-Path (Split-Path -Parent $exe) 'app-control/control.ps1'
 if((Get-FileHash -LiteralPath $helper).Hash -ine $helperHash -or (Get-FileHash -LiteralPath $layout).Hash -ine $layoutHash){throw 'Pinned maintenance helper changed'}
@@ -24,7 +28,7 @@ if(!$ValidateOnly){
   $ancestorId=[int]$ancestor.ParentProcessId
  }
 }
- $arguments=@{Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed;Force=$Force}
+ $arguments=@{ExportScript=$exportScript;ActiveReader=$activeReader;NodeExecutable=$node;Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed;Force=$Force}
  $originalHash=(Get-FileHash -LiteralPath $exe).Hash
  if(!$ValidateOnly -and $originalHash -ieq $nativeHash){
   $lines=& $controlHelper -Command Status -Executable $exe

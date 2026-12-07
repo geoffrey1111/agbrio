@@ -18,8 +18,22 @@ $controlHelper=Join-Path $destination ("control-update-$short.ps1")
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'update-local.ps1') -Destination $helper -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'storage-layout.ps1') -Destination $layout -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'control.ps1') -Destination $controlHelper -Force
+$activeReader=Join-Path $destination ("read-update-active-$short.mjs")
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'read-update-active.mjs') -Destination $activeReader -Force
+$exportScript=Join-Path $destination ("Export-RunningConversations-$short.ps1")
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'export-running-conversations.ps1') -Destination $exportScript -Force
+$exportText=[IO.File]::ReadAllText($exportScript)
+$exportText=$exportText.Replace('[string]$Executable=(Join-Path $PSScriptRoot ''../ai-work-router.exe'')',('[string]$Executable='''+([IO.Path]::GetFullPath($Executable)).Replace("'","''")+''''))
+$exportText=$exportText.Replace("'read-update-active.mjs'",("'read-update-active-"+$short+".mjs'"))
+[IO.File]::WriteAllText($exportScript,$exportText,[Text.UTF8Encoding]::new($false))
+
+$node=Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Executable))) 'browser-executor-node.exe'
 $values=@{VERSION=$Version;SHORT_VERSION=$short;INSTALLER=$package;INSTALLER_HASH=$v.installerSha256;NATIVE_HASH=$v.nativeSha256;HELPER_HASH=(Get-FileHash -LiteralPath $helper).Hash.ToLowerInvariant();LAYOUT_HASH=(Get-FileHash -LiteralPath $layout).Hash.ToLowerInvariant();EXECUTABLE=[IO.Path]::GetFullPath($Executable)}
 $text=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'local-update-wrapper.ps1.template') -Raw
+$values.EXPORT_SCRIPT_HASH=(Get-FileHash -LiteralPath $exportScript).Hash.ToLowerInvariant()
+$values.ACTIVE_READER_HASH=(Get-FileHash -LiteralPath $activeReader).Hash.ToLowerInvariant()
+$values.NODE_PATH=$node
+$values.NODE_HASH=(Get-FileHash -LiteralPath $node).Hash.ToLowerInvariant()
 $values.CONTROL_HASH=(Get-FileHash -LiteralPath $controlHelper).Hash.ToLowerInvariant()
 foreach($key in $values.Keys){$text=$text.Replace('@@'+$key+'@@',([string]$values[$key]).Replace("'","''"))}
 if($text -match '@@[A-Z_]+@@'){throw 'Unresolved wrapper placeholder'}
