@@ -221,9 +221,10 @@ export function WatchChat({ original, api, onBack,backLabel=uiText("最近通知
   if(mode==="STEER"&&!controlTurn)throw Error("REPLY_STEER_UNAVAILABLE_CHOOSE_QUEUE");
   const submitted=selectedText===undefined?draftRef.current:{text:selectedText,files:[],model:"",effort:""};
   if (!state || (!submitted.text.trim()&&(!pi||!submitted.files.length)) || (blocked&&!(selectedText==='继续'&&mode==='QUEUE'&&!statusUnconfirmed&&!pending&&!unconfirmed&&!state.ownerRequests?.some(r=>["PENDING","READY","OFFERED"].includes(r.status)))) || piNotReady) return;
-  const options: ReplyOptions = { model: claude||pi||antigravity||mode === "STEER" ? null : submitted.model || null, effort: claude||pi||antigravity||mode === "STEER" ? null : submitted.effort || null, attachments: submitted.files.map(f => f.id) };
+  const validAgyModel = antigravity && submitted.model && models?.some(m => m.id === submitted.model) ? submitted.model : null;
+  const options: ReplyOptions = { model: claude||pi||mode === "STEER" ? null : antigravity ? validAgyModel : submitted.model || null, effort: claude||pi||antigravity||mode === "STEER" ? null : submitted.effort || null, attachments: submitted.files.map(f => f.id) };
   // ACP control IDs and observation sequences are not native Codex turn IDs.
-  const request = { id: crypto.randomUUID(), generation: state.watch.generation, sourceSequence: !antigravity&&"sequence" in original ? original.sequence : null, expectedTurnId: antigravity?null:mode === "STEER" ? controlTurn : state.watch.snapshot.turnId, mode, queueRequested:mode === "QUEUE", text: submitted.text, options };
+  const request = { id: crypto.randomUUID(), generation: state.watch.generation, sourceSequence: !antigravity&&"sequence" in original ? original.sequence : null, expectedTurnId: antigravity?(mode === "STEER" ? controlTurn : null):mode === "STEER" ? controlTurn : state.watch.snapshot.turnId, mode, queueRequested:mode === "QUEUE", text: submitted.text, options };
   currentAttemptIds.current.add(request.id);
   // Retain the exact id after an ambiguous HTTP outcome; never mint a retry.
   const receiptKey = `${key(original.threadId)}:pending`;

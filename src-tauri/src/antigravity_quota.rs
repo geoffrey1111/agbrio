@@ -104,10 +104,13 @@ const MAX_BYTES: u64 = 64 * 1024;
 const MAX_STDERR_BYTES: u64 = 512;
 const FRESH_MS: i64 = 300_000;
 const MAX_CACHE_AGE_MS: i64 = 7 * 86_400_000;
-const MANUAL_FAILURE_COOLDOWN_SECS: u64 = 15;
+const MANUAL_FAILURE_COOLDOWN_SECS: u64 = 5;
 const USAGE_TIMEOUT_SECS: u64 = 35;
 fn root() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AIWorkRouter/data"))
+    crate::storage_layout::app_root()
+        .ok()
+        .map(|p| p.join("data"))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AIWorkRouter/data")))
 }
 fn snapshot(path: &Path) -> Quota {
     let result = (|| {
@@ -140,7 +143,7 @@ pub(crate) fn read()->Quota{
  if let Ok(mut previous)=AUTO.get_or_init(||Mutex::new(None)).try_lock(){
   if automatic::due(cached.status=="AVAILABLE",cached.observed_at,now(),previous.as_ref().map(Instant::elapsed)){
    *previous=Some(Instant::now());
-   std::thread::spawn(||{let _=refresh();});
+   std::thread::spawn(||{let _=refresh_inner(false);});
   }
  }
  cached
@@ -225,22 +228,30 @@ fn probe(base: &Path) -> Result<Quota, &'static str> {
     let executable = crate::antigravity::executable().map_err(|_| "CLI_UNAVAILABLE")?;
     let profile = base.join("antigravity-quota-profile-v1");
     std::fs::create_dir_all(&profile).map_err(|_| "QUOTA_CACHE_UNAVAILABLE")?;
-    // Abort if the isolation root or any existing descendant is a reparse point.
-    // Only our empty native profile is used; never visit a business workspace.
-    let mut dirs = vec![profile.clone()];
-    let mut count = 0;
-    while let Some(path) = dirs.pop() {
-        count += 1;
-        if count > 256 { return Err("QUOTA_PROFILE_UNSAFE"); }
-        let meta = std::fs::symlink_metadata(&path).map_err(|_| "QUOTA_PROFILE_UNSAFE")?;
+    // Abort if the isolation root or any descendant under .gemini is a reparse point.
+    // Ignore Windows-generated AppData\Local\Microsoft\Windows\INetCache junctions.
+    let check_reparse = |path: &Path| -> Result<std::fs::Metadata, &'static str> {
+        let meta = std::fs::symlink_metadata(path).map_err(|_| "QUOTA_PROFILE_UNSAFE")?;
         #[cfg(windows)] {
             use std::os::windows::fs::MetadataExt;
             if meta.file_attributes() & 0x400 != 0 { return Err("QUOTA_PROFILE_UNSAFE"); }
         }
         if meta.file_type().is_symlink() { return Err("QUOTA_PROFILE_UNSAFE"); }
-        if meta.is_dir() {
-            for entry in std::fs::read_dir(path).map_err(|_| "QUOTA_PROFILE_UNSAFE")? {
-                dirs.push(entry.map_err(|_| "QUOTA_PROFILE_UNSAFE")?.path());
+        Ok(meta)
+    };
+    let _ = check_reparse(&profile)?;
+    let gemini_dir = profile.join(".gemini");
+    if gemini_dir.exists() {
+        let mut dirs = vec![gemini_dir];
+        let mut count = 0;
+        while let Some(path) = dirs.pop() {
+            count += 1;
+            if count > 512 { return Err("QUOTA_PROFILE_UNSAFE"); }
+            let meta = check_reparse(&path)?;
+            if meta.is_dir() {
+                for entry in std::fs::read_dir(path).map_err(|_| "QUOTA_PROFILE_UNSAFE")? {
+                    dirs.push(entry.map_err(|_| "QUOTA_PROFILE_UNSAFE")?.path());
+                }
             }
         }
     }
@@ -276,13 +287,19 @@ fn probe(base: &Path) -> Result<Quota, &'static str> {
 /// Single-flight, five-minute success cache and bounded failure cooldown.
 /// Concurrent callers return immediately; automatic reads never acquire this lock.
 pub(crate) fn refresh() -> Quota {
+    refresh_inner(true)
+}
+fn refresh_inner(manual: bool) -> Quota {
     static ATTEMPT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
     let Ok(mut attempt) = ATTEMPT.get_or_init(|| Mutex::new(None)).try_lock() else {
         let mut q=read_cached(); q.reason=Some("REFRESH_IN_PROGRESS"); return q;
     };
     let previous = read_cached();
     if previous.status=="AVAILABLE" && now()-previous.observed_at < FRESH_MS { return previous; }
-    if attempt.is_some_and(|t| t.elapsed()<Duration::from_secs(MANUAL_FAILURE_COOLDOWN_SECS)) {
+    if !manual && attempt.is_some_and(|t| t.elapsed()<Duration::from_secs(MANUAL_FAILURE_COOLDOWN_SECS)) {
+        let mut q=previous; q.reason=Some("REFRESH_COOLDOWN"); return q;
+    }
+    if manual && attempt.is_some_and(|t| t.elapsed()<Duration::from_secs(MANUAL_FAILURE_COOLDOWN_SECS)) {
         let mut q=previous; q.reason=Some("REFRESH_COOLDOWN"); return q;
     }
     *attempt=Some(Instant::now());
@@ -302,7 +319,10 @@ pub(crate) fn refresh() -> Quota {
     });
     match result {
         Ok(q)=>q,
-        Err(reason)=>{let mut q=previous; q.reason=Some(reason); q}
+        Err(reason)=>{
+            if !manual { *attempt = None; }
+            let mut q=previous; q.reason=Some(reason); q
+        }
     }
 }
 #[cfg(test)]
