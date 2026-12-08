@@ -36,7 +36,8 @@ fn fallback(core:&RouterCore,id:&str,thread:&str,text:String,queue:bool,prior:Pr
  }
  let attempt=(||{
   let view=read(core,thread)?;if !queue&&(view["externalBusy"]==true||view["ownedTurnId"].is_string()){return Err("REPLY_TARGET_ALREADY_RUNNING".into())}let watch=core.store.codex_chat_context(thread)?;
-  let cmd=ChatCommand::Send{thread_id:thread.into(),id:id.into(),generation:watch.generation,source_sequence:None,expected_turn_id:view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned),mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text,options:Default::default()};
+  let expected_turn_id = if thread.starts_with(crate::antigravity::PREFIX) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
+  let cmd=ChatCommand::Send{thread_id:thread.into(),id:id.into(),generation:watch.generation,source_sequence:None,expected_turn_id,mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text,options:Default::default()};
   if thread.starts_with("claude_code:"){crate::claude_chat::command(core,cmd)}else{watch_chat::command(core,cmd)}
  })();
  let receipt=core.store.watch_reply(id)?.map(serde_json::to_value).transpose().map_err(|_|"REPLY_RESPONSE_INVALID")?.map(|r|receipt_summary(&r));
@@ -131,7 +132,8 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    if !w.enabled{return Err("WATCH_PAUSED".into())}
    if view["externalBusy"]==true||view["ownedTurnId"].is_string(){return Ok(json!({"state":"ALREADY_RUNNING","threadId":thread_id,"nativeSendPerformed":false}));}
    let queue=thread_id.starts_with("claude_code:")||core.store.watch_replies(&thread_id)?.iter().any(|r|r.status=="QUEUED");
-   let command=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation:w.generation,source_sequence:None,expected_turn_id:view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned),mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text:"继续".into(),options:Default::default()};
+   let expected_turn_id = if thread_id.starts_with(crate::antigravity::PREFIX) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
+   let command=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation:w.generation,source_sequence:None,expected_turn_id,mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text:"继续".into(),options:Default::default()};
    if thread_id.starts_with("claude_code:"){crate::claude_chat::command(core,command)}else{watch_chat::command(core,command)}
   }
  }
