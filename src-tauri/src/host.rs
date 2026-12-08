@@ -124,17 +124,28 @@ impl Default for HostRuntime {
     }
 }
 
+fn sleep_stop(stop: &std::sync::atomic::AtomicBool, secs: u64) -> bool {
+    let steps = secs.saturating_mul(2).max(1);
+    for _ in 0..steps {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    stop.load(std::sync::atomic::Ordering::Acquire)
+}
+
 impl HostRuntime {
     pub(crate) fn start_patrol(&self,core:RouterCore){
         let Ok(mut worker)=self.patrol_worker.lock()else{return;};if worker.is_some(){return;}
-        let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){crate::patrol::tick(&core);for _ in 0..50{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}}}));
+        let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){crate::patrol::tick(&core);if sleep_stop(&stop, 5){return;}}}));
     }
 
     pub(crate) fn start_shared_reconnection(&self,core:RouterCore,sink:Arc<dyn router_core::events::EventSink>){
         let Ok(mut worker)=self.shared_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{
-            let mut delay=5;while !stop.load(std::sync::atomic::Ordering::Acquire){
-                for _ in 0..delay*10{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}
+            let mut delay: u64=5;while !stop.load(std::sync::atomic::Ordering::Acquire){
+                if sleep_stop(&stop, delay){return;}
                 crate::local_safety::maintain(&core);
                 #[cfg(windows)]crate::codex_light::retirement::advance();
                 if !crate::codex_light::enabled(){delay=5;continue;}
@@ -146,20 +157,26 @@ impl HostRuntime {
     pub(crate) fn start_event_delivery(&self,core:RouterCore){
         let Ok(mut worker)=self.events_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();let runtime=self.runtime.clone();
-        *worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){runtime.block_on(async{tokio::join!(crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core));});for _ in 0..10{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}}}));
+        *worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){runtime.block_on(async{tokio::join!(crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core));});if sleep_stop(&stop, 2){return;}}}));
     }
     fn start_setup_requests(&self,core:RouterCore){
         let Ok(mut worker)=self.setup_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();let host=self.clone();*worker=Some(std::thread::spawn(move||{
             let journal_interval=std::time::Duration::from_secs(24*60*60);
+            let cache_interval=std::time::Duration::from_secs(60);
             let mut journal_maintenance=std::time::Instant::now()-journal_interval;
+            let mut cache_maintenance=std::time::Instant::now()-cache_interval;
             while !stop.load(std::sync::atomic::Ordering::Acquire){
-                crate::mobile_connection::process_setup_request(&core,&host);crate::hosted_relay::ensure(&host);crate::attachment_cache::maintain(&core);crate::local_safety::maintain(&core);
+                crate::mobile_connection::process_setup_request(&core,&host);crate::hosted_relay::ensure(&host);
+                if cache_maintenance.elapsed()>=cache_interval{
+                    cache_maintenance=std::time::Instant::now();
+                    crate::attachment_cache::maintain(&core);
+                }
                 if journal_maintenance.elapsed()>=journal_interval{
                     journal_maintenance=std::time::Instant::now();
                     if let Err(error)=core.store.maintain_claude_event_journal(){eprintln!("Claude journal maintenance failed: {error}");}
                 }
-                for _ in 0..20{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}
+                if sleep_stop(&stop, 2){return;}
             }
         }));
     }

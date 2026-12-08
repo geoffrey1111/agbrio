@@ -2,7 +2,15 @@ import {useEffect,useRef,useState,type ReactNode,type RefObject} from 'react';
 import {Bell,FolderOpen,Gauge,Monitor,Shield,SlidersHorizontal,Smartphone} from 'lucide-react';
 import {t} from '../../i18n';
 
-export const settingsGroups=[['OVERVIEW','概览',Gauge],['CONNECTIONS','连接',Monitor],['DEVICES','手机与设备',Smartphone],['NOTIFY','通知',Bell],['PROTECTION','运行保护',Shield],['WORKSPACE','工作区设置',FolderOpen],['GENERAL','应用维护',SlidersHorizontal]] as const;
+export const settingsGroups=[
+ ['OVERVIEW','概览',Gauge,'常用运行状态与订阅额度'],
+ ['CONNECTIONS','连接',Monitor,'本机 AI 客户端与助手接入'],
+ ['DEVICES','手机与设备',Smartphone,'手机配对、网页访问与已登录设备'],
+ ['NOTIFY','通知',Bell,'提醒渠道与最近状态记录'],
+ ['PROTECTION','运行保护',Shield,'异常守护与本地安全边界'],
+ ['WORKSPACE','工作区设置',FolderOpen,'自动巡检、看板与回收站'],
+ ['GENERAL','应用维护',SlidersHorizontal,'语言、版本更新与本地缓存'],
+] as const;
 export type SettingsGroup=typeof settingsGroups[number][0];
 export const settingsAnchor=(id:SettingsGroup)=>`settings-${id.toLowerCase()}`;
 
@@ -42,12 +50,16 @@ export function SettingsJumpNav({groups,current,jump,compact=false}:{groups:Sett
 }
 
 export function SettingsIndexGroup({id,children}:{id:SettingsGroup;children:ReactNode}){
- const label=settingsGroups.find(([key])=>key===id)![1];
+ const [,label,,subtitle]=settingsGroups.find(([key])=>key===id)!;
  return <section id={settingsAnchor(id)} data-settings-group={id} className="settings-index-group" aria-labelledby={`${settingsAnchor(id)}-title`}>
-  <h2 id={`${settingsAnchor(id)}-title`} tabIndex={-1}>{t(label)}</h2>{children}
+  <header className="settings-group-header">
+   <h2 id={`${settingsAnchor(id)}-title`} tabIndex={-1}>{t(label)}</h2>
+   <p className="settings-group-sub">{t(subtitle)}</p>
+  </header>
+  <div className="settings-group-body">{children}</div>
  </section>;
 }
 
 export function SettingsIndexItem({id,label,children}:{id?:string;label:string;children:ReactNode}){
- return <div id={id} className="settings-index-item"><h3 tabIndex={-1}>{t(label)}</h3>{children}</div>;
+ return <div id={id} className="settings-index-item"><h3 tabIndex={-1}>{t(label)}</h3><div className="settings-item-surface">{children}</div></div>;
 }

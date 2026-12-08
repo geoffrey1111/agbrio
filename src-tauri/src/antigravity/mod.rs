@@ -4,6 +4,7 @@ mod rpc;
 mod mcp_readiness;
 mod proxy_config;
 mod defaults;
+mod subagents;
 use crate::{
     host_application::RouterCore,
     watch_chat::{ChatCommand, ReplyOptions},
@@ -300,11 +301,15 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     *slot = Some(c.clone());
     let weak_client = Arc::downgrade(&c);
     let weak_store = Arc::downgrade(&core.store);
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(5));
-        let (Some(client), Some(store)) = (weak_client.upgrade(), weak_store.upgrade()) else { break };
-        if client.rpc.closed() { break; }
-        client.refresh_pending_observations(&store);
+    std::thread::spawn(move || {
+        let mut idle_sleep = Duration::from_secs(5);
+        loop {
+            std::thread::sleep(idle_sleep);
+            let (Some(client), Some(store)) = (weak_client.upgrade(), weak_store.upgrade()) else { break };
+            if client.rpc.closed() { break; }
+            let active = client.refresh_pending_observations(&store);
+            idle_sleep = if active { Duration::from_secs(5) } else { Duration::from_secs(15) };
+        }
     });
     Ok(c)
 }
@@ -481,14 +486,16 @@ impl Client {
     // A pending native prompt on the live ACP connection remains executing even
     // when a tool produces no text for minutes. This checks connection ownership,
     // not model progress, and never retries or synthesizes completion.
-    fn refresh_pending_observations(&self, store: &RouterStore) {
-        if self.rpc.closed() { return; }
+    fn refresh_pending_observations(&self, store: &RouterStore) -> bool {
+        if self.rpc.closed() { return false; }
         let sessions = self.sessions.lock().ok().map(|s| s.iter().filter(|(_,v)|v.active.is_some())
             .map(|(id,_)|id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+        let has_active = !sessions.is_empty();
         for sid in sessions {
             let waiting = self.permissions.lock().ok().is_some_and(|p|p.values().any(|p|p.session == sid));
             let _ = self.snapshot(store, &sid, if waiting { "ACTION_REQUIRED" } else { "RUNNING" });
         }
+        has_active
     }
     fn snapshot(&self, store: &RouterStore, sid: &str, state: &str) -> Result<(), String> {
         let sessions = self
@@ -937,8 +944,9 @@ pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
     let requests=permissions.iter().filter(|(_,p)|p.session==meta.native_id&&p.generation==w.generation).map(|(id,p)|json!({"requestId":id,"revision":1,"kind":"APPROVAL","method":"session/request_permission","reason":if p.attempted{"权限答复送达未确认，请核对原生会话；不会重复发送"}else{"Antigravity 请求执行权限"},"deliveryStatus":if p.attempted{"UNKNOWN"}else{"READY"},"choices":p.options.iter().filter(|_|!p.attempted).filter(|o|matches!(o["kind"].as_str(),Some("allow_once"|"reject_once"))).map(|o|json!({"id":o["optionId"],"label":o["name"]})).collect::<Vec<_>>(),"questions":[],"isBlocking":true,"responseSent":false})).collect::<Vec<_>>();
     let history = core.store.managed_public_history(key, None)?;
+    let task_tree = subagents::tree(&meta.native_id);
     Ok(
-        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":true,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":"CANCEL_AND_PROMPT"}}),
+        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"taskTree":task_tree,"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":true,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":"CANCEL_AND_PROMPT"}}),
     )
 }
 fn now() -> i64 {
@@ -1472,6 +1480,18 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
             let _ = core.store.reconcile_answered_notice_question(&key,w.generation,&request_id);
             let _ = c.snapshot(&core.store, &sid, "RUNNING");
             Ok(json!({"accepted":true,"nativeCompletionConfirmed":false}))
+        }
+        ChatCommand::ChildHistory {
+            generation,
+            child_id,
+            ..
+        } => {
+            let w = core.store.codex_chat_context(&key)?;
+            if w.generation != generation {
+                return Err("REPLY_TARGET_CHANGED_REFRESH".into());
+            }
+            let meta = core.store.managed_conversation(&key)?;
+            subagents::child_history(&meta.native_id, &child_id)
         }
         _ => Err("ANTIGRAVITY_OPERATION_UNSUPPORTED".into()),
     }

@@ -2072,5 +2072,12 @@
   "刷新过于频繁，请稍候再试；以下为上次读取结果。": "Refreshing too frequently. Try again in a moment; showing last read.",
   "刷新过于频繁，请几秒后再试。": "Refreshing too frequently. Try again in a few seconds.",
   "CLI 运行中默认直接引导（不排队）": "Steer immediately by default in CLI while running (no queueing)",
-  "写入本机 agy CLI 设置 queuedMessages（send-immediately / queue），保留其他原生配置不变。": "Writes queuedMessages (send-immediately / queue) in local agy CLI settings while preserving other native settings."
+  "写入本机 agy CLI 设置 queuedMessages（send-immediately / queue），保留其他原生配置不变。": "Writes queuedMessages (send-immediately / queue) in local agy CLI settings while preserving other native settings.",
+  "常用运行状态与订阅额度": "Core runtime status and subscription quotas",
+  "本机 AI 客户端与助手接入": "Local AI clients and assistant integrations",
+  "手机配对、网页访问与已登录设备": "Phone pairing, web access, and signed-in devices",
+  "提醒渠道与最近状态记录": "Alert channels and recent status log",
+  "异常守护与本地安全边界": "Anomaly guards and local safety boundaries",
+  "自动巡检、看板与回收站": "Patrol, boards, and recycle bin",
+  "语言、版本更新与本地缓存": "Language, updates, and local cache"
 }
