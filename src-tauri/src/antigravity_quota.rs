@@ -101,7 +101,11 @@ pub(crate) fn project(value: &Value) -> Quota {
     }
 }
 const MAX_BYTES: u64 = 64 * 1024;
+const MAX_STDERR_BYTES: u64 = 512;
 const FRESH_MS: i64 = 300_000;
+const MAX_CACHE_AGE_MS: i64 = 7 * 86_400_000;
+const MANUAL_FAILURE_COOLDOWN_SECS: u64 = 15;
+const USAGE_TIMEOUT_SECS: u64 = 35;
 fn root() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AIWorkRouter/data"))
 }
@@ -114,7 +118,7 @@ fn snapshot(path: &Path) -> Quota {
         if bytes.len() as u64 > MAX_BYTES { return None; }
         let value: Value = serde_json::from_slice(&bytes).ok()?;
         let observed = value["observedAt"].as_i64()?;
-        if observed <= 0 || observed > now() + 5_000 || now() - observed > 86_400_000 { return None; }
+        if observed <= 0 || observed > now() + 5_000 || now() - observed > MAX_CACHE_AGE_MS { return None; }
         let mut quota = project(&value);
         if quota.status != "AVAILABLE" { return None; }
         quota.observed_at = observed;
@@ -154,7 +158,7 @@ fn sanitized(quota: &Quota) -> Value {
 fn isolated_command(executable: &Path, profile: &Path) -> Command {
     let mut cmd = Command::new(executable);
     cmd.current_dir(profile).env("USERPROFILE",profile).env("CI","1")
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Do not change the Host's environment or copy authentication/configuration.
     #[cfg(windows)] {
         use std::os::windows::process::CommandExt;
@@ -162,24 +166,58 @@ fn isolated_command(executable: &Path, profile: &Path) -> Command {
     }
     cmd
 }
-fn output(mut command: Command) -> Result<Vec<u8>, &'static str> {
+fn classify_stderr(stderr: &[u8]) -> &'static str {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if text.contains("eof")
+        || text.contains("connection reset")
+        || text.contains("tls")
+        || text.contains("proxy")
+        || text.contains("dial tcp")
+    {
+        return "CLI_NETWORK_EOF";
+    }
+    if text.contains("timeout") || text.contains("deadline exceeded") {
+        return "CLI_USAGE_TIMEOUT";
+    }
+    if text.contains("login")
+        || text.contains("unauthenticated")
+        || text.contains("unauthorized")
+        || text.contains("invalid_grant")
+    {
+        return "CLI_AUTH_REQUIRED";
+    }
+    "CLI_USAGE_UNAVAILABLE"
+}
+fn output(mut command: Command, timeout_secs: u64) -> Result<Vec<u8>, &'static str> {
     let mut child = command.spawn().map_err(|_| "CLI_UNAVAILABLE")?;
     let stdout = child.stdout.take().ok_or("CLI_USAGE_UNAVAILABLE")?;
+    let stderr = child.stderr.take();
     let (tx,rx) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let ok = stdout.take(MAX_BYTES+1).read_to_end(&mut bytes).is_ok() && bytes.len() as u64 <= MAX_BYTES;
         let _ = tx.send(if ok {Some(bytes)} else {None});
     });
+    let (etx, erx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(err) = stderr {
+            let _ = err.take(MAX_STDERR_BYTES).read_to_end(&mut bytes);
+        }
+        let _ = etx.send(bytes);
+    });
     let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                if !status.success() { return Err("CLI_USAGE_UNAVAILABLE"); }
+                if !status.success() {
+                    let err_bytes = erx.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
+                    return Err(classify_stderr(&err_bytes));
+                }
                 return rx.recv_timeout(Duration::from_secs(1)).ok().flatten().ok_or("CLI_USAGE_UNAVAILABLE");
             },
-            Ok(None) if started.elapsed() < Duration::from_secs(25) => std::thread::sleep(Duration::from_millis(100)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return Err("CLI_USAGE_UNAVAILABLE"); }
+            Ok(None) if started.elapsed() < Duration::from_secs(timeout_secs) => std::thread::sleep(Duration::from_millis(100)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return Err("CLI_USAGE_TIMEOUT"); }
         }
     }
 }
@@ -210,20 +248,32 @@ fn probe(base: &Path) -> Result<Quota, &'static str> {
     // not silently reconnect global MCP servers during a quota refresh.
     let mut preflight = isolated_command(&executable,&profile);
     preflight.args(["mcp","list"]);
-    let listed = output(preflight)?;
+    let listed = output(preflight, 10)?;
     if String::from_utf8_lossy(&listed).trim() != "No MCP servers configured." {
         return Err("QUOTA_PROFILE_UNSAFE");
     }
-    let mut command = isolated_command(&executable,&profile);
-    command.args(["--print","/usage","--output-format","json","--print-timeout","20s",
-        "--settings",r#"{"disableSlashCommands":false,"historySize":-1}"#,"--log-file"]);
-    command.arg(if cfg!(windows) {"NUL"} else {"/dev/null"});
-    let bytes = output(command)?;
-    let quota = project(&serde_json::from_slice::<Value>(&bytes).map_err(|_| "INVALID_USAGE_RESPONSE")?);
-    if quota.status != "AVAILABLE" { return Err("INVALID_USAGE_RESPONSE"); }
-    Ok(quota)
+    // Use the lightweight native `agy usage --json` subcommand rather than a full
+    // print-mode session. Retry once on transient proxy/network EOF or timeout.
+    let mut last_err = "CLI_USAGE_UNAVAILABLE";
+    for attempt in 0..2 {
+        let mut command = isolated_command(&executable,&profile);
+        command.args(["usage","--json"]);
+        match output(command, USAGE_TIMEOUT_SECS) {
+            Ok(bytes) => {
+                let quota = project(&serde_json::from_slice::<Value>(&bytes).map_err(|_| "INVALID_USAGE_RESPONSE")?);
+                if quota.status != "AVAILABLE" { return Err("INVALID_USAGE_RESPONSE"); }
+                return Ok(quota);
+            }
+            Err(err @ ("CLI_NETWORK_EOF" | "CLI_USAGE_TIMEOUT")) if attempt == 0 => {
+                last_err = err;
+                std::thread::sleep(Duration::from_millis(600));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last_err)
 }
-/// Single-flight, five-minute success cache and one-minute failure cooldown.
+/// Single-flight, five-minute success cache and bounded failure cooldown.
 /// Concurrent callers return immediately; automatic reads never acquire this lock.
 pub(crate) fn refresh() -> Quota {
     static ATTEMPT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
@@ -232,21 +282,27 @@ pub(crate) fn refresh() -> Quota {
     };
     let previous = read_cached();
     if previous.status=="AVAILABLE" && now()-previous.observed_at < FRESH_MS { return previous; }
-    if attempt.is_some_and(|t| t.elapsed()<Duration::from_secs(60)) {
+    if attempt.is_some_and(|t| t.elapsed()<Duration::from_secs(MANUAL_FAILURE_COOLDOWN_SECS)) {
         let mut q=previous; q.reason=Some("REFRESH_COOLDOWN"); return q;
     }
     *attempt=Some(Instant::now());
     let result = root().ok_or("QUOTA_CACHE_UNAVAILABLE").and_then(|base| {
         let q=probe(&base)?;
         let bytes=serde_json::to_vec(&sanitized(&q)).map_err(|_| "QUOTA_CACHE_UNAVAILABLE")?;
-        // A concurrent reader may see a partial write; it fails closed and retains
-        // its previous UI reading. Never write raw provider output or credentials.
-        std::fs::write(base.join("antigravity-usage.json"),bytes).map_err(|_| "QUOTA_CACHE_UNAVAILABLE")?;
+        // A concurrent reader may see a partial write; write to a sibling temp file
+        // first, then rename so readers always observe a complete JSON snapshot.
+        let target = base.join("antigravity-usage.json");
+        let tmp = base.join(format!("antigravity-usage.{}.tmp", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, &bytes).map_err(|_| "QUOTA_CACHE_UNAVAILABLE")?;
+        if std::fs::rename(&tmp, &target).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(&target, &bytes).map_err(|_| "QUOTA_CACHE_UNAVAILABLE")?;
+        }
         Ok(q)
     });
     match result {
         Ok(q)=>q,
-        Err(reason)=>{let mut q=previous; q.reason=Some(if q.status=="AVAILABLE" {"REFRESH_FAILED"} else {reason}); q}
+        Err(reason)=>{let mut q=previous; q.reason=Some(reason); q}
     }
 }
 #[cfg(test)]
@@ -281,7 +337,7 @@ mod tests {
         let mut value=sanitized(&q);
         std::fs::write(&path,serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(snapshot(&path).status,"AVAILABLE");
-        value["observedAt"]=json!(now()-FRESH_MS-1000);
+        value["observedAt"]=json!(now()-automatic::AUTO_FRESH_MS-1000);
         std::fs::write(&path,serde_json::to_vec(&value).unwrap()).unwrap();
         assert_eq!(snapshot(&path).reason,Some("CACHED_STALE"));
         value["observedAt"]=json!(now()+60_000);
@@ -341,5 +397,23 @@ mod tests {
         rows[0]["remaining_fraction"] = json!(1.5);
         rows[1]["disabled"] = json!(true);
         assert_eq!(project(&v).status, "UNAVAILABLE");
+    }
+    #[test]
+    fn classifies_stderr_without_exposing_raw_output_and_retains_multiday_stale_cache() {
+        assert_eq!(classify_stderr(b"Error: Post https://daily-cloudcode-pa.googleapis.com: EOF"), "CLI_NETWORK_EOF");
+        assert_eq!(classify_stderr(b"context deadline exceeded"), "CLI_USAGE_TIMEOUT");
+        assert_eq!(classify_stderr(b"401 Unauthorized: login required"), "CLI_AUTH_REQUIRED");
+        assert_eq!(classify_stderr(b"unexpected failure"), "CLI_USAGE_UNAVAILABLE");
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../runtime/quota-test-evidence").join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("multiday.json");
+        let q = project(&sample());
+        let mut value = sanitized(&q);
+        value["observedAt"] = json!(now() - 3 * 86_400_000);
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let stale = snapshot(&path);
+        assert_eq!(stale.status, "AVAILABLE");
+        assert_eq!(stale.reason, Some("CACHED_STALE"));
     }
 }

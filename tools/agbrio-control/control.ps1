@@ -1,6 +1,6 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
- [ValidateSet('DeliveryHelp','WatchStatus','ReadTurnOutcomes','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','WatchStatus','ReadTurnOutcomes','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','SetAntigravityQueuedMessages','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -18,6 +18,7 @@ param(
  [ValidateSet('ON','OFF')][string]$AutoContinueReview,
  [ValidateSet('OFF','IMPORTANT','ALL')][string]$SubscriptionReportingMode='ALL',
  [ValidateSet('ASK','FULL_ACCESS')][string]$PermissionMode='ASK',
+ [ValidateSet('queue','send-immediately')][string]$QueuedMessages='queue',
  [bool]$ClaudeWakeEnabled=$false,
  [string]$CreationInputFile='',
  [string]$PatrolConfigFile='',
@@ -59,6 +60,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
   if($Operation -eq 'CHANGE_MANAGEMENT_ZONE'){$change=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable -NoEnumerate;if(!$change -or $change -isnot [System.Collections.IDictionary]){throw 'MANAGEMENT_REQUEST_INVALID'};if($change.Contains('requestId') -and $change.requestId -ne $Identity.ToString()){throw 'MANAGEMENT_REQUEST_INVALID'};$change.requestId=$Identity.ToString();$payload.managementChange=$change}
   if($Operation -eq 'SET_CLAUDE_MANAGER_WAKE'){$payload.claudeWakeEnabled=$ClaudeWakeEnabled}
   if($Operation -eq 'SET_ANTIGRAVITY_PERMISSIONS'){$payload.permissionMode=$PermissionMode}
+  if($Operation -eq 'SET_ANTIGRAVITY_QUEUED_MESSAGES'){$payload.queuedMessages=$QueuedMessages}
   if($Operation -eq 'CONVERSATION_COMMAND'){$payload.conversationCommand=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'RESUME_INTERRUPTED_QUEUE'){$payload.queueResume=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
   if($Operation -eq 'CHAIN_AUTOSYNC_CONFIGURE'){$payload.chainAutosync=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable}
@@ -211,6 +213,7 @@ try {
   'ClaudeManagerWake' {Invoke-Control 'CLAUDE_MANAGER_WAKE' $ExpectedInstance}
   'SetClaudeManagerWake' {if(!$PSBoundParameters.ContainsKey('ClaudeWakeEnabled')){throw 'CLAUDE_WAKE_SETTING_REQUIRED'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'SET_CLAUDE_MANAGER_WAKE' $owner.instanceId $RequestId}
   'SetAntigravityPermissions' {if(!$PSBoundParameters.ContainsKey('PermissionMode')){throw 'ANTIGRAVITY_PERMISSION_SETTING_INVALID'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'SET_ANTIGRAVITY_PERMISSIONS' $owner.instanceId $RequestId}
+  'SetAntigravityQueuedMessages' {if(!$PSBoundParameters.ContainsKey('QueuedMessages')){throw 'ANTIGRAVITY_QUEUED_MESSAGES_INVALID'};$owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable);Invoke-Control 'SET_ANTIGRAVITY_QUEUED_MESSAGES' $owner.instanceId $RequestId}
   'ConversationOptions' {Invoke-Control 'CONVERSATION_OPTIONS' $ExpectedInstance $RequestId}
   'ConversationReceipt' {
    if(!$PSBoundParameters.ContainsKey('RequestId')){throw 'CONVERSATION_CREATION_ORIGINAL_REQUEST_ID_REQUIRED'}

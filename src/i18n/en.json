@@ -2060,5 +2060,17 @@
   "名称填 Agbrio，地址填上方 MCP 地址，身份验证选 OAuth，再按提示登录并同意授权。": "Name it Agbrio, paste the MCP URL above, choose OAuth, then follow sign-in and consent.",
   "回到对话，从应用或工具列表选择 Agbrio；支持 @ 的网页也可以输入 @ 选择。": "Return to chat and select Agbrio from apps or tools; websites that support @ also let you select it by typing @.",
   "入口名称可能不同；是否支持自定义 MCP 及读写工具，以当前账号和工作区权限为准。": "Menu names vary. Custom MCP and read/write tool availability depend on your account and workspace permissions.",
-  "添加后，让网页 AI 运行 agbrio_capabilities，只读检查连接与实际授权范围。本机 CLI 仍在运行 Agbrio 的电脑上使用。": "Ask the web AI to run agbrio_capabilities for a read-only connection and scope check. Use the local CLI on the computer running Agbrio."
+  "添加后，让网页 AI 运行 agbrio_capabilities，只读检查连接与实际授权范围。本机 CLI 仍在运行 Agbrio 的电脑上使用。": "Ask the web AI to run agbrio_capabilities for a read-only connection and scope check. Use the local CLI on the computer running Agbrio.",
+  "代理或网络波动（EOF），以下为上次读取结果，可稍后重试。": "Proxy or network hiccup (EOF). Showing last read; try again shortly.",
+  "代理或网络波动（EOF），暂时无法查询 AGY 额度，请稍后重试。": "Proxy or network hiccup (EOF). Unable to read AGY quota right now; try again shortly.",
+  "查询 AGY 额度超时，以下为上次读取结果，可稍后重试。": "AGY quota lookup timed out. Showing last read; try again shortly.",
+  "查询 AGY 额度超时，请检查代理或网络后重试。": "AGY quota lookup timed out. Check your proxy or network and try again.",
+  "本机 agy CLI 登录状态不可用，请在终端确认 agy 登录状态后刷新。": "Local agy CLI sign-in is unavailable. Verify agy sign-in in a terminal and refresh.",
+  "未找到本机 agy CLI，请先安装或配置路径后刷新。": "Local agy CLI was not found. Install it or configure its path, then refresh.",
+  "正在后台刷新 AGY 额度，以下为上次读取结果。": "Refreshing AGY quota in the background. Showing last read.",
+  "正在后台刷新 AGY 额度，请稍候…": "Refreshing AGY quota in the background…",
+  "刷新过于频繁，请稍候再试；以下为上次读取结果。": "Refreshing too frequently. Try again in a moment; showing last read.",
+  "刷新过于频繁，请几秒后再试。": "Refreshing too frequently. Try again in a few seconds.",
+  "CLI 运行中默认直接引导（不排队）": "Steer immediately by default in CLI while running (no queueing)",
+  "写入本机 agy CLI 设置 queuedMessages（send-immediately / queue），保留其他原生配置不变。": "Writes queuedMessages (send-immediately / queue) in local agy CLI settings while preserving other native settings."
 }

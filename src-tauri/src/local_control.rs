@@ -8,7 +8,7 @@ use replay::ReplayStore;
 
 #[derive(Clone,PartialEq,Eq,Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-struct Request { #[serde(default,skip_serializing_if="Option::is_none")]conversation_command:Option<Value>, #[serde(default,skip_serializing_if="Option::is_none")]chain_autosync:Option<Value>, #[serde(default,skip_serializing_if="Option::is_none")]queue_resume:Option<Value>, #[serde(default)]production_monitor:Option<Value>, #[serde(default)]claude_wake_enabled:Option<bool>, #[serde(default)]patrol_change:Option<crate::patrol::OwnerChange>, #[serde(default)]patrol_config:Option<crate::patrol::Config>, #[serde(default)]permission_mode:Option<String>,#[serde(default)]creation_input:Option<Value>,#[serde(default)]review_port:Option<u16>,#[serde(default)]title:Option<String>,api_version:u32,request_id:String,command:String,expected_instance:Option<String>,#[serde(default)]folder:Option<String>,#[serde(default)]notice_binding:Option<router_core::store::codex_notices::Binding>,#[serde(default)]zone_id:Option<String>,#[serde(default)]expected_revision:Option<i64>,#[serde(default)]new_manager:Option<crate::management_zones::ManagerTarget>,#[serde(default)]executors:Option<Vec<router_core::store::management_zones::ExecutorTarget>>,#[serde(default)]management_change:Option<router_core::store::management_zones::Change> }
+struct Request { #[serde(default,skip_serializing_if="Option::is_none")]conversation_command:Option<Value>, #[serde(default,skip_serializing_if="Option::is_none")]chain_autosync:Option<Value>, #[serde(default,skip_serializing_if="Option::is_none")]queue_resume:Option<Value>, #[serde(default)]production_monitor:Option<Value>, #[serde(default)]claude_wake_enabled:Option<bool>, #[serde(default)]patrol_change:Option<crate::patrol::OwnerChange>, #[serde(default)]patrol_config:Option<crate::patrol::Config>, #[serde(default)]permission_mode:Option<String>, #[serde(default)]queued_messages:Option<String>,#[serde(default)]creation_input:Option<Value>,#[serde(default)]review_port:Option<u16>,#[serde(default)]title:Option<String>,api_version:u32,request_id:String,command:String,expected_instance:Option<String>,#[serde(default)]folder:Option<String>,#[serde(default)]notice_binding:Option<router_core::store::codex_notices::Binding>,#[serde(default)]zone_id:Option<String>,#[serde(default)]expected_revision:Option<i64>,#[serde(default)]new_manager:Option<crate::management_zones::ManagerTarget>,#[serde(default)]executors:Option<Vec<router_core::store::management_zones::ExecutorTarget>>,#[serde(default)]management_change:Option<router_core::store::management_zones::Change> }
 
 fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore)->(Value,bool) {
     let failure=|code:&str|(json!({"apiVersion":1,"errorCode":code}),false);
@@ -17,7 +17,7 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
     if r.api_version!=1||!uuid::Uuid::parse_str(&r.request_id).is_ok_and(|id|id.to_string()==r.request_id){return failure("APP_CONTROL_REQUEST_INVALID");}
     match seen.lookup(&r){Ok(Some(reply))=>return (reply,false),Ok(None)=>{},Err(code)=>return failure(&code)}
     if r.expected_instance.as_deref().is_some_and(|s|s!=host.instance_id()){return failure("APP_CONTROL_INSTANCE_CHANGED");}
-    let write=matches!(r.command.as_str(),"CHAIN_AUTOSYNC_CONFIGURE"|"SHUTDOWN"|"RESUME_INTERRUPTED_QUEUE"|"PUBLISH_BOARD"|"PUBLISH_REVIEW_BOARD"|"REGISTER_CODEX_NOTICES"|"SET_ANTIGRAVITY_PERMISSIONS"|"SET_CLAUDE_MANAGER_WAKE"|"REFRESH_CLAUDE_PLUGIN"|"PATROL_ENABLE"|"PATROL_DISABLE"|"PATROL_CHANGE"|"PRODUCTION_MONITOR_CONFIGURE")
+    let write=matches!(r.command.as_str(),"CHAIN_AUTOSYNC_CONFIGURE"|"SHUTDOWN"|"RESUME_INTERRUPTED_QUEUE"|"PUBLISH_BOARD"|"PUBLISH_REVIEW_BOARD"|"REGISTER_CODEX_NOTICES"|"SET_ANTIGRAVITY_PERMISSIONS"|"SET_ANTIGRAVITY_QUEUED_MESSAGES"|"SET_CLAUDE_MANAGER_WAKE"|"REFRESH_CLAUDE_PLUGIN"|"PATROL_ENABLE"|"PATROL_DISABLE"|"PATROL_CHANGE"|"PRODUCTION_MONITOR_CONFIGURE")
         && r.expected_instance.as_deref()==Some(host.instance_id());
     let write=write || (r.command=="CONVERSATION_COMMAND" && r.conversation_command.as_ref().is_some_and(|v|!matches!(v["action"].as_str(),Some("READ"|"RECEIPT"|"NOTICE_RECEIPT"|"WATCH_STATUS"|"TURN_OUTCOMES"))&&!(v["action"]=="MCP_TOOLS"&&v["statusOnly"]==true)) && r.expected_instance.as_deref()==Some(host.instance_id()));
     if write {if let Err(code)=seen.reserve(&r){return failure(&code)}}
@@ -54,6 +54,11 @@ fn dispatch(core:&RouterCore,host:&HostRuntime,bytes:&[u8],seen:&mut ReplayStore
           match crate::antigravity::permissions(core){Ok(v)=>(v,false),Err(code)=>return failure(&code)}
         },
         "SET_ANTIGRAVITY_PERMISSIONS"=>return failure("APP_CONTROL_EXPECTED_INSTANCE_REQUIRED"),
+        "SET_ANTIGRAVITY_QUEUED_MESSAGES" if r.expected_instance.as_deref()==Some(host.instance_id())=>{
+          let Some(mode)=r.queued_messages.as_deref()else{return failure("ANTIGRAVITY_QUEUED_MESSAGES_INVALID")};
+          match crate::antigravity::set_queued_messages(core,mode){Ok(v)=>(v,false),Err(code)=>return failure(&code)}
+        },
+        "SET_ANTIGRAVITY_QUEUED_MESSAGES"=>return failure("APP_CONTROL_EXPECTED_INSTANCE_REQUIRED"),
         "CONVERSATION_OPTIONS"=>match crate::conversation_creation::command_with_host(core,host,crate::conversation_creation::Command::Options){Ok(v)=>(v,false),Err(code)=>return failure(&code)},
         "CONVERSATION_RECEIPT"=>match crate::conversation_creation::command(core,crate::conversation_creation::Command::Receipt{request_id:r.request_id.clone()}){Ok(v)=>(v,false),Err(code)=>return failure(&code)},
         "CREATE_CONVERSATION" if r.expected_instance.as_deref()==Some(host.instance_id())=>{

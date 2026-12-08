@@ -37,6 +37,7 @@ struct Live {
     key: String,
     cwd: String,
     active: Option<Active>,
+    pending_steer: Option<String>,
     _configuration: Value,
     progress: Progress,
     replay: Option<Vec<(String, String)>>,
@@ -404,6 +405,7 @@ impl Client {
                     key: key.clone(),
                     cwd: cwd.into(),
                     active: None,
+                    pending_steer: None,
                     _configuration: config,
                     progress: Progress::default(),
                     replay: None,
@@ -936,7 +938,7 @@ pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
     let requests=permissions.iter().filter(|(_,p)|p.session==meta.native_id&&p.generation==w.generation).map(|(id,p)|json!({"requestId":id,"revision":1,"kind":"APPROVAL","method":"session/request_permission","reason":if p.attempted{"权限答复送达未确认，请核对原生会话；不会重复发送"}else{"Antigravity 请求执行权限"},"deliveryStatus":if p.attempted{"UNKNOWN"}else{"READY"},"choices":p.options.iter().filter(|_|!p.attempted).filter(|o|matches!(o["kind"].as_str(),Some("allow_once"|"reject_once"))).map(|o|json!({"id":o["optionId"],"label":o["name"]})).collect::<Vec<_>>(),"questions":[],"isBlocking":true,"responseSent":false})).collect::<Vec<_>>();
     let history = core.store.managed_public_history(key, None)?;
     Ok(
-        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":null,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":false,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false}}),
+        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":true,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":"CANCEL_AND_PROMPT"}}),
     )
 }
 fn now() -> i64 {
@@ -952,20 +954,40 @@ pub(crate) fn validate_send(
     mode: &str,
     options: &ReplyOptions,
 ) -> Result<(), String> {
+    validate_send_with_turn(core, key, generation, mode, None, options)
+}
+pub(crate) fn validate_send_with_turn(
+    core: &RouterCore,
+    key: &str,
+    generation: i64,
+    mode: &str,
+    expected_turn_id: Option<&str>,
+    options: &ReplyOptions,
+) -> Result<(), String> {
     let w = core.store.codex_chat_context(key)?;
     if w.generation != generation || !w.enabled {
         return Err("REPLY_TARGET_CHANGED_REFRESH".into());
     }
-    if !matches!(mode, "SEND" | "AUTO" | "QUEUE")
-        || options.model.is_some()
-        || options.effort.is_some()
-    {
+    if !matches!(mode, "SEND" | "AUTO" | "QUEUE" | "STEER") {
         return Err("ANTIGRAVITY_SEND_OPTIONS_UNSUPPORTED".into());
     }
+    if options.model.is_some() || options.effort.is_some() {
+        preflight(options.model.as_deref(), options.effort.as_deref())?;
+    }
     let view = state(core, key)?;
-    if (mode != "QUEUE" && view["externalBusy"] == true)
-        || !view["requests"].as_array().is_none_or(Vec::is_empty)
-    {
+    if !view["requests"].as_array().is_none_or(Vec::is_empty) {
+        return Err("ANTIGRAVITY_NATIVE_BUSY_OR_PERMISSION_PENDING".into());
+    }
+    if mode == "STEER" {
+        if view["externalBusy"] != true {
+            return Err("REPLY_TURN_CHANGED_REFRESH".into());
+        }
+        if let Some(expected) = expected_turn_id {
+            if view["controllableTurnId"].as_str() != Some(expected) {
+                return Err("REPLY_TURN_CHANGED_REFRESH".into());
+            }
+        }
+    } else if mode != "QUEUE" && view["externalBusy"] == true {
         return Err("ANTIGRAVITY_NATIVE_BUSY_OR_PERMISSION_PENDING".into());
     }
     Ok(())
@@ -980,6 +1002,19 @@ pub(crate) fn send(
     options: ReplyOptions,
     assistant: bool,
 ) -> Result<Value, String> {
+    send_with_turn(core, key, id, generation, mode, None, text, options, assistant)
+}
+pub(crate) fn send_with_turn(
+    core: &RouterCore,
+    key: &str,
+    id: &str,
+    generation: i64,
+    mode: &str,
+    expected_turn_id: Option<String>,
+    text: String,
+    options: ReplyOptions,
+    assistant: bool,
+) -> Result<Value, String> {
     let w = core.store.codex_chat_context(key)?;
     let input = WatchReply {
         id: id.into(),
@@ -987,7 +1022,7 @@ pub(crate) fn send(
         cwd: w.cwd,
         generation,
         source_sequence: None,
-        expected_turn_id: None,
+        expected_turn_id: expected_turn_id.clone(),
         mode: if mode == "AUTO" {
             "SEND".into()
         } else {
@@ -1007,7 +1042,7 @@ pub(crate) fn send(
     }
     let options: ReplyOptions =
         serde_json::from_value(input.options.clone()).map_err(|_| "REPLY_OPTIONS_INVALID")?;
-    validate_send(core, key, generation, mode, &options)?;
+    validate_send_with_turn(core, key, generation, mode, expected_turn_id.as_deref(), &options)?;
     let c = client(core)?;
     let sid = c.ensure(core, key)?;
     let _cache = crate::attachment_cache::guard()?;
@@ -1020,6 +1055,52 @@ pub(crate) fn send(
         .gate
         .lock()
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
+    if input.mode == "STEER" {
+        let mut sessions = c
+            .sessions
+            .lock()
+            .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
+        let Some(live) = sessions.get_mut(&sid) else {
+            return Err("ANTIGRAVITY_TARGET_CHANGED".into());
+        };
+        let Some(active) = live.active.as_ref() else {
+            return Err("REPLY_TURN_CHANGED_REFRESH".into());
+        };
+        if let Some(expected) = expected_turn_id.as_deref() {
+            if active.control != expected {
+                return Err("REPLY_TURN_CHANGED_REFRESH".into());
+            }
+        }
+        if live.pending_steer.is_some() {
+            return Err("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into());
+        }
+        if assistant {
+            core.store.prepare_managed_assistant_reply(&input)?;
+        } else {
+            core.store.prepare_managed_owner_reply(&input)?;
+        }
+        live.pending_steer = Some(input.id.clone());
+        drop(sessions);
+        if c.rpc.notify("session/cancel", json!({"sessionId": sid})).is_err() {
+            if let Ok(mut sessions) = c.sessions.lock() {
+                if let Some(live) = sessions.get_mut(&sid) {
+                    if live.pending_steer.as_deref() == Some(input.id.as_str()) {
+                        live.pending_steer = None;
+                    }
+                }
+            }
+            let _ = core.store.finish_watch_reply(
+                &input.id,
+                "FAILED",
+                None,
+                Some("ANTIGRAVITY_STEER_CANCEL_FAILED"),
+            );
+            return Err("ANTIGRAVITY_STEER_CANCEL_FAILED".into());
+        }
+        drop(_gate);
+        drop(_cache);
+        return Ok(json!(core.store.watch_reply(&input.id)?));
+    }
     if input.mode != "QUEUE"
         && c.sessions
             .lock()
@@ -1059,18 +1140,22 @@ pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
 }
 fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
     let Ok(gate) = c.gate.lock() else { return };
-    let key = match c.sessions.lock().ok().and_then(|s| {
-        s.get(&sid)
+    let (key, steer_id) = match c.sessions.lock().ok().and_then(|mut s| {
+        s.get_mut(&sid)
             .filter(|s| s.active.is_none())
-            .map(|s| s.key.clone())
+            .map(|s| (s.key.clone(), s.pending_steer.take()))
     }) {
         Some(v) => v,
         None => return,
     };
-    let Some(r) = store.managed_next_queued(&key).ok().flatten() else {
+    let next_reply = steer_id
+        .and_then(|id| store.watch_reply(&id).ok().flatten())
+        .filter(|r| r.status == "QUEUED")
+        .or_else(|| store.managed_next_queued(&key).ok().flatten());
+    let Some(r) = next_reply else {
         return;
     };
-    let prepared = (|| -> Result<(String, WatchReply), String> {
+    let prepared = (|| -> Result<(String, WatchReply, Option<String>), String> {
         let w = store.codex_chat_context(&key)?;
         if w.generation != r.generation {
             return Err("REPLY_TARGET_CHANGED_REFRESH".into());
@@ -1089,10 +1174,38 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
             .map_err(|_| "REPLY_OPTIONS_INVALID")?;
         let _cache = crate::attachment_cache::guard()?;
         let text = crate::watch_chat::claude_attachment_text(&w, &r.text, &options)?;
+        if let Some(requested_model) = options.model.as_deref() {
+            let mut meta = store.managed_conversation(&key)?;
+            let current = meta
+                .configuration
+                .pointer("/models/currentModelId")
+                .and_then(Value::as_str);
+            if current != Some(requested_model) {
+                let selected = c.rpc.request(
+                    "session/set_model",
+                    json!({"sessionId": sid, "modelId": requested_model}),
+                )?;
+                if selected
+                    .pointer("/models/currentModelId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m != requested_model)
+                {
+                    return Err("ANTIGRAVITY_NATIVE_MODEL_UNCONFIRMED".into());
+                }
+                meta.configuration["models"]["currentModelId"] = json!(requested_model);
+                if let Some(opts) = selected["configOptions"].as_array() {
+                    meta.configuration["configOptions"] = json!(opts);
+                }
+                store.register_managed_conversation(&meta)?;
+                if let Some(runtime) = runtime_configuration(&meta.configuration) {
+                    router_core::store::codex_watch::record_runtime(&key, &w.cwd, runtime);
+                }
+            }
+        }
         let claimed = store.claim_watch_reply(&r.id)?;
-        Ok((text, claimed))
+        Ok((text, claimed, options.model))
     })();
-    let (text, r) = match prepared {
+    let (text, r, _model) = match prepared {
         Ok(v) => v,
         Err(code) => {
             if !code.contains("PENDING") && !code.contains("PREVIOUS") && !code.contains("UNKNOWN")
@@ -1235,13 +1348,13 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
             queue_requested,
             ..
         } => {
-            if source_sequence.is_some() || expected_turn_id.is_some() {
+            if source_sequence.is_some() || (mode != "STEER" && expected_turn_id.is_some()) {
                 return Err("ANTIGRAVITY_SEND_CONTEXT_CHANGED".into());
             }
             if (mode == "QUEUE") != queue_requested {
                 return Err("REPLY_EXPLICIT_QUEUE_REQUIRED".into());
             }
-            send(core, &key, &id, generation, &mode, text, options, false)
+            send_with_turn(core, &key, &id, generation, &mode, expected_turn_id, text, options, false)
         }
         ChatCommand::Upload { name, data, .. } => {
             crate::watch_chat::upload(core, &key, &name, &data)
@@ -1282,9 +1395,24 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
                 .acknowledge_watch_reply_unknown(&key, &id, confirmed)?;
             Ok(json!({"ok":true,"deliveryConfirmed":false}))
         }
-        ChatCommand::Options { .. } => Ok(
-            json!({"models":[],"permissions":"NATIVE_REQUESTS","modelSelection":"CREATION_ONLY"}),
-        ),
+        ChatCommand::Options { .. } => {
+            let list = models()
+                .ok()
+                .and_then(|v| v["models"].as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|m| {
+                    let id = m["model"].as_str()?;
+                    Some(json!({
+                        "id": id,
+                        "model": id,
+                        "displayName": m["displayName"].as_str().unwrap_or(id),
+                        "supportedReasoningEfforts": m["supportedReasoningEfforts"].clone()
+                    }))
+                })
+                .collect::<Vec<_>>();
+            Ok(json!({"models":list,"permissions":"NATIVE_REQUESTS","modelSelection":"NATIVE_MODEL_VARIANT"}))
+        }
         ChatCommand::Stop { turn_id, .. } => {
             let c = client(core)?;
             let sid = core.store.managed_conversation(&key)?.native_id;
@@ -1357,7 +1485,13 @@ pub(crate) fn permissions(core:&RouterCore)->Result<Value,String>{
  let configured=core.store.antigravity_permission_mode()?;let service=service(core)?;
  let slot=service.client.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
  let effective=slot.as_ref().filter(|c|!c.rpc.closed()).map(|c|c.permission_mode.as_str());
- Ok(json!({"defaultMode":configured,"runningMode":effective,"pendingNextLaunch":effective.is_some_and(|m|m!=configured),"automaticRestart":false,"scope":"LOCAL_AGY_PROCESS","administrator":false}))
+ let queued=defaults::queued_messages().unwrap_or_else(|_|"queue".into());
+ Ok(json!({"defaultMode":configured,"runningMode":effective,"pendingNextLaunch":effective.is_some_and(|m|m!=configured),"queuedMessages":queued,"automaticRestart":false,"scope":"LOCAL_AGY_PROCESS","administrator":false}))
+}
+
+pub(crate) fn set_queued_messages(core:&RouterCore,mode:&str)->Result<Value,String>{
+ defaults::set_queued_messages(mode)?;
+ permissions(core)
 }
 
 fn configure_permissions(cmd:&mut Command,mode:&str)->Result<(),String>{match mode{"ASK"=>{},"FULL_ACCESS"=>{cmd.arg("--dangerously-skip-permissions");},_=>return Err("ANTIGRAVITY_PERMISSION_SETTING_INVALID".into())}Ok(())}

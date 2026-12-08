@@ -231,3 +231,10 @@ comparison or continuation is run. Codex uses native turn IDs; AGY uses its
 existing managed:acp-agent observation token with its explicit source kind.
 The version-pinned export script also works alone; its generated default paths
 point to the existing installed runtime and the adjacent pinned reader.
+
+
+### Antigravity CLI controls and quota (rc.233)
+- `AntigravityPermissions` now also reports native CLI `queuedMessages` (`queue` or `send-immediately`).
+- `SetAntigravityQueuedMessages -QueuedMessages <queue|send-immediately>` updates `~/.gemini/antigravity-cli/settings.json` atomically while preserving all other native CLI settings.
+- AGY conversations now support explicit `STEER` (cancels active ACP turn and sends immediately, never `AUTO`-to-`STEER`) and runtime model switching (`session/set_model`) when a valid native model variant is requested.
+- AGY quota refresh uses the lightweight native `agy usage --json` subcommand with bounded single retry on transient network EOF/timeout and explicit error classification.
