@@ -153,9 +153,22 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    let after=core.store.watch_replies(&thread_id)?;
    let remaining_unknown=after.iter().filter(|r|r.status=="UNKNOWN").count();
    let queued_count=after.iter().filter(|r|r.status=="QUEUED").count();
-   if remaining_unknown==0&&queued_count>0&&thread_id.starts_with(crate::antigravity::PREFIX){
-    if let Ok(rows)=core.store.queued_watch_replies(){
-     crate::antigravity::dispatch_queue(core,&rows);
+   if remaining_unknown==0&&thread_id.starts_with(crate::antigravity::PREFIX){
+    if queued_count>0{
+     let core_bg=core.clone();
+     let tid_bg=thread_id.clone();
+     let _=std::thread::Builder::new().name("agy-unlock-dispatch".into()).spawn(move||{
+      if let Ok(rows)=core_bg.store.queued_watch_replies(){
+       let filtered:Vec<_>=rows.into_iter().filter(|r|r.thread_id==tid_bg).collect();
+       crate::antigravity::dispatch_queue(&core_bg,&filtered);
+      }
+     });
+    }else if let Ok(w)=core.store.codex_chat_context(&thread_id){
+     if w.snapshot.state=="RUNNING"&&!core.session.try_lock().is_ok_and(|s|crate::antigravity::active_in(&s.antigravity,&thread_id)){
+      let mut snap=w.snapshot;
+      snap.state="IDLE".into();
+      let _=core.store.record_codex_watch(&thread_id,w.generation,&snap);
+     }
     }
    }
    Ok(json!({
