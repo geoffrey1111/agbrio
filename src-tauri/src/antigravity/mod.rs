@@ -38,7 +38,7 @@ struct Live {
     key: String,
     cwd: String,
     active: Option<Active>,
-    pending_steer: Option<String>,
+    in_flight_steers: usize,
     _configuration: Value,
     progress: Progress,
     replay: Option<Vec<(String, String)>>,
@@ -475,7 +475,7 @@ impl Client {
                     key: key.clone(),
                     cwd: cwd.into(),
                     active: None,
-                    pending_steer: None,
+                    in_flight_steers: 0,
                     _configuration: config,
                     progress: Progress::default(),
                     replay: None,
@@ -1011,7 +1011,7 @@ pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
     let history = core.store.managed_public_history(key, None)?;
     let task_tree = subagents::tree(&meta.native_id);
     Ok(
-        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"taskTree":task_tree,"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":true,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":"CANCEL_AND_PROMPT"}}),
+        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"taskTree":task_tree,"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":true,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":"NATIVE_CONCURRENT_PROMPT"}}),
     )
 }
 fn now() -> i64 {
@@ -1144,34 +1144,110 @@ pub(crate) fn send_with_turn(
                 return Err("REPLY_TURN_CHANGED_REFRESH".into());
             }
         }
-        if live.pending_steer.is_some() {
-            return Err("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into());
-        }
+        let steer_text = crate::watch_chat::claude_attachment_text(
+            &core.store.codex_chat_context(key)?,
+            &input.text,
+            &options,
+        )?;
         if assistant {
             core.store.prepare_managed_assistant_reply(&input)?;
         } else {
             core.store.prepare_managed_owner_reply(&input)?;
         }
-        live.pending_steer = Some(input.id.clone());
+        core.store.authorize_managed_reply(&input.id, key)?;
+        let claimed = core.store.claim_watch_reply(&input.id)?;
+        let control = active.control.clone();
+        let steer_id = claimed.id.clone();
+        let user_message = format!("acp-user:{steer_id}");
+        let _ = core
+            .store
+            .managed_append_text(key, &c.epoch, &user_message, "user", &steer_text);
+        live.in_flight_steers += 1;
         drop(sessions);
-        if c.rpc.notify("session/cancel", json!({"sessionId": sid})).is_err() {
-            if let Ok(mut sessions) = c.sessions.lock() {
-                if let Some(live) = sessions.get_mut(&sid) {
-                    if live.pending_steer.as_deref() == Some(input.id.as_str()) {
-                        live.pending_steer = None;
+        // Send concurrent session/prompt directly without cancelling the running turn.
+        // Native agy injects it at the next step boundary per queuedMessages=send-immediately.
+        let call = c.rpc.begin(
+            "session/prompt",
+            json!({"sessionId": sid, "prompt": [{"type": "text", "text": steer_text}]}),
+        );
+        let (_, rx) = match call {
+            Ok(v) => v,
+            Err(_) => {
+                if let Ok(mut sessions) = c.sessions.lock() {
+                    if let Some(live) = sessions.get_mut(&sid) {
+                        live.in_flight_steers = live.in_flight_steers.saturating_sub(1);
                     }
                 }
+                let _ = core.store.finish_watch_reply(
+                    &steer_id,
+                    "UNKNOWN",
+                    None,
+                    Some("ANTIGRAVITY_NATIVE_WRITE_UNCONFIRMED"),
+                );
+                return Ok(json!(core.store.watch_reply(&steer_id)?));
             }
-            let _ = core.store.finish_watch_reply(
-                &input.id,
-                "FAILED",
-                None,
-                Some("ANTIGRAVITY_STEER_CANCEL_FAILED"),
-            );
-            return Err("ANTIGRAVITY_STEER_CANCEL_FAILED".into());
-        }
+        };
         drop(_gate);
         drop(_cache);
+        let store = core.store.clone();
+        let key_owned = key.to_string();
+        let c_clone = c.clone();
+        let sid_clone = sid.clone();
+        std::thread::spawn(move || {
+            let result = rx.recv();
+            let normal = matches!(&result, Ok(Ok(v)) if v["stopReason"] == "end_turn");
+            let outcome = match result {
+                Ok(Ok(v)) if v["stopReason"].is_string() => {
+                    let _ = store.finish_watch_reply(&steer_id, "SENT", Some(&control), None);
+                    if v["stopReason"] == "cancelled" {
+                        "INTERRUPTED"
+                    } else {
+                        "RESULT_READY"
+                    }
+                }
+                _ => {
+                    let _ = store.finish_watch_reply(
+                        &steer_id,
+                        "UNKNOWN",
+                        None,
+                        Some("ANTIGRAVITY_NATIVE_RESULT_UNCONFIRMED"),
+                    );
+                    "UNKNOWN"
+                }
+            };
+            let all_done = if let Ok(mut s) = c_clone.sessions.lock() {
+                if let Some(live) = s.get_mut(&sid_clone) {
+                    live.in_flight_steers = live.in_flight_steers.saturating_sub(1);
+                    live.active.is_none() && live.in_flight_steers == 0
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if all_done {
+                let _ = c_clone.snapshot(&store, &sid_clone, outcome);
+                let _ = store.record_member_auto_terminal(
+                    &key_owned,
+                    generation,
+                    &format!("managed:acp-agent:{steer_id}"),
+                    normal,
+                );
+                let kind = if outcome == "UNKNOWN" { "TURN_FAILURE" } else { "TURN_RESULT" };
+                let _ = store.notify_antigravity_event(
+                    &key_owned,
+                    generation,
+                    &format!("managed:acp-agent:{steer_id}"),
+                    kind,
+                    outcome,
+                    None,
+                    now(),
+                );
+                if outcome != "UNKNOWN" {
+                    pump(store, c_clone, sid_clone);
+                }
+            }
+        });
         return Ok(json!(core.store.watch_reply(&input.id)?));
     }
     if input.mode != "QUEUE"
@@ -1213,19 +1289,15 @@ pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
 }
 fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
     let Ok(gate) = c.gate.lock() else { return };
-    let (key, steer_id) = match c.sessions.lock().ok().and_then(|mut s| {
-        s.get_mut(&sid)
-            .filter(|s| s.active.is_none())
-            .map(|s| (s.key.clone(), s.pending_steer.take()))
+    let key = match c.sessions.lock().ok().and_then(|s| {
+        s.get(&sid)
+            .filter(|s| s.active.is_none() && s.in_flight_steers == 0)
+            .map(|s| s.key.clone())
     }) {
         Some(v) => v,
         None => return,
     };
-    let next_reply = steer_id
-        .and_then(|id| store.watch_reply(&id).ok().flatten())
-        .filter(|r| r.status == "QUEUED")
-        .or_else(|| store.managed_next_queued(&key).ok().flatten());
-    let Some(r) = next_reply else {
+    let Some(r) = store.managed_next_queued(&key).ok().flatten() else {
         return;
     };
     let prepared = (|| -> Result<(String, WatchReply, Option<String>), String> {
@@ -1352,16 +1424,23 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
                 "UNKNOWN"
             }
         };
-        if let Ok(mut s) = c.sessions.lock() {
+        let steers_remaining = if let Ok(mut s) = c.sessions.lock() {
             if let Some(s) = s.get_mut(&sid) {
                 s.active = None;
+                s.in_flight_steers > 0
+            } else {
+                false
             }
+        } else {
+            false
+        };
+        if !steers_remaining {
+            let _ = c.snapshot(&store, &sid, outcome);
+            let _=store.record_member_auto_terminal(&key,generation,&format!("managed:acp-agent:{id}"),normal);
+            let kind=if outcome=="UNKNOWN"{"TURN_FAILURE"}else{"TURN_RESULT"};
+            let _ = store.notify_antigravity_event(&key,generation,&format!("managed:acp-agent:{id}"),kind,outcome,None,now());
+            if outcome != "UNKNOWN" { pump(store, c, sid); }
         }
-        let _ = c.snapshot(&store, &sid, outcome);
-        let _=store.record_member_auto_terminal(&key,generation,&format!("managed:acp-agent:{id}"),normal);
-        let kind=if outcome=="UNKNOWN"{"TURN_FAILURE"}else{"TURN_RESULT"};
-        let _ = store.notify_antigravity_event(&key,generation,&format!("managed:acp-agent:{id}"),kind,outcome,None,now());
-        if outcome != "UNKNOWN" { pump(store, c, sid); }
     });
 }
 pub(crate) fn validate_response(

@@ -45,7 +45,7 @@ pub(super) fn prepare_watch_reply_queue_at(c:&Connection,input:&WatchReply,known
             // offer; offer_claude_manual still fences its physical dispatch.
             // Claude QUEUE may retain a new independent intent behind uncertainty.
             // UNKNOWN still fences physical offers; it is never a retry signal.
-            let queue_behind_offer=input.mode=="QUEUE"&&(known_running_queue||input.thread_id.starts_with(super::claude_manual::PREFIX));
+            let queue_behind_offer=(input.mode=="QUEUE"||(input.mode=="STEER"&&known_running_queue))&&(known_running_queue||input.thread_id.starts_with(super::claude_manual::PREFIX));
             let claude_queue=input.mode=="QUEUE"&&input.thread_id.starts_with(super::claude_manual::PREFIX);
             let conflict:i64=c.query_row("SELECT COUNT(*) FROM watch_replies WHERE thread_id=?1 AND ((status='UNKNOWN' AND NOT (?4 AND generation=?5)) OR (status='SENDING' AND NOT ?3) OR (status='QUEUED' AND NOT (?4 OR (?2 AND mode='QUEUE'))))",params![input.thread_id,input.mode=="QUEUE"||(input.mode=="STEER"&&!input.thread_id.starts_with(super::claude_manual::PREFIX)),queue_behind_offer,claude_queue,input.generation],|r|r.get(0)).map_err(db_error)?;if conflict>0{return Err("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into());}
             let depth:i64=c.query_row("SELECT COUNT(*) FROM watch_replies WHERE thread_id=?1 AND status='QUEUED'",[&input.thread_id],|r|r.get(0)).map_err(db_error)?;if input.mode=="QUEUE"&&depth>=32{return Err("REPLY_QUEUE_LIMIT".into());}

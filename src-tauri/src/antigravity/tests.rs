@@ -417,7 +417,7 @@ fn observed_native_processing_is_exact_reply_scoped_and_does_not_complete_receip
  let until=Instant::now()+Duration::from_secs(1);loop{let p=progress(&core,&key).unwrap();if p["processingObservedAt"].is_number(){assert_eq!(p["replyId"],id);assert_eq!(p["phase"],"ACCEPTED");break;}assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(10));}
  assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().status,"SENDING");
  c.event(&core.store,json!({"method":"session/update","params":{"sessionId":"fixture-native","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"PRIVATE_REASONING_DO_NOT_SHOW"}}}}));
- assert_eq!(progress(&core,&key).unwrap()["phase"],"THINKING");assert!(!state(&core,&key).unwrap().to_string().contains("PRIVATE_REASONING_DO_NOT_SHOW"));
+ assert_eq!(progress(&core,&key).unwrap()["phase"],"THINKING");let s=state(&core,&key).unwrap();assert_eq!(s["progress"]["thoughtText"],"PRIVATE_REASONING_DO_NOT_SHOW");assert!(!s["publicMessages"].to_string().contains("PRIVATE_REASONING_DO_NOT_SHOW"));
  wait(&core,&id,"SENT");
 }
 
