@@ -28,6 +28,7 @@ pub(crate) fn poll(core:&RouterCore){
  let Ok(members)=core.store.auto_continue_members()else{return};if members.is_empty(){return}
  static NEXT:AtomicUsize=AtomicUsize::new(0);let start=NEXT.fetch_add(4,Ordering::Relaxed)%members.len();
  for m in members.iter().cycle().skip(start).take(members.len().min(4)){
+  if core.store.watch_failure_breaker_tripped(&m.thread_id)==Ok(true){continue}
   if let Some(turn)=m.current_turn.as_deref(){let _=core.store.cancel_stale_member_auto_actions(&m.thread_id,turn);}
   if !matches!(m.state.as_str(),"RESULT_READY"|"COMPLETE"){let _=core.store.cancel_member_auto_pending(&m.thread_id,"AUTO_CONTINUE_NATIVE_BLOCKER");continue}
   if !m.probe{continue}

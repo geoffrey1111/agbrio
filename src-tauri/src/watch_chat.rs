@@ -92,6 +92,7 @@ pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
   json!({"oldestReplyId":r.id,"queuedCount":pending.len(),"waitingSince":r.created_at,"ageMs":view.checked_at.saturating_sub(r.created_at),"reason":reason,"automaticReplay":false})
  });
  let mut value=serde_json::to_value(view).map_err(|_|"WATCH_CHAT_FAILED")?;
+ if let Ok(Some(breaker))=core.store.watch_failure_breaker(id){if breaker.tripped{value["failureBreaker"]=json!(breaker);}}
  value["queueStatus"]=json!(wait);separate_closed_questions(&mut value);Ok(value)
 }
 fn separate_closed_questions(value:&mut Value){
@@ -405,7 +406,7 @@ pub(crate) fn assistant_response_command(core:&RouterCore,thread:&str,request:&s
  async_answer_target(core,&view)?;
  Ok(ChatCommand::AsyncRespond{thread_id:thread.into(),id,request_id:request.into(),revision:input.revision as i64,answers})
 }
-pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{if let ChatCommand::Stop{thread_id,turn_id}=&c{core.store.override_member_auto_continue(thread_id,Some(turn_id))?;}if c.thread_id().starts_with(crate::antigravity::PREFIX){return crate::antigravity::command(core,c);}if c.thread_id().starts_with("pi:"){return crate::pi::presentation::command(core,c);}command_with_deadline(core,c,None)}
+pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{if let ChatCommand::Stop{thread_id,turn_id}=&c{core.store.override_member_auto_continue(thread_id,Some(turn_id))?;}if let ChatCommand::Send{thread_id,..}=&c{let _=core.store.reset_watch_failure_breaker(thread_id);}if c.thread_id().starts_with(crate::antigravity::PREFIX){return crate::antigravity::command(core,c);}if c.thread_id().starts_with("pi:"){return crate::pi::presentation::command(core,c);}command_with_deadline(core,c,None)}
 pub(crate) fn resource_notice_command(core:&RouterCore,c:ChatCommand,deadline:i64)->Result<Value,String>{if !matches!(&c,ChatCommand::Send{mode,..}if mode!="QUEUE"){return Err("SAFETY_NOTICE_MODE_INVALID".into())}command_with_deadline(core,c,Some(deadline))}
 /// Resume only an atomically journalled, never-admitted fixed management notice.
 /// This has no HTTP/MCP entry. The physical claim revalidates its owner route,
@@ -461,7 +462,7 @@ fn command_with_deadline(core:&RouterCore,c:ChatCommand,resource_deadline:Option
  }
 }}
 pub(crate) fn start_queue(core:RouterCore){let _=core.store.recover_watch_replies();std::thread::spawn(move||loop{std::thread::sleep(Duration::from_secs(3));dispatch_queue_once(&core);});}
-fn dispatch_queue_once(core:&RouterCore){let _=core.store.expire_claude_queued_replies(crate::local_safety::now());let Ok(rs)=core.store.queued_watch_replies()else{return};crate::antigravity::dispatch_queue(core,&rs);for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||r.thread_id.starts_with(crate::antigravity::PREFIX){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
+fn dispatch_queue_once(core:&RouterCore){let _=core.store.expire_claude_queued_replies(crate::local_safety::now());let Ok(rs)=core.store.queued_watch_replies()else{return};crate::antigravity::dispatch_queue(core,&rs);for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||r.thread_id.starts_with(crate::antigravity::PREFIX){continue;}if core.store.watch_failure_breaker_tripped(&r.thread_id)==Ok(true){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
  let Ok(mut s)=core.session.lock()else{continue};let Some(a)=s.adapter.as_mut().filter(|a|!a.is_closed())else{continue};let Ok(m)=metadata(a,&w)else{continue};let Ok((_,_,snap))=crate::codex_watch::inspect(a,&w.thread_id)else{continue};if w.generation!=r.generation||w.cwd!=r.cwd{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;}
  if a.is_turn_active(&w.thread_id)||m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active"){continue;}
  // A final answer is a presentation artifact, not execution liveness. A

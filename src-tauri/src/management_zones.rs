@@ -145,6 +145,7 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
             }
             continue;
         }
+        if store.watch_failure_breaker_tripped(&s.binding.receiver_sid)==Ok(true){continue;}
         let preflight=if s.receiver_provider=="ANTIGRAVITY"{crate::antigravity::notice_preflight(&core,&s.binding.receiver_sid,false)}else{crate::watch_chat::resource_notice_preflight(&core,&s.binding.receiver_sid)};
         let Ok((watch,mode,turn))=preflight else{continue};
         // Automatic task metadata waits in the durable notice journal. Only
@@ -192,5 +193,35 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
         assert!(sent.contains("request-a"));assert!(sent.contains("metadata only"));assert!(sent.contains(&source));
         assert!(!sent.contains("private business text"));
         let core=RouterCore{store,session,};core.shutdown_owned_adapter();
+    }
+    #[test]fn failure_breaker_stops_management_notice_storm_after_three_failures(){
+        let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().to_string();
+        let store=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());
+        let manager=uuid::Uuid::new_v4().to_string();let source=uuid::Uuid::new_v4().to_string();
+        let snap=|state:&str,turn:&str|router_core::store::codex_watch::WatchSnapshot{state:state.into(),turn_id:Some(turn.into()),item_id:None,text:String::new()};
+        for(id,label)in [(&manager,"Manager"),(&source,"Executor")]{store.enable_codex_watch(id,label,&root,&snap("RESULT_READY","base")).unwrap();}
+        let create:router_core::store::management_zones::Change=serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"Fixture","managerId":manager})).unwrap();
+        let zone=store.change_management_zone(&create).unwrap()["zoneId"].as_str().unwrap().to_string();
+        store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":zone,"revision":1,"threadId":source,"generation":1})).unwrap()).unwrap();
+        store.publish_management_event(&source,1,"source-turn-1","TURN_RESULT","completed",None,crate::local_safety::now()).unwrap();
+        // Trip the manager's failure breaker with 3 consecutive native FAILED turns.
+        for t in ["fail-1","fail-2","fail-3"]{
+            store.record_codex_watch(&manager,1,&snap("RUNNING",t)).unwrap();
+            store.record_codex_watch(&manager,1,&snap("FAILED",t)).unwrap();
+        }
+        assert!(store.watch_failure_breaker_tripped(&manager).unwrap());
+        let log=d.path().join("metadata.jsonl");
+        let script=r#"const fs=require('node:fs');const [cwd,log]=process.argv.slice(1);require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;let result={};if(q.method==='thread/read'||q.method==='thread/resume')result={thread:{id:q.params.threadId,cwd,status:{type:'idle'}}};else if(q.method==='thread/turns/list')result={data:[{id:'fail-3',status:'failed',itemsView:'notLoaded'}],nextCursor:null};else if(q.method==='thread/items/list')result={data:[],nextCursor:null};else if(q.method==='thread/goal/get')result={goal:null};else if(q.method==='turn/start'){fs.appendFileSync(log,JSON.stringify(q.params)+'\n');result={turn:{id:'accepted-after-reset'}};}else if(q.method!=='initialize')throw Error('unexpected '+q.method);process.stdout.write(JSON.stringify({id:q.id,result})+'\n');});"#;
+        let mut command=std::process::Command::new("node");command.args(["-e",script,&root,log.to_str().unwrap()]);
+        let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();adapter.initialize().unwrap();
+        let session=Arc::new(Mutex::new(Session{adapter:Some(adapter),..Default::default()}));
+        poll(&store,&session);
+        assert!(!log.exists(),"tripped failure breaker must halt automatic management notice delivery");
+        assert_eq!(store.management_codex_deliveries().unwrap()[0].0.status,"READY");
+        // After manual continue resets the breaker, pending READY notices resume delivery.
+        store.reset_watch_failure_breaker(&manager).unwrap();
+        poll(&store,&session);
+        assert_eq!(std::fs::read_to_string(&log).unwrap_or_default().lines().count(),1);
+        let core=RouterCore{store,session};core.shutdown_owned_adapter();
     }
 }

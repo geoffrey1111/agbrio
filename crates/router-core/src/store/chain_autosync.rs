@@ -2,7 +2,8 @@
 use super::*;
 use serde_json::json;
 pub(super) fn observe(tx:&rusqlite::Transaction<'_>,old:&codex_watch::CodexWatch,snapshot:&codex_watch::WatchSnapshot)->Result<(),String>{
- if uuid::Uuid::parse_str(&old.thread_id).is_err() || (old.snapshot.turn_id==snapshot.turn_id && old.snapshot.state==snapshot.state) || !matches!(snapshot.state.as_str(),"RUNNING"|"RESULT_READY"|"INTERRUPTED"|"FAILED"){return Ok(())}
+ let raw_id=old.thread_id.strip_prefix("antigravity:").or_else(||old.thread_id.strip_prefix("codex:")).unwrap_or(&old.thread_id);
+ if uuid::Uuid::parse_str(raw_id).is_err() || (old.snapshot.turn_id==snapshot.turn_id && old.snapshot.state==snapshot.state) || !matches!(snapshot.state.as_str(),"RUNNING"|"RESULT_READY"|"INTERRUPTED"|"FAILED"){return Ok(())}
  let Some(turn)=snapshot.turn_id.as_deref()else{return Ok(())};
  let phase=if snapshot.state=="RUNNING"{"START"}else{"END"};
  let event=json!({"threadId":old.thread_id,"generation":old.generation,"label":old.label,"turnId":turn,"state":snapshot.state,"text":snapshot.text,"observedAt":now()});
@@ -44,5 +45,20 @@ impl RouterStore{
   assert!(s.chain_autosync_configure(0,&json!({"enabled":false})).is_ok());assert!(s.chain_autosync_configure(0,&json!({"enabled":true})).is_err());
   s.record_codex_watch(&thread,1,&snap("RUNNING","two","")).unwrap();s.record_codex_watch(&thread,1,&snap("INTERRUPTED","two","")).unwrap();assert_eq!(s.chain_autosync_pending().unwrap().len(),3);
   let last=s.chain_autosync_pending().unwrap().pop().unwrap().1;assert_eq!(last["state"],"INTERRUPTED");
+ }
+ #[test]fn antigravity_transitions_enqueue_for_running_result_ready_and_failed(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("router.db");let s=RouterStore::open_at(&path).unwrap();
+  let agy=format!("antigravity:{}",uuid::Uuid::new_v4());
+  let snap=|state:&str,turn:&str,text:&str|WatchSnapshot{state:state.into(),turn_id:Some(turn.into()),item_id:None,text:text.into()};
+  s.enable_codex_watch(&agy,"AGY 工程",d.path().to_str().unwrap(),&snap("IDLE","old","")).unwrap();
+  s.record_codex_watch(&agy,1,&snap("RUNNING","managed:acp-agent:1","")).unwrap();
+  s.record_codex_watch(&agy,1,&snap("RESULT_READY","managed:acp-agent:1","【交付】 agy-item")).unwrap();
+  s.record_codex_watch(&agy,1,&snap("RUNNING","managed:acp-agent:2","")).unwrap();
+  s.record_codex_watch(&agy,1,&snap("FAILED","managed:acp-agent:2","quota")).unwrap();
+  let pending=s.chain_autosync_pending().unwrap();
+  assert_eq!(pending.len(),4);
+  assert_eq!(pending[0].1["threadId"],agy);assert_eq!(pending[0].1["state"],"RUNNING");
+  assert_eq!(pending[1].1["state"],"RESULT_READY");assert_eq!(pending[1].1["text"],"【交付】 agy-item");
+  assert_eq!(pending[3].1["state"],"FAILED");
  }
 }

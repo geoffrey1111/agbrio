@@ -1297,6 +1297,9 @@ pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>
 pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.is_busy())))).unwrap_or(false)}
 pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
     for r in rows.iter().filter(|r| r.thread_id.starts_with(PREFIX)) {
+        if core.store.watch_failure_breaker_tripped(&r.thread_id) == Ok(true) {
+            continue;
+        }
         if let Ok(c) = client(core) {
             if let Ok(sid) = c.ensure(core, &r.thread_id) {
                 pump(core.store.clone(), c, sid);

@@ -10,26 +10,52 @@ use std::{sync::atomic::{AtomicBool,AtomicI64,Ordering},time::Duration};
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Config {
  pub enabled:bool,pub root_thread_id:String,pub escalation_thread_id:String,
- pub members:Vec<String>,pub launcher:String,pub chain_root:String,
+ #[serde(default)]pub members:Vec<String>,pub launcher:String,pub chain_root:String,
  pub board_port:u16,pub chain_port:u16,
  #[serde(default)]pub members_file:Option<String>,
+ #[serde(default)]pub zone_ids:Option<Vec<String>>,
 }
 fn valid_member_or_root_id(id:&str)->bool{uuid::Uuid::parse_str(id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(id)).is_ok()}
 fn valid(c:&Config)->Result<(),String>{
- if c.members.contains(&c.root_thread_id)||c.members.contains(&c.escalation_thread_id)||c.members.is_empty()||c.members.len()>16||c.board_port==0||c.chain_port==0||c.board_port==c.chain_port||
+ if c.members.contains(&c.root_thread_id)||c.members.contains(&c.escalation_thread_id)||c.members.len()>128||c.board_port==0||c.chain_port==0||c.board_port==c.chain_port||
  !valid_member_or_root_id(&c.root_thread_id)||
  !c.escalation_thread_id.strip_prefix("claude_code:").is_some_and(|id|uuid::Uuid::parse_str(id).is_ok())||
  c.members.iter().any(|id|!valid_member_or_root_id(id))||
+ c.zone_ids.as_ref().is_some_and(|ids|ids.len()>32||ids.iter().any(|id|uuid::Uuid::parse_str(id).is_err()))||
  !std::path::Path::new(&c.launcher).is_absolute()||!std::path::Path::new(&c.chain_root).is_absolute()||
  std::path::Path::new(&c.launcher).file_name().and_then(|s|s.to_str())!=Some("启动看板.ps1"){
   return Err("PRODUCTION_MONITOR_CONFIG_INVALID".into())
  }
  let mut ids=c.members.clone();ids.sort();ids.dedup();if ids.len()!=c.members.len(){return Err("PRODUCTION_MONITOR_DUPLICATE_MEMBER".into())}Ok(())
 }
+fn resolve_members(core:&RouterCore,c:&Config)->Result<Vec<String>,String>{
+ if !c.members.is_empty()&&c.zone_ids.is_none(){return Ok(c.members.clone())}
+ let zones=core.store.management_zones()?;
+ let all_zones=zones["zones"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+ let managers:std::collections::HashSet<&str>=all_zones.iter().filter_map(|z|z["managerId"].as_str()).collect();
+ let mut resolved=Vec::new();
+ let mut seen=std::collections::HashSet::new();
+ for id in &c.members{
+  if seen.insert(id.clone()){resolved.push(id.clone());}
+ }
+ for z in all_zones{
+  let zid=z["id"].as_str().unwrap_or_default();
+  if c.zone_ids.as_ref().is_some_and(|ids|!ids.iter().any(|wanted|wanted==zid)){continue}
+  for m in z["members"].as_array().into_iter().flatten(){
+   let Some(tid)=m["threadId"].as_str().or_else(||m["conversation"]["threadId"].as_str())else{continue};
+   if tid==c.root_thread_id||tid==c.escalation_thread_id||managers.contains(tid)||!valid_member_or_root_id(tid){continue}
+   if seen.insert(tid.to_owned()){resolved.push(tid.to_owned());}
+  }
+ }
+ Ok(resolved)
+}
 pub(crate) fn status(core:&RouterCore)->Result<Value,String>{
  let(rev,c)=core.store.production_monitor_read()?;let mut events=core.store.production_monitor_history()?;
  for event in &mut events{if let Some(id)=event["id"].as_str(){if let Some(reply)=core.store.watch_reply(id)?{event["delivery"]=json!({"status":reply.status,"turnId":reply.turn_id,"errorCode":reply.error_code,"updatedAt":reply.updated_at});}}}
- Ok(json!({"revision":rev,"config":c,"events":events,"intervalSeconds":60,"idleMinutes":30,"escalationMinutes":30,"claudePolling":false,"claudeEscalationMode":"STATUS_ONLY","escalationThreadId":c["escalationThreadId"],"patrolEscalations":patrol_escalations(core)?}))
+ let parsed=serde_json::from_value::<Config>(c.clone()).ok();
+ let effective_members=parsed.as_ref().and_then(|cfg|resolve_members(core,cfg).ok()).unwrap_or_default();
+ let member_source=match parsed.as_ref(){Some(cfg) if cfg.members.is_empty()||cfg.zone_ids.is_some()=>"MANAGEMENT_ZONES",Some(_)=>"EXPLICIT_CONFIG",None=>"UNCONFIGURED"};
+ Ok(json!({"revision":rev,"config":c,"memberSource":member_source,"effectiveMembers":effective_members,"events":events,"intervalSeconds":60,"idleMinutes":30,"escalationMinutes":30,"claudePolling":false,"claudeEscalationMode":"STATUS_ONLY","escalationThreadId":c["escalationThreadId"],"patrolEscalations":patrol_escalations(core)?}))
 }
 // A handover changes the inbox owner, never the original notice's delivery facts.
 pub(crate) fn patrol_escalations(core:&RouterCore)->Result<Vec<Value>,String>{
@@ -45,6 +71,11 @@ pub(crate) fn configure(core:&RouterCore,input:Value)->Result<Value,String>{
  let zones=core.store.management_zones()?;
  for id in [&c.root_thread_id,&c.escalation_thread_id]{
   if !zones["zones"].as_array().is_some_and(|zs|zs.iter().any(|z|z["managerId"]==*id)){return Err("PRODUCTION_MONITOR_MANAGER_NOT_APPOINTED".into())}
+ }
+ if let Some(zids)=&c.zone_ids{
+  for zid in zids{
+   if !zones["zones"].as_array().is_some_and(|zs|zs.iter().any(|z|z["id"]==*zid)){return Err("PRODUCTION_MONITOR_ZONE_NOT_FOUND".into())}
+  }
  }
  for id in &c.members {let w=core.store.registered_codex_watch(id)?;if !w.enabled{return Err("PRODUCTION_MONITOR_MEMBER_PAUSED".into())}}
  core.store.production_monitor_configure(revision,&serde_json::to_value(c).map_err(|_|"PRODUCTION_MONITOR_CONFIG_INVALID")?)?;status(core)
@@ -74,6 +105,7 @@ pub(crate) fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String
  }
  let watch=core.store.codex_chat_context(target)?;
  if !watch.enabled{return Err("PRODUCTION_MONITOR_TARGET_PAUSED".into())}
+ if core.store.watch_failure_breaker_tripped(target)==Ok(true){return Err("TARGET_FAILURE_BREAKER_TRIPPED".into())}
  let event=json!({"id":request,"key":key,"target":target,"text":text,"at":at,"state":"CLAIMED_NO_REPLAY"});
  if !core.store.production_monitor_claim(&request,&event)?{return Ok(request)}
  let expected_turn_id=if target.starts_with(crate::antigravity::PREFIX){None}else{watch.snapshot.turn_id};
@@ -139,7 +171,8 @@ fn check_members(core:&RouterCore,c:&Config,_revision:i64,at:i64)->Result<(),Str
  check_members_with(core,c,at,&|thread|if thread.starts_with(crate::antigravity::PREFIX){crate::antigravity::state(core,thread)}else{crate::watch_chat::read_value(core,thread)},&|key,target,text,at|notify(core,c,key,target,text,at))
 }
 fn check_members_with(core:&RouterCore,c:&Config,at:i64,observe:&impl Fn(&str)->Result<Value,String>,send:&impl Fn(&str,&str,String,i64)->Result<String,String>)->Result<(),String>{
- for thread in &c.members {
+ let members=resolve_members(core,c)?;
+ for thread in &members {
   let Ok(w)=core.store.registered_codex_watch(thread)else{continue};
   if !w.enabled||w.error_code.is_some()||w.snapshot.state!="RESULT_READY"||!stalled_line(&w.snapshot.text){continue}
   let cached_activity=core.store.conversation_message_at(thread,&w.cwd)?.filter(|t|*t>0).or((w.changed_at>0).then_some(w.changed_at));
@@ -192,7 +225,7 @@ pub(crate) fn maintain(core:&RouterCore){
   let manager=format!("claude_code:{}",uuid::Uuid::new_v4());
   let change=serde_json::from_value(json!({"action":"CREATE","requestId":uuid::Uuid::new_v4().to_string(),"name":"isolated","managerId":manager})).unwrap();
   store.change_management_zone_with_desktop(&change,Some(&d.path().to_string_lossy())).unwrap();
-  let c=Config{enabled:true,root_thread_id:uuid::Uuid::new_v4().to_string(),escalation_thread_id:manager.clone(),members:vec![],launcher:String::new(),chain_root:String::new(),board_port:1,chain_port:2,members_file:None};
+  let c=Config{enabled:true,root_thread_id:uuid::Uuid::new_v4().to_string(),escalation_thread_id:manager.clone(),members:vec![],launcher:String::new(),chain_root:String::new(),board_port:1,chain_port:2,members_file:None,zone_ids:None};
   store.production_monitor_configure(0,&serde_json::to_value(&c).unwrap()).unwrap();
   let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
   let request=notify(&core,&c,"isolated-key",&manager,"isolated escalation".into(),10).unwrap();
@@ -203,7 +236,7 @@ pub(crate) fn maintain(core:&RouterCore){
  }
  #[test]fn incumbent_board_health_has_no_pid_but_chain_must_pin_board_route(){
   let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().to_string();
-  let c=Config{enabled:true,root_thread_id:uuid::Uuid::new_v4().to_string(),escalation_thread_id:format!("claude_code:{}",uuid::Uuid::new_v4()),members:vec![uuid::Uuid::new_v4().to_string()],launcher:d.path().join("启动看板.ps1").to_string_lossy().into(),chain_root:root.clone(),board_port:10001,chain_port:10002,members_file:None};
+  let c=Config{enabled:true,root_thread_id:uuid::Uuid::new_v4().to_string(),escalation_thread_id:format!("claude_code:{}",uuid::Uuid::new_v4()),members:vec![uuid::Uuid::new_v4().to_string()],launcher:d.path().join("启动看板.ps1").to_string_lossy().into(),chain_root:root.clone(),board_port:10001,chain_port:10002,members_file:None,zone_ids:None};
   let board=json!({"service":"card-character-review-board","root":root,"basePath":"/board","publicOrigin":"https://router.geoffreygroup.cc","publicAuthentication":"AGBRIO_DEVICE_SESSION"});
   assert!(board_ok(&c,&board));
   let mut chain=json!({"service":"production-chain-workbench","version":"B1","boardState":"connected","stopping":false,"dataDir":root,"board":{"pid":42,"startedAt":"native-start","root":root,"healthUrl":"http://127.0.0.1:10001/board/api/health"}});
@@ -217,7 +250,7 @@ pub(crate) fn maintain(core:&RouterCore){
   let snapshot=WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("original".into()),item_id:Some("answer".into()),text:"【待审】 isolated".into()};
   for thread in [&member,&root]{store.enable_codex_watch(thread,"fixture",&dir.path().to_string_lossy(),&snapshot).unwrap();}
   let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
-  let c=Config{enabled:true,root_thread_id:root.clone(),escalation_thread_id:format!("claude_code:{}",uuid::Uuid::new_v4()),members:vec![member.clone()],launcher:dir.path().join("启动看板.ps1").to_string_lossy().into(),chain_root:dir.path().to_string_lossy().into(),board_port:10001,chain_port:10002,members_file:None};
+  let c=Config{enabled:true,root_thread_id:root.clone(),escalation_thread_id:format!("claude_code:{}",uuid::Uuid::new_v4()),members:vec![member.clone()],launcher:dir.path().join("启动看板.ps1").to_string_lossy().into(),chain_root:dir.path().to_string_lossy().into(),board_port:10001,chain_port:10002,members_file:None,zone_ids:None};
   let activity=now();store.note_conversation_message_at(&member,&dir.path().to_string_lossy(),activity).unwrap();let at=activity+31*60_000;
   let observation=json!({"watch":{"enabled":true,"generation":1,"errorCode":null,"snapshot":{"turnId":"original","text":"【待审】 isolated"}},"externalBusy":false,"ownedTurnId":null,"latestTurn":{"turnId":"original","status":"completed","confirmedTerminal":true},"replies":[]});
   let observe=|_:&str|Ok(observation.clone());
@@ -243,4 +276,33 @@ pub(crate) fn maintain(core:&RouterCore){
  #[test]fn only_requested_stall_markers(){for s in ["【待审】 x","\n【卡住】 x","plain result"]{assert!(stalled_line(s))}for s in ["","【交付】 x","【停：等用户】","【阻塞】 x"]{assert!(!stalled_line(s))}}
  #[test]fn exact_event_identity(){assert_eq!(id("a"),id("a"));assert_ne!(id("a"),id("b"));assert!(uuid::Uuid::parse_str(&id("a")).is_ok())}
  #[test]fn running_unknown_and_mismatched_rounds_are_not_idle(){let mut v=json!({"watch":{"enabled":true,"errorCode":null,"snapshot":{"turnId":"one"}},"externalBusy":false,"ownedTurnId":null,"latestTurn":{"turnId":"one","status":"completed","confirmedTerminal":true,"errorCode":null},"replies":[]});assert!(terminal(&v));v["externalBusy"]=json!(true);assert!(!terminal(&v));v["externalBusy"]=json!(false);v["latestTurn"]["turnId"]=json!("other");assert!(!terminal(&v));v["latestTurn"]["turnId"]=json!("one");v["replies"]=json!([{"status":"UNKNOWN"}]);assert!(!terminal(&v));}
+ #[test]fn roster_members_resolve_dynamically_from_management_zones(){
+  use router_core::store::{RouterStore,codex_watch::WatchSnapshot};
+  use std::sync::{Arc,Mutex};
+  let dir=tempfile::tempdir().unwrap();let root_dir=dir.path().to_string_lossy().to_string();
+  let store=Arc::new(RouterStore::open_at(dir.path().join("router.db")).unwrap());
+  let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
+  let root_mgr_raw=uuid::Uuid::new_v4().to_string();
+  let root_mgr=format!("antigravity:{root_mgr_raw}");
+  let claude_mgr=format!("claude_code:{}",uuid::Uuid::new_v4());
+  let exec_a_raw=uuid::Uuid::new_v4().to_string();
+  let exec_a=format!("antigravity:{exec_a_raw}");
+  let exec_b=uuid::Uuid::new_v4().to_string();
+  let snap=WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
+  for id in [&root_mgr,&exec_a,&exec_b]{store.enable_codex_watch(id,"fixture",&root_dir,&snap).unwrap();}
+  for (key,native) in [(&root_mgr,&root_mgr_raw),(&exec_a,&exec_a_raw)]{
+   store.register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation{thread_id:key.clone(),provider:"ANTIGRAVITY".into(),native_id:native.clone(),cwd:root_dir.clone(),epoch:"test".into(),configuration:json!({})}).unwrap();
+  }
+  let z1=store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"AGY Zone","managerId":root_mgr})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+  let _z2=store.change_management_zone_with_desktop(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"Root Zone","managerId":claude_mgr})).unwrap(),Some(&root_dir)).unwrap();
+  store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":z1,"revision":1,"threadId":exec_a,"generation":1})).unwrap()).unwrap();
+  let st=configure(&core,json!({"expectedRevision":0,"config":{"enabled":true,"rootThreadId":root_mgr,"escalationThreadId":claude_mgr,"members":[],"launcher":dir.path().join("启动看板.ps1").to_string_lossy(),"chainRoot":root_dir,"boardPort":10001,"chainPort":10002}})).unwrap();
+  assert_eq!(st["memberSource"],"MANAGEMENT_ZONES");
+  assert_eq!(st["effectiveMembers"],json!([exec_a]));
+  // Swap execution line in zone roster without touching monitor config.
+  store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":z1,"revision":2,"threadId":exec_b,"generation":1})).unwrap()).unwrap();
+  store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"REMOVE","zoneId":z1,"revision":3,"threadId":exec_a})).unwrap()).unwrap();
+  let st2=status(&core).unwrap();
+  assert_eq!(st2["effectiveMembers"],json!([exec_b]));
+ }
 }

@@ -125,6 +125,7 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("chain-autosync-v1", include_str!("../../migrations/normal/050_chain_autosync.sql")),
     ("owner-question-closures-v1", include_str!("../../migrations/normal/051_owner_question_closures.sql")),
     ("antigravity-concurrent-steer-v1", include_str!("../../migrations/normal/052_antigravity_concurrent_steer.sql")),
+    ("watch-failure-breakers-v1", include_str!("../../migrations/normal/053_watch_failure_breakers.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[

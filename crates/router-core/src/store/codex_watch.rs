@@ -4,6 +4,62 @@ use serde::Deserialize;
 
 pub const NOTIFICATION_RETENTION_LIMIT: i64 = 20;
 pub const MAX_ACTIVE_WATCHES: i64 = 128;
+pub const FAILURE_BREAKER_THRESHOLD: i64 = 3;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchFailureBreaker {
+    pub thread_id: String,
+    pub consecutive_failures: i64,
+    pub last_failed_turn_id: Option<String>,
+    pub tripped: bool,
+    pub tripped_at: Option<i64>,
+    pub updated_at: i64,
+    pub label: String,
+}
+
+fn update_failure_breaker(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    old: &CodexWatch,
+    snapshot: &WatchSnapshot,
+) -> Result<(), String> {
+    let at = now();
+    if snapshot.state == "RESULT_READY" {
+        tx.execute("DELETE FROM watch_failure_breakers WHERE thread_id=?1", [id])
+            .map_err(db_error)?;
+        return Ok(());
+    }
+    if snapshot.state != "FAILED" {
+        return Ok(());
+    }
+    let current: Option<(i64, Option<String>, Option<i64>)> = tx
+        .query_row(
+            "SELECT consecutive_failures,last_failed_turn_id,tripped_at FROM watch_failure_breakers WHERE thread_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(db_error)?;
+    let (count, last_turn, existing_tripped) = current.unwrap_or((0, None, None));
+    let same_failed_turn = snapshot.turn_id.is_some()
+        && last_turn.as_deref() == snapshot.turn_id.as_deref();
+    if same_failed_turn || (snapshot.turn_id.is_none() && old.snapshot.state == "FAILED") {
+        return Ok(());
+    }
+    let next = count + 1;
+    let tripped_at = if next >= FAILURE_BREAKER_THRESHOLD {
+        existing_tripped.or(Some(at))
+    } else {
+        None
+    };
+    tx.execute(
+        "INSERT INTO watch_failure_breakers(thread_id,consecutive_failures,last_failed_turn_id,tripped_at,updated_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(thread_id) DO UPDATE SET consecutive_failures=excluded.consecutive_failures,last_failed_turn_id=excluded.last_failed_turn_id,tripped_at=excluded.tripped_at,updated_at=excluded.updated_at",
+        params![id, next, snapshot.turn_id, tripped_at, at],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
 
 pub(super) fn prune_events(tx: &rusqlite::Transaction<'_>) -> Result<usize, String> {
     let cutoff: Option<i64> = tx
@@ -281,7 +337,41 @@ impl RouterStore {
             tx.execute("UPDATE codex_watches SET snapshot_json=?2,checked_at=?3,error_code=NULL,retry_after=0 WHERE thread_id=?1",params![id,raw,now()]).map_err(db_error)?;
             if changed {tx.execute("INSERT INTO watch_visibility(thread_id,changed_at) VALUES(?1,?2) ON CONFLICT(thread_id) DO UPDATE SET changed_at=excluded.changed_at",params![id,now()]).map_err(db_error)?;prune_events(&tx)?;}
             if changed {super::chain_autosync::observe(&tx,&old,snapshot)?;}
+            if changed {update_failure_breaker(&tx,id,&old,snapshot)?;}
             tx.commit().map_err(db_error)?;Ok(changed)
+        })
+    }
+    pub fn watch_failure_breaker(&self, id: &str) -> Result<Option<WatchFailureBreaker>, String> {
+        self.with_connection(|c| {
+            c.query_row(
+                "SELECT thread_id,consecutive_failures,last_failed_turn_id,tripped_at,updated_at FROM watch_failure_breakers WHERE thread_id=?1",
+                [id],
+                |r| {
+                    let count: i64 = r.get(1)?;
+                    let tripped = count >= FAILURE_BREAKER_THRESHOLD;
+                    Ok(WatchFailureBreaker {
+                        thread_id: r.get(0)?,
+                        consecutive_failures: count,
+                        last_failed_turn_id: r.get(2)?,
+                        tripped,
+                        tripped_at: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        label: if tripped { "额度/失败".into() } else { String::new() },
+                    })
+                },
+            )
+            .optional()
+            .map_err(db_error)
+        })
+    }
+    pub fn watch_failure_breaker_tripped(&self, id: &str) -> Result<bool, String> {
+        Ok(self.watch_failure_breaker(id)?.is_some_and(|b| b.tripped))
+    }
+    pub fn reset_watch_failure_breaker(&self, id: &str) -> Result<(), String> {
+        self.with_connection(|c| {
+            c.execute("DELETE FROM watch_failure_breakers WHERE thread_id=?1", [id])
+                .map_err(db_error)?;
+            Ok(())
         })
     }
     pub fn codex_watch_unavailable(&self, id: &str, generation: i64) -> Result<(), String> {
@@ -331,6 +421,40 @@ pub(super) fn event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchEvent>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn consecutive_failures_trip_breaker_at_three_and_reset_on_manual_or_success(){
+        let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("breaker.db")).unwrap();
+        let thread=uuid::Uuid::new_v4().to_string();
+        let snap=|state:&str,turn:&str|WatchSnapshot{state:state.into(),turn_id:Some(turn.into()),item_id:None,text:String::new()};
+        s.enable_codex_watch(&thread,"quota-test",d.path().to_str().unwrap(),&snap("IDLE","base")).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+        for (i,t) in [(1,"t1"),(2,"t2")]{
+            s.record_codex_watch(&thread,1,&snap("RUNNING",t)).unwrap();
+            s.record_codex_watch(&thread,1,&snap("FAILED",t)).unwrap();
+            let b=s.watch_failure_breaker(&thread).unwrap().unwrap();
+            assert_eq!(b.consecutive_failures,i);
+            assert!(!b.tripped);
+        }
+        // Same failed turn observed again must not double-count.
+        s.record_codex_watch(&thread,1,&snap("FAILED","t2")).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+        // 3rd consecutive distinct turn failure trips the breaker with "额度/失败".
+        s.record_codex_watch(&thread,1,&snap("RUNNING","t3")).unwrap();
+        s.record_codex_watch(&thread,1,&snap("FAILED","t3")).unwrap();
+        let b=s.watch_failure_breaker(&thread).unwrap().unwrap();
+        assert!(b.tripped);assert_eq!(b.consecutive_failures,3);assert_eq!(b.label,"额度/失败");
+        assert!(s.watch_failure_breaker_tripped(&thread).unwrap());
+        // Manual reset clears the breaker.
+        s.reset_watch_failure_breaker(&thread).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+        // Re-trip and verify RESULT_READY also clears it.
+        for t in ["t4","t5","t6"]{
+            s.record_codex_watch(&thread,1,&snap("RUNNING",t)).unwrap();
+            s.record_codex_watch(&thread,1,&snap("FAILED",t)).unwrap();
+        }
+        assert!(s.watch_failure_breaker_tripped(&thread).unwrap());
+        s.record_codex_watch(&thread,1,&snap("RESULT_READY","t7")).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+    }
     #[test]fn title_refresh_preserves_identity_cursor_recency_and_original_messages(){
         let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("titles.db")).unwrap();let root=d.path().to_string_lossy().to_string();let snapshot=WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("native-turn".into()),item_id:Some("native-message".into()),text:"original".into()};
         s.enable_codex_watch("source","Old title",&root,&snapshot).unwrap();let old=s.registered_codex_watch("source").unwrap();let feed=s.codex_watch_feed(0).unwrap().events.len();

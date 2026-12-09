@@ -12,11 +12,19 @@ pub(crate) struct Config{pub enabled:bool,pub cli:String,#[serde(default)]pub me
 impl Default for Config{fn default()->Self{Self{enabled:false,cli:"D:/desktop/游戏开发诊断/开发诊断/生产链路/chain.mjs".into(),members:None}}}
 fn config(core:&RouterCore)->Result<Config,String>{let(_,v)=core.store.chain_autosync_config()?;if v.is_null(){Ok(Config::default())}else{serde_json::from_value(v).map_err(|_|"CHAIN_CONFIG_INVALID".into())}}
 pub(crate) fn status(core:&RouterCore)->Result<Value,String>{let(revision,_)=core.store.chain_autosync_config()?;Ok(json!({"revision":revision,"config":config(core)?,"events":core.store.chain_autosync_history()?,"providerPolling":false,"replayUncertainWrites":false}))}
+fn strip_provider_prefix(id:&str)->String{
+ let lower=id.trim().to_ascii_lowercase();
+ lower.strip_prefix("antigravity:").or_else(||lower.strip_prefix("codex:")).unwrap_or(&lower).to_owned()
+}
+fn valid_member_id(id:&str)->bool{
+ let stripped=strip_provider_prefix(id);
+ uuid::Uuid::parse_str(&stripped).is_ok()
+}
 pub(crate) fn configure(core:&RouterCore,v:Value)->Result<Value,String>{
  let _admission=core.session.try_lock().map_err(|_|"CHAIN_CONFIG_WRITER_BUSY")?;if active(){return Err("CHAIN_CONFIG_WRITER_BUSY".into())}
  let expected=v["expectedRevision"].as_i64().ok_or("CHAIN_CONFIG_REVISION_REQUIRED")?;
  let c:Config=serde_json::from_value(v["config"].clone()).map_err(|_|"CHAIN_CONFIG_INVALID")?;
- if !std::path::Path::new(&c.cli).is_absolute()||std::path::Path::new(&c.cli).file_name().and_then(|s|s.to_str())!=Some("chain.mjs")||c.members.as_ref().is_some_and(|ids|ids.len()>128||ids.iter().any(|id|uuid::Uuid::parse_str(id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(id)).is_err())){return Err("CHAIN_CONFIG_INVALID".into())}
+ if !std::path::Path::new(&c.cli).is_absolute()||std::path::Path::new(&c.cli).file_name().and_then(|s|s.to_str())!=Some("chain.mjs")||c.members.as_ref().is_some_and(|ids|ids.len()>128||ids.iter().any(|id|!valid_member_id(id))){return Err("CHAIN_CONFIG_INVALID".into())}
  core.store.chain_autosync_configure(expected,&serde_json::to_value(c).map_err(|_|"CHAIN_CONFIG_INVALID")?)?;status(core)
 }
 fn run(c:&Config,event:&Value)->Result<Value,String>{
@@ -43,13 +51,14 @@ fn pass_with(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Value,Stri
 }
 fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Value,String>,_send:&impl Fn(&crate::production_monitor::Config,&str,&str,String)->Result<String,String>)->Result<(),String>{
  let c=config(core)?;let zones=core.store.management_zones()?;
- let managers:Vec<&str>=zones["zones"].as_array().into_iter().flatten().filter_map(|z|z["managerId"].as_str()).collect();
+ let managers:Vec<String>=zones["zones"].as_array().into_iter().flatten().filter_map(|z|z["managerId"].as_str()).map(strip_provider_prefix).collect();
  let mut events:Vec<_>=core.store.chain_autosync_unconfirmed()?.into_iter().map(|(id,v)|(id,v,true)).collect();
  events.extend(core.store.chain_autosync_pending()?.into_iter().map(|(id,v)|(id,v,false)));
  for(sequence,event,uncertain)in events{
   let Some(thread)=event["threadId"].as_str()else{continue};
+  let normalized=strip_provider_prefix(thread);
   let valid=core.store.registered_codex_watch(thread).ok().filter(|w|w.enabled&&w.generation==event["generation"].as_i64().unwrap_or(-1));
-  let selected=c.enabled&&!managers.contains(&thread)&&c.members.as_ref().is_none_or(|ids|ids.iter().any(|id|id==thread));
+  let selected=c.enabled&&!managers.iter().any(|m|m==&normalized)&&c.members.as_ref().is_none_or(|ids|ids.iter().any(|id|strip_provider_prefix(id)==normalized));
   if !uncertain&&!core.store.chain_autosync_claim(sequence)?{continue}
   let result=if event["state"]=="INTERRUPTED"{json!({"outcome":"SKIPPED","reason":"INTERRUPTED_NO_ACTION","writes":[]})}else if uncertain{json!({"outcome":"PM_REQUIRED","reason":"PREVIOUS_ATTEMPT_UNCONFIRMED_NO_REPLAY","writes":[]})}else if !selected||valid.is_none(){json!({"outcome":"SKIPPED","reason":"POLICY_OR_GENERATION_CHANGED"})}else if valid.as_ref().is_some_and(|w|w.error_code.is_none()&&w.snapshot.turn_id.as_deref()==event["turnId"].as_str()&&event["state"]=="RUNNING"&&w.snapshot.state!="RUNNING"){
    json!({"outcome":"SKIPPED","reason":"START_ALREADY_FINISHED","writes":[]})
@@ -92,6 +101,35 @@ fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Val
   store.record_codex_watch(&other,1,&snap("RUNNING","root-alert")).unwrap();let neutral=|_:&Config,_:&Value|Ok(json!({"outcome":"APPLIED","writes":[]}));pass_with_notice(&core,&neutral,&sender).unwrap();
   store.record_codex_watch(&other,1,&snap("INTERRUPTED","root-alert")).unwrap();let root_runner=|_:&Config,_:&Value|Ok(json!({"outcome":"ROOT_REQUIRED","reason":"INTERRUPTED","writes":[]}));
   pass_with_notice(&core,&root_runner,&sender).unwrap();pass_with_notice(&core,&root_runner,&sender).unwrap();assert!(destinations.borrow().is_empty());
+ }
+ #[test]fn antigravity_events_run_same_worker_and_compare_ids_without_prefix(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("router.db");
+  let store=Arc::new(RouterStore::open_at(&path).unwrap());
+  let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
+  let raw_exec=uuid::Uuid::new_v4().to_string();
+  let agy_exec=format!("antigravity:{raw_exec}");
+  let raw_mgr=uuid::Uuid::new_v4().to_string();
+  let agy_mgr=format!("antigravity:{raw_mgr}");
+  let snap=|state:&str,turn:&str,text:&str|WatchSnapshot{state:state.into(),turn_id:Some(turn.into()),item_id:None,text:text.into()};
+  store.enable_codex_watch(&agy_exec,"AGY Exec",d.path().to_str().unwrap(),&snap("IDLE","base","")).unwrap();
+  store.enable_codex_watch(&agy_mgr,"AGY Manager",d.path().to_str().unwrap(),&snap("IDLE","base","")).unwrap();
+  for (key,native) in [(&agy_exec,&raw_exec),(&agy_mgr,&raw_mgr)]{
+   store.register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation{thread_id:key.clone(),provider:"ANTIGRAVITY".into(),native_id:native.clone(),cwd:d.path().to_str().unwrap().into(),epoch:"test".into(),configuration:json!({})}).unwrap();
+  }
+  let change=serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"AGY Zone","managerId":agy_mgr})).unwrap();
+  store.change_management_zone(&change).unwrap();
+  // Configure members using bare UUID (without prefix) to verify prefix-insensitive matching.
+  configure(&core,json!({"expectedRevision":0,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":[raw_exec,raw_mgr]}})).unwrap();
+  store.record_codex_watch(&agy_exec,1,&snap("RUNNING","managed:acp-agent:1","")).unwrap();
+  store.record_codex_watch(&agy_mgr,1,&snap("RUNNING","managed:acp-agent:mgr","")).unwrap();
+  let seen=std::cell::RefCell::new(Vec::new());
+  let runner=|_:&Config,e:&Value|{seen.borrow_mut().push((e["threadId"].as_str().unwrap().to_owned(),e["state"].as_str().unwrap().to_owned()));Ok(json!({"outcome":"APPLIED","writes":[]}))};
+  pass_with(&core,&runner).unwrap();
+  assert_eq!(*seen.borrow(),vec![(agy_exec.clone(),"RUNNING".into())],"manager must be excluded even across prefix forms");
+  store.record_codex_watch(&agy_exec,1,&snap("RESULT_READY","managed:acp-agent:1","【交付】 agy-test")).unwrap();
+  pass_with(&core,&runner).unwrap();
+  assert_eq!(seen.borrow().len(),2);
+  assert_eq!(seen.borrow()[1],(agy_exec,"RESULT_READY".into()));
  }
 }
 pub(crate) fn maintain(core:&RouterCore){

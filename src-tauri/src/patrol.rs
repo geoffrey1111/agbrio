@@ -557,6 +557,9 @@ fn alert(
     Ok(false)
 }
 fn send(core: &RouterCore, c: &Config, o: &Observation, id: &str) -> Result<Value, String> {
+    if core.store.watch_failure_breaker_tripped(&c.root_thread_id) == Ok(true) {
+        return Err("PATROL_TARGET_FAILURE_BREAKER_TRIPPED".into());
+    }
     let (mode, turn) = if c.root_thread_id.starts_with(crate::antigravity::PREFIX) {
         let (watch,mode,turn)=crate::antigravity::notice_preflight(core,&c.root_thread_id,true)?;
         if watch.generation!=o.root_generation{return Err("PATROL_ROOT_CHANGED_NOT_SENT".into())}
