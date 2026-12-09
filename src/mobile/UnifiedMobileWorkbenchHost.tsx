@@ -9,6 +9,7 @@ import {flushSync} from "react-dom";
 import {useDirectorySync} from "../features/workbench/useDirectorySync";
 import {NotificationDeliveryPanel} from "../features/workbench/NotificationDeliveryPanel";
 import {WebSessionLogout} from "./WebLogin";
+import {DesktopWebAccess,type WebAccessApi} from "../features/workbench/DesktopWebAccess";
 import { NotificationAssistantSettings, CodexNotifications } from "../features/workbench/CodexNotifications";
 import { webNotificationApi } from "../features/workbench/notificationApi";
 import { RoleBridgePanel } from "../features/workbench/RoleBridgePanel";
@@ -24,6 +25,12 @@ import { disableWebPush, enableWebPush, pushSetupState, type PushSetupState } fr
 import { request } from "./api";
 // Transport T7 read; a Host without it leaves the settings card generic.
 const computerIdentity=()=>request<{hostName:string|null}>("/computer-identity");
+const mobileWebAccessApi:WebAccessApi={
+  devices:()=>request("/devices"),
+  issue:replaceDeviceId=>request("/devices/pairing-code",{method:"POST",body:JSON.stringify({replaceDeviceId:replaceDeviceId??null})}),
+  revoke:deviceId=>request("/devices/revoke",{method:"POST",body:JSON.stringify({deviceId})}),
+  url:()=>Promise.resolve(new URL("/mobile",location.origin).href),
+};
 
 // Mobile remains a presentation client; it cannot become a second provider writer.
 
@@ -272,7 +279,7 @@ export function UnifiedMobileWorkbenchHost({initialSurface="BRIDGES"}:{initialSu
   // consume the first phone viewport or push a focused exact reply below the
   // fixed Reader dock; the workspace menu remains the single clear entry.
   const showPhonePushPanel = pushPanelExpanded;
-  return <>{error && <p role="alert" className="v3-mobile-error">{uiText(error)}</p>}<UnifiedWorkbench computerIdentity={computerIdentity} onRefreshConversationDirectory={async()=>{const ticket=++indexLoadGeneration.current;const next=await mobileApi.refreshWorkstreams();if(ticket===indexLoadGeneration.current)setIndex(next);}} claudeManagerWakePanel={<ClaudeManagerWakeSettings/>} assistantPanel={<AssistantSettings api={mobileAssistantSettingsApi}/>} quotaPanel={<><CodexQuota api={mobileQuotaApi} active={surface==="SETTINGS"}/><CodexQuota provider="Claude Code" api={mobileClaudeQuotaApi} active={surface==="SETTINGS"}/><CodexQuota provider="Antigravity" api={mobileAntigravityQuotaApi} active={surface==="SETTINGS"}/></>} notificationDetail={notificationDetail}  watchApi={webNotificationApi} notificationSettings={<><div data-expanded={showPhonePushPanel}>{phonePushPanel}</div>{webNotificationApi.delivery&&<NotificationDeliveryPanel api={webNotificationApi.delivery} hideBrowserControls/>}<NotificationAssistantSettings api={webNotificationApi}/></>} devicePanel={<WebSessionLogout/>} onRenameBridge={async(id,name)=>{await mobileApi.renameBridge(id,name);await refreshIndex();}} onManageBindings={requestBinding} onCreateBridge={async name=>{const id=await mobileApi.createBridge(name);await refreshIndex();await load(id);flushSync(()=>setSurface("WORKSPACE"));setBindingRequest(v=>v+1);}}
+  return <>{error && <p role="alert" className="v3-mobile-error">{uiText(error)}</p>}<UnifiedWorkbench computerIdentity={computerIdentity} onRefreshConversationDirectory={async()=>{const ticket=++indexLoadGeneration.current;const next=await mobileApi.refreshWorkstreams();if(ticket===indexLoadGeneration.current)setIndex(next);}} claudeManagerWakePanel={<ClaudeManagerWakeSettings/>} assistantPanel={<AssistantSettings api={mobileAssistantSettingsApi}/>} quotaPanel={<><CodexQuota api={mobileQuotaApi} active={surface==="SETTINGS"}/><CodexQuota provider="Claude Code" api={mobileClaudeQuotaApi} active={surface==="SETTINGS"}/><CodexQuota provider="Antigravity" api={mobileAntigravityQuotaApi} active={surface==="SETTINGS"}/></>} notificationDetail={notificationDetail}  watchApi={webNotificationApi} notificationSettings={<><div data-expanded={showPhonePushPanel}>{phonePushPanel}</div>{webNotificationApi.delivery&&<NotificationDeliveryPanel api={webNotificationApi.delivery} hideBrowserControls/>}<NotificationAssistantSettings api={webNotificationApi}/></>} devicePanel={<><DesktopWebAccess api={mobileWebAccessApi}/><WebSessionLogout/></>} onRenameBridge={async(id,name)=>{await mobileApi.renameBridge(id,name);await refreshIndex();}} onManageBindings={requestBinding} onCreateBridge={async name=>{const id=await mobileApi.createBridge(name);await refreshIndex();await load(id);flushSync(()=>setSurface("WORKSPACE"));setBindingRequest(v=>v+1);}}
     bridgeActivityApi={webBridgeActivity} items={items} selectedWorkstreamId={selectedId} 
     
     globalActions={<CodexNotifications onDetailChange={setNotificationDetail} api={webNotificationApi} workbenchPage={{active:surface==="NOTIFICATION_LOG",open:()=>setSurface("NOTIFICATION_LOG")}}/>}

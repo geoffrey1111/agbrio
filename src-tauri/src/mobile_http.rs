@@ -276,6 +276,9 @@ pub(crate) async fn start_with_web_auth(core:RouterCore,config:MobileHttpConfig,
         .route("/v1/mobile/codex-watches/delivery", get(codex_delivery_settings).post(codex_delivery_command))
         .route("/v1/mobile/codex-watches/chat/{thread_id}",get(watch_chat_state))
         .route("/v1/mobile/codex-watches/chat",post(watch_chat_command).layer(axum::extract::DefaultBodyLimit::max(crate::watch_chat::UPLOAD_BODY_LIMIT)))
+        .route("/v1/mobile/devices",get(web_auth_devices))
+        .route("/v1/mobile/devices/pairing-code",post(web_auth_issue_pairing).layer(axum::extract::DefaultBodyLimit::max(1024)))
+        .route("/v1/mobile/devices/revoke",post(web_auth_revoke_device).layer(axum::extract::DefaultBodyLimit::max(1024)))
         .layer(axum::middleware::map_response(watch_no_store));
     let api = Router::new()
         .merge(watch_api)
@@ -486,7 +489,19 @@ fn pairing_real_http_authenticates_and_revokes_without_access_jwt() {
  let response=pair("https://router.fixture.invalid",&c.code);assert_eq!(response.status(),StatusCode::OK);assert_eq!(response.headers()["cache-control"],"no-store");
  let raw=response.headers()["set-cookie"].to_str().unwrap().to_string();assert!(raw.contains("Secure; HttpOnly; SameSite=Strict"));assert!(raw.contains("Max-Age=7776000"));let cookie=raw.split(';').next().unwrap();
  assert_eq!(get("/v1/mobile/health",cookie).status(),StatusCode::OK);
- for path in ["/v1/mobile/codex-quota","/v1/mobile/assistant/settings"] {assert_eq!(get(path,"").status(),StatusCode::UNAUTHORIZED);assert_eq!(get(path,cookie).status(),StatusCode::OK);}
+ for path in ["/v1/mobile/codex-quota","/v1/mobile/assistant/settings","/v1/mobile/devices"] {assert_eq!(get(path,"").status(),StatusCode::UNAUTHORIZED);assert_eq!(get(path,cookie).status(),StatusCode::OK);}
+ assert_eq!(client.post(format!("{base}/v1/mobile/devices/pairing-code")).header("host","router.fixture.invalid").header("origin","https://router.fixture.invalid").json(&serde_json::json!({})).send().unwrap().status(),StatusCode::UNAUTHORIZED);
+ let issued=client.post(format!("{base}/v1/mobile/devices/pairing-code")).header("host","router.fixture.invalid").header("origin","https://router.fixture.invalid").header("cookie",cookie).json(&serde_json::json!({})).send().unwrap();
+ assert_eq!(issued.status(),StatusCode::OK);let issued_json=issued.json::<serde_json::Value>().unwrap();let phone2_code=issued_json["code"].as_str().unwrap();
+ let phone2=pair("https://router.fixture.invalid",phone2_code);assert_eq!(phone2.status(),StatusCode::OK);
+ let phone2_cookie=phone2.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+ assert_eq!(get("/v1/mobile/health",&phone2_cookie).status(),StatusCode::OK);
+ assert_eq!(auth.devices().unwrap().len(),2);
+ let phone2_id=auth.devices().unwrap().into_iter().last().unwrap().id;
+ let revoked=client.post(format!("{base}/v1/mobile/devices/revoke")).header("host","router.fixture.invalid").header("origin","https://router.fixture.invalid").header("cookie",cookie).json(&serde_json::json!({"deviceId":phone2_id})).send().unwrap();
+ assert_eq!(revoked.status(),StatusCode::OK);
+ assert_eq!(get("/v1/mobile/health",&phone2_cookie).status(),StatusCode::UNAUTHORIZED);
+ assert_eq!(auth.devices().unwrap().len(),1);
  let quota=get("/v1/mobile/codex-quota",cookie).json::<serde_json::Value>().unwrap();assert_eq!(quota["status"],"UNAVAILABLE");assert_eq!(quota["buckets"],serde_json::json!([]));
  let expiry=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64+30*86400000;
  let create=|origin:&str|client.post(format!("{base}/v1/mobile/assistant/settings")).header("host","router.fixture.invalid").header("cookie",cookie).header("origin",origin).json(&serde_json::json!({"label":"Fixture assistant","expiresAt":expiry})).send().unwrap();
@@ -1015,6 +1030,26 @@ async fn web_auth_logout(State(state):State<MobileHttpState>,headers:HeaderMap)-
     if let Some(token)=crate::web_auth::cookie_token(&headers){state.web_auth.revoke(None,Some(&token)).map_err(|e|ApiError(StatusCode::SERVICE_UNAVAILABLE,e))?;}
     let mut out=HeaderMap::new();out.insert("cache-control",HeaderValue::from_static("no-store"));out.insert("set-cookie",crate::web_auth::clear_cookie().parse().unwrap());
     Ok((out,Json(serde_json::json!({"authenticated":false}))))
+}
+#[derive(Deserialize,Default)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct WebIssuePairingInput {#[serde(default)]replace_device_id:Option<String>}
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct WebRevokeDeviceInput {device_id:String}
+async fn web_auth_devices(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<Vec<crate::web_auth::Device>>{
+    authenticated(&headers,&state,false).await?;
+    state.web_auth.devices().map(Json).map_err(|e|ApiError(StatusCode::SERVICE_UNAVAILABLE,e))
+}
+async fn web_auth_issue_pairing(State(state):State<MobileHttpState>,headers:HeaderMap,body:Option<Json<WebIssuePairingInput>>)->ApiResult<crate::web_auth::PairingCode>{
+    authenticated(&headers,&state,true).await?;
+    let replace=body.and_then(|Json(input)|input.replace_device_id);
+    state.web_auth.issue_replacing(replace).map(Json).map_err(|e|ApiError(StatusCode::SERVICE_UNAVAILABLE,e))
+}
+async fn web_auth_revoke_device(State(state):State<MobileHttpState>,headers:HeaderMap,Json(input):Json<WebRevokeDeviceInput>)->ApiResult<serde_json::Value>{
+    authenticated(&headers,&state,true).await?;
+    state.web_auth.revoke(Some(&input.device_id),None).map_err(|e|ApiError(StatusCode::SERVICE_UNAVAILABLE,e))?;
+    Ok(Json(serde_json::json!({"ok":true})))
 }
 
 fn core_error(error: String) -> ApiError {
