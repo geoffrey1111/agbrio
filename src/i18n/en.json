@@ -2079,5 +2079,10 @@
   "提醒渠道与最近状态记录": "Alert channels and recent status log",
   "异常守护与本地安全边界": "Anomaly guards and local safety boundaries",
   "自动巡检、看板与回收站": "Patrol, boards, and recycle bin",
-  "语言、版本更新与本地缓存": "Language, updates, and local cache"
+  "语言、版本更新与本地缓存": "Language, updates, and local cache",
+  "AGY 思考与执行动态": "AGY thinking & live activity",
+  "AGY 本轮思考记录": "AGY thinking log",
+  "{0} 项工具进行中": "{0} tools running",
+  "失败": "Failed",
+  "等待中": "Pending"
 }

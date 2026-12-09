@@ -160,6 +160,18 @@ html .r2-router .r2-settings .v7-set-main small,.v7-set-main small{font-size:var
 html .r2-router .r2-settings button.v7-set-btn{flex:none;height:32px;min-height:32px;padding:0 14px;border:1px solid var(--v7-line-strong);border-radius:var(--v7-r-ctl);background:var(--v7-surface);color:var(--v7-ink);font-size:var(--v7-fs-2);font-weight:500;white-space:nowrap}
 html .r2-router .r2-settings button.v7-set-btn[data-primary]{border-color:var(--v7-ink);background:var(--v7-ink);color:#fff}
 .v7-set-status{display:inline-flex;align-items:center;gap:5px;font-weight:500}
+.agbrio-agy-thinking{border-radius:var(--v7-r-card);background:var(--v7-surface);box-shadow:0 0 0 1px var(--v7-line);padding:10px 14px;margin:8px 0}
+.agbrio-agy-thinking>summary{display:flex;align-items:center;gap:8px;font-size:var(--v7-fs-2);font-weight:600;color:var(--v7-ink-2);cursor:pointer;list-style:none}
+.agbrio-agy-tool-badge{font-size:var(--v7-fs-meta);font-weight:500;padding:1px 8px;border-radius:999px;background:var(--v7-selected);color:var(--v7-accent-ink)}
+.agbrio-agy-tools{list-style:none;margin:8px 0 0;padding:8px 0 0;border-top:1px solid var(--v7-line);display:flex;flex-direction:column;gap:4px}
+.agbrio-agy-tools li{display:flex;align-items:baseline;gap:8px;font-size:var(--v7-fs-meta);line-height:1.45;color:var(--v7-ink-2)}
+.agbrio-agy-tool-status{flex:none;font-weight:600;color:var(--v7-muted)}
+.agbrio-agy-tools li[data-status=in_progress] .agbrio-agy-tool-status{color:var(--v7-accent-ink)}
+.agbrio-agy-tools li[data-status=failed] .agbrio-agy-tool-status{color:var(--v7-fail)}
+.agbrio-agy-tool-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agbrio-agy-thought-body{margin-top:8px;padding-top:8px;border-top:1px solid var(--v7-line);max-height:240px;overflow-y:auto;font-size:var(--v7-fs-2);line-height:1.55;color:var(--v7-ink-2)}
+.agbrio-agy-thought-body p{margin:0 0 6px}
+.agbrio-agy-thought-body p:last-child{margin-bottom:0}
 .v7-set-status::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--v7-faint)}
 .v7-set-status[data-tone=ok]{color:var(--v7-run)}.v7-set-status[data-tone=ok]::before{background:var(--v7-run)}
 .v7-set-status[data-tone=need]{color:var(--v7-accent-ink)}.v7-set-status[data-tone=need]::before{background:var(--v7-accent)}

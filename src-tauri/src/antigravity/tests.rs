@@ -377,18 +377,22 @@ fn creation_label_is_visible_before_first_prompt_and_native_title_can_follow() {
     assert_eq!(core.store.codex_chat_context(&key).unwrap().label,"Native title");
 }
 #[test]
-fn progress_exposes_only_timestamps_and_tool_counts_never_reasoning_or_arguments() {
+fn progress_exposes_bounded_thought_and_tool_titles_never_arguments_or_ids() {
     let mut p=Progress::default();
-    p.observe(&json!({"sessionUpdate":"agent_thought_chunk","content":{"text":"PRIVATE_REASONING"}}));
-    p.observe(&json!({"sessionUpdate":"tool_call","toolCallId":"private-id","status":"in_progress","rawInput":{"secret":"DO_NOT_EXPOSE"}}));
+    p.observe(&json!({"sessionUpdate":"agent_thought_chunk","content":{"text":"Checking runner entrypoints"}}));
+    p.observe(&json!({"sessionUpdate":"tool_call","toolCallId":"private-id","title":"Read runner.cs","kind":"read","status":"in_progress","rawInput":{"secret":"DO_NOT_EXPOSE"}}));
     let v=p.view(true,true);
     p.observe(&json!({"sessionUpdate":"plan","entries":[{"content":"Public next step","status":"in_progress","rawInput":"SECRET"}]}));assert_eq!(p.view(true,true)["publicPlan"][0]["content"],"Public next step");assert!(!p.view(true,true).to_string().contains("SECRET"));
+    assert_eq!(v["thoughtText"],"Checking runner entrypoints");
+    assert_eq!(v["recentTools"][0]["title"],"Read runner.cs");
+    assert_eq!(v["recentTools"][0]["status"],"in_progress");
     assert_eq!(v["activeTools"],1);assert_eq!(v["promptPending"],true);
     assert!(v["lastPublicTextAt"].is_null());assert!(v["lastNativeEventAt"].is_i64());
-    for forbidden in ["PRIVATE_REASONING","DO_NOT_EXPOSE","private-id"] {assert!(!v.to_string().contains(forbidden));}
+    for forbidden in ["DO_NOT_EXPOSE","private-id"] {assert!(!v.to_string().contains(forbidden));}
     p.observe(&json!({"sessionUpdate":"tool_call_update","toolCallId":"private-id","status":"completed"}));
     assert_eq!(p.view(true,true)["activeTools"],0);
     assert_eq!(p.view(true,true)["latestToolStatus"],"completed");
+    assert_eq!(p.view(true,true)["recentTools"][0]["status"],"completed");
 }
 #[test]
 fn long_silent_task_retains_pending_receipt_and_progress_checks_never_resend() {

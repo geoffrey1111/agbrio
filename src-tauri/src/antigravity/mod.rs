@@ -44,12 +44,22 @@ struct Live {
     replay: Option<Vec<(String, String)>>,
     replay_error: bool,
 }
+#[derive(Clone)]
+struct ToolActivity {
+    id: String,
+    title: String,
+    kind: Option<String>,
+    status: String,
+    updated_at: i64,
+}
 #[derive(Default)]
 struct Progress {
     reply_id: Option<String>,
     processing_at: Option<i64>,
     phase: Option<&'static str>,
     public_plan: Vec<Value>,
+    thought_text: String,
+    recent_tools: Vec<ToolActivity>,
     last_native_event_at: Option<i64>,
     last_public_text_at: Option<i64>,
     active_tools: std::collections::HashSet<String>,
@@ -69,6 +79,26 @@ impl Progress {
         if let Some(phase)=phase{self.processing_at.get_or_insert(now());self.phase=Some(phase);}
 
         match update["sessionUpdate"].as_str() {
+            Some("agent_thought_chunk") => {
+                if let Some(text) = update["content"]["text"].as_str() {
+                    let clean: String = text
+                        .chars()
+                        .filter(|c| !c.is_control() || matches!(*c, '\n' | '\t'))
+                        .collect();
+                    if !clean.is_empty() {
+                        self.thought_text.push_str(&clean);
+                        const MAX_THOUGHT_CHARS: usize = 6000;
+                        let count = self.thought_text.chars().count();
+                        if count > MAX_THOUGHT_CHARS {
+                            self.thought_text = self
+                                .thought_text
+                                .chars()
+                                .skip(count - MAX_THOUGHT_CHARS)
+                                .collect();
+                        }
+                    }
+                }
+            }
             Some("plan") => {self.public_plan=update["entries"].as_array().into_iter().flatten().take(50).filter_map(|e|{let content=e["content"].as_str()?;let status=e["status"].as_str().filter(|s|matches!(*s,"pending"|"in_progress"|"completed"))?;Some(json!({"content":content.chars().filter(|c|!c.is_control()||*c=='\n').take(500).collect::<String>(),"status":status}))}).collect();},
             Some("agent_message_chunk" | "user_message_chunk") => self.last_public_text_at = Some(now()),
             Some("tool_call" | "tool_call_update") => {
@@ -76,14 +106,49 @@ impl Progress {
                     self.latest_tool_status = Some(status.into());
                     if matches!(status,"completed"|"failed") { self.active_tools.remove(id); }
                     else if self.active_tools.len()<128 { self.active_tools.insert(id.into()); }
+                    // Record only sanitized tool title/kind/status; never toolCallId, rawInput, arguments or file contents.
+                    let clean_str = |s: &str, max: usize| -> String {
+                        s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+                    };
+                    let title = update["title"].as_str().map(|s| clean_str(s, 120)).filter(|s| !s.is_empty());
+                    let kind = update["kind"].as_str().map(|s| clean_str(s, 40)).filter(|s| !s.is_empty());
+                    let at = now();
+                    if let Some(existing) = self.recent_tools.iter_mut().find(|t| t.id == id) {
+                        if let Some(t) = title { existing.title = t; }
+                        if let Some(k) = kind { existing.kind = Some(k); }
+                        existing.status = status.into();
+                        existing.updated_at = at;
+                    } else {
+                        let fallback_title = title.or_else(|| kind.clone()).unwrap_or_else(|| "Tool".into());
+                        self.recent_tools.push(ToolActivity {
+                            id: id.into(),
+                            title: fallback_title,
+                            kind,
+                            status: status.into(),
+                            updated_at: at,
+                        });
+                        if self.recent_tools.len() > 8 {
+                            self.recent_tools.remove(0);
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
     fn view(&self, pending: bool, connected: bool) -> Value {
-        // Never expose reasoning, tool arguments, file contents or credentials.
-        json!({"publicPlan":self.public_plan,"replyId":self.reply_id,"processingObservedAt":self.processing_at,"phase":self.phase,"lastNativeEventAt":self.last_native_event_at,"lastPublicTextAt":self.last_public_text_at,"activeTools":self.active_tools.len(),"latestToolStatus":self.latest_tool_status,"promptPending":pending,"transportConnected":connected,"observationBasis":"ACP_CONNECTION_AND_EVENTS_NOT_TASK_SUCCESS","automaticRetry":false})
+        // Never expose toolCallId, tool arguments, file contents or credentials.
+        let recent_tools: Vec<Value> = self
+            .recent_tools
+            .iter()
+            .map(|t| json!({"title": t.title, "kind": t.kind, "status": t.status, "updatedAt": t.updated_at}))
+            .collect();
+        let thought = if self.thought_text.trim().is_empty() {
+            Value::Null
+        } else {
+            json!(self.thought_text)
+        };
+        json!({"publicPlan":self.public_plan,"thoughtText":thought,"recentTools":recent_tools,"replyId":self.reply_id,"processingObservedAt":self.processing_at,"phase":self.phase,"lastNativeEventAt":self.last_native_event_at,"lastPublicTextAt":self.last_public_text_at,"activeTools":self.active_tools.len(),"latestToolStatus":self.latest_tool_status,"promptPending":pending,"transportConnected":connected,"observationBasis":"ACP_CONNECTION_AND_EVENTS_NOT_TASK_SUCCESS","automaticRetry":false})
     }
 }
 struct Permission {
