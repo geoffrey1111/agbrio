@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 7.2
 [CmdletBinding()]
 param(
  [Parameter(Mandatory)][string]$Installer,
@@ -104,7 +104,21 @@ try{
  Write-Host "Direct update: Agbrio $installed -> $Version"
  $running=@(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'"|Where-Object {$_.ExecutablePath -ieq $exe})
  $before=Export-UpdateActive
- if($running.Count){$owner=Read-Control 'Status';if($owner.appVersion -cne "$installed"){throw 'Installed/running version differs'};Stop-UpdateHost $owner}
+ if($running.Count){
+  try{
+   $owner=Read-Control 'Status'
+   if($owner.appVersion -cne "$installed"){throw 'Installed/running version differs'}
+   Stop-UpdateHost $owner
+  }catch{
+   if(!$Force -or $_.Exception.Message -notmatch 'APP_CONTROL_UNREACHABLE|APP_CONTROL_RESPONSE_UNCONFIRMED'){throw}
+   # Explicit owner Force when the old Host control pipe is unresponsive: close only the exact installed Host image.
+   foreach($proc in $running){
+    if($proc.ExecutablePath -ieq $exe){
+     try{[Diagnostics.Process]::GetProcessById([int]$proc.ProcessId).Kill()}catch{}
+    }
+   }
+  }
+ }
  $until=[datetime]::UtcNow.AddSeconds(30)
  while(@(Get-CimInstance Win32_Process -Filter "Name='ai-work-router.exe'"|Where-Object {$_.ExecutablePath -ieq $exe}).Count){if([datetime]::UtcNow -ge $until){throw 'Installed Host still running'};Start-Sleep -Milliseconds 250}
  $priorTemp=$env:TEMP;$priorTmp=$env:TMP;$scratch=Join-Path $StorageRoot 'temp';New-Item -ItemType Directory -Path $scratch -Force|Out-Null
