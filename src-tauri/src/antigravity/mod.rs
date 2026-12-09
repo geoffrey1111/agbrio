@@ -39,10 +39,22 @@ struct Live {
     cwd: String,
     active: Option<Active>,
     in_flight_steers: usize,
+    steer_control: Option<String>,
     _configuration: Value,
     progress: Progress,
     replay: Option<Vec<(String, String)>>,
     replay_error: bool,
+}
+impl Live {
+    fn is_busy(&self) -> bool {
+        self.active.is_some() || self.in_flight_steers > 0
+    }
+    fn control_token(&self) -> Option<String> {
+        self.active
+            .as_ref()
+            .map(|a| a.control.clone())
+            .or_else(|| (self.in_flight_steers > 0).then(|| self.steer_control.clone()).flatten())
+    }
 }
 #[derive(Clone)]
 struct ToolActivity {
@@ -476,6 +488,7 @@ impl Client {
                     cwd: cwd.into(),
                     active: None,
                     in_flight_steers: 0,
+                    steer_control: None,
                     _configuration: config,
                     progress: Progress::default(),
                     replay: None,
@@ -903,7 +916,7 @@ pub(crate) fn progress(core: &RouterCore, key: &str) -> Option<Value> {
     let client=service.client.lock().ok()?.clone()?;
     let sessions=client.sessions.lock().ok()?;
     let live=sessions.values().find(|v|v.key==key)?;
-    Some(live.progress.view(live.active.is_some(),!client.rpc.closed()))
+    Some(live.progress.view(live.is_busy(),!client.rpc.closed()))
 }
 pub(crate) fn create_empty(
     core: &RouterCore,
@@ -986,7 +999,7 @@ pub(crate) fn observe_watch(core:&RouterCore,w:&mut router_core::store::codex_wa
  let live=sessions.values().find(|s|s.key==w.thread_id);
  let Some(live)=live else{if w.snapshot.state=="RUNNING"{w.snapshot.state="UNKNOWN".into();}return};
  let permission=c.permissions.try_lock().ok().is_some_and(|p|p.values().any(|p|sessions.get(&p.session).is_some_and(|s|s.key==w.thread_id)));
- w.snapshot.state=if permission{"ACTION_REQUIRED".into()}else if live.active.is_some(){"RUNNING".into()}else if w.snapshot.state=="RUNNING"{"IDLE".into()}else{w.snapshot.state.clone()};
+ w.snapshot.state=if permission{"ACTION_REQUIRED".into()}else if live.is_busy(){"RUNNING".into()}else if w.snapshot.state=="RUNNING"{"IDLE".into()}else{w.snapshot.state.clone()};
  w.checked_at=now();
 }
 pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
@@ -1000,8 +1013,7 @@ pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
         .contains_key(&meta.native_id);
     let active = c.sessions.lock().ok().and_then(|s| {
-        s.get(&meta.native_id)
-            .and_then(|v| v.active.as_ref().map(|a| a.control.clone()))
+        s.get(&meta.native_id).and_then(Live::control_token)
     });
     let permissions = c
         .permissions
@@ -1136,18 +1148,20 @@ pub(crate) fn send_with_turn(
         let Some(live) = sessions.get_mut(&sid) else {
             return Err("ANTIGRAVITY_TARGET_CHANGED".into());
         };
-        let Some(active) = live.active.as_ref() else {
+        let Some(control) = live.control_token() else {
             return Err("REPLY_TURN_CHANGED_REFRESH".into());
         };
         if let Some(expected) = expected_turn_id.as_deref() {
-            if active.control != expected {
+            if control != expected {
                 return Err("REPLY_TURN_CHANGED_REFRESH".into());
             }
         }
-        let steer_text = crate::watch_chat::claude_attachment_text(
+        let native_images = c.capabilities.pointer("/promptCapabilities/image") == Some(&json!(true));
+        let (steer_text, steer_blocks) = crate::watch_chat::acp_attachment_blocks(
             &core.store.codex_chat_context(key)?,
             &input.text,
             &options,
+            native_images,
         )?;
         if assistant {
             core.store.prepare_managed_assistant_reply(&input)?;
@@ -1156,19 +1170,19 @@ pub(crate) fn send_with_turn(
         }
         core.store.authorize_managed_reply(&input.id, key)?;
         let claimed = core.store.claim_watch_reply(&input.id)?;
-        let control = active.control.clone();
         let steer_id = claimed.id.clone();
         let user_message = format!("acp-user:{steer_id}");
         let _ = core
             .store
             .managed_append_text(key, &c.epoch, &user_message, "user", &steer_text);
         live.in_flight_steers += 1;
+        live.steer_control = Some(control.clone());
         drop(sessions);
         // Send concurrent session/prompt directly without cancelling the running turn.
         // Native agy injects it at the next step boundary per queuedMessages=send-immediately.
         let call = c.rpc.begin(
             "session/prompt",
-            json!({"sessionId": sid, "prompt": [{"type": "text", "text": steer_text}]}),
+            json!({"sessionId": sid, "prompt": steer_blocks}),
         );
         let (_, rx) = match call {
             Ok(v) => v,
@@ -1218,6 +1232,9 @@ pub(crate) fn send_with_turn(
             let all_done = if let Ok(mut s) = c_clone.sessions.lock() {
                 if let Some(live) = s.get_mut(&sid_clone) {
                     live.in_flight_steers = live.in_flight_steers.saturating_sub(1);
+                    if live.in_flight_steers == 0 {
+                        live.steer_control = None;
+                    }
                     live.active.is_none() && live.in_flight_steers == 0
                 } else {
                     false
@@ -1255,7 +1272,7 @@ pub(crate) fn send_with_turn(
             .lock()
             .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
             .get(&sid)
-            .is_none_or(|s| s.active.is_some())
+            .is_none_or(|s| s.is_busy())
     {
         return Err("ANTIGRAVITY_NATIVE_BUSY_OR_PERMISSION_PENDING".into());
     }
@@ -1277,7 +1294,7 @@ pub(crate) fn notice_preflight(core:&RouterCore,key:&str,idle_only:bool)->Result
  let w=core.store.codex_chat_context(key)?;core.store.record_codex_watch(key,w.generation,&w.snapshot)?;let w=core.store.codex_chat_context(key)?;let turn=w.snapshot.turn_id.clone();Ok((w,if busy{"QUEUE"}else{"SEND"}.into(),turn))
 }
 pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>{let c=client(core)?;let sid=c.ensure(core,&r.thread_id)?;pump(core.store.clone(),c,sid);Ok(())}
-pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.active.is_some())))).unwrap_or(false)}
+pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.is_busy())))).unwrap_or(false)}
 pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
     for r in rows.iter().filter(|r| r.thread_id.starts_with(PREFIX)) {
         if let Ok(c) = client(core) {
@@ -1300,7 +1317,7 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
     let Some(r) = store.managed_next_queued(&key).ok().flatten() else {
         return;
     };
-    let prepared = (|| -> Result<(String, WatchReply, Option<String>), String> {
+    let prepared = (|| -> Result<(String, Vec<Value>, WatchReply, Option<String>), String> {
         let w = store.codex_chat_context(&key)?;
         if w.generation != r.generation {
             return Err("REPLY_TARGET_CHANGED_REFRESH".into());
@@ -1318,7 +1335,28 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
         let options = serde_json::from_value::<ReplyOptions>(r.options.clone())
             .map_err(|_| "REPLY_OPTIONS_INVALID")?;
         let _cache = crate::attachment_cache::guard()?;
-        let text = crate::watch_chat::claude_attachment_text(&w, &r.text, &options)?;
+        let native_images = c.capabilities.pointer("/promptCapabilities/image") == Some(&json!(true));
+        let (text, prompt_blocks) = crate::watch_chat::acp_attachment_blocks(&w, &r.text, &options, native_images)?;
+        if let Some(requested_mode) = options.mode.as_deref() {
+            let mut meta = store.managed_conversation(&key)?;
+            let current_mode = meta
+                .configuration
+                .pointer("/modes/currentModeId")
+                .and_then(Value::as_str);
+            let allowed_mode = meta
+                .configuration
+                .pointer("/modes/availableModes")
+                .and_then(Value::as_array)
+                .is_some_and(|modes| modes.iter().any(|m| m["id"] == requested_mode));
+            if allowed_mode && current_mode != Some(requested_mode) {
+                let _ = c.rpc.request(
+                    "session/set_mode",
+                    json!({"sessionId": sid, "modeId": requested_mode}),
+                )?;
+                meta.configuration["modes"]["currentModeId"] = json!(requested_mode);
+                store.register_managed_conversation(&meta)?;
+            }
+        }
         if let Some(requested_model) = options.model.as_deref() {
             let mut meta = store.managed_conversation(&key)?;
             let current = meta
@@ -1348,9 +1386,9 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
             }
         }
         let claimed = store.claim_watch_reply(&r.id)?;
-        Ok((text, claimed, options.model))
+        Ok((text, prompt_blocks, claimed, options.model))
     })();
-    let (text, r, _model) = match prepared {
+    let (text, prompt_blocks, r, _model) = match prepared {
         Ok(v) => v,
         Err(code) => {
             if !code.contains("PENDING") && !code.contains("PREVIOUS") && !code.contains("UNKNOWN")
@@ -1378,7 +1416,7 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
     }
     let call = c.rpc.begin(
         "session/prompt",
-        json!({"sessionId":sid,"prompt":[{"type":"text","text":text}]}),
+        json!({"sessionId":sid,"prompt":prompt_blocks}),
     );
     let (_, rx) = match call {
         Ok(v) => v,
@@ -1563,7 +1601,11 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
                     }))
                 })
                 .collect::<Vec<_>>();
-            Ok(json!({"models":list,"permissions":"NATIVE_REQUESTS","modelSelection":"NATIVE_MODEL_VARIANT"}))
+            let session_modes = core.store.managed_conversation(&key).ok().and_then(|m| {
+                let modes = &m.configuration["modes"];
+                modes.is_object().then(|| modes.clone())
+            });
+            Ok(json!({"models":list,"modes":session_modes,"permissions":"NATIVE_REQUESTS","modelSelection":"NATIVE_MODEL_VARIANT"}))
         }
         ChatCommand::Stop { turn_id, .. } => {
             let c = client(core)?;
@@ -1573,7 +1615,7 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
                 .lock()
                 .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
                 .get(&sid)
-                .is_some_and(|s| s.active.as_ref().is_some_and(|a| a.control == turn_id));
+                .is_some_and(|s| s.control_token().as_deref() == Some(turn_id.as_str()));
             if !valid {
                 return Err("ANTIGRAVITY_ACTIVE_REQUEST_CHANGED".into());
             }

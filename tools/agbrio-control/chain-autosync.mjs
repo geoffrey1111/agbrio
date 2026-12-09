@@ -8,11 +8,14 @@ export function synchronize(event, config, invoke = args => {
   if (r.error || r.status !== 0) throw new Error(`CHAIN_CLI_FAILED:${r.error?.code || r.status}:${String(r.stderr || r.stdout).slice(0, 1200)}`);
   return r.stdout;
 }) {
-  if (!/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(event.threadId) || !event.turnId || !['RUNNING', 'RESULT_READY', 'INTERRUPTED', 'FAILED'].includes(event.state)) throw new Error('CHAIN_EVENT_INVALID');
+  const isAgy = typeof event.threadId === 'string' && event.threadId.startsWith('antigravity:');
+  if (!/^(antigravity:)?[a-f0-9]{8}-[a-f0-9-]{27}$/.test(event.threadId) || !event.turnId || !['RUNNING', 'RESULT_READY', 'INTERRUPTED', 'FAILED'].includes(event.state)) throw new Error('CHAIN_EVENT_INVALID');
   if(event.state==='INTERRUPTED')return {outcome:'SKIPPED',reason:'INTERRUPTED_NO_ACTION',writes:[]};
   const query = () => {
     const list = JSON.parse(invoke(['list', event.threadId, '--json']));
-    if (list.who?.id !== event.threadId || String(list.who?.p).toLowerCase() !== 'codex') throw new Error('CHAIN_OWNER_MISMATCH');
+    const provider = String(list.who?.p || '').toLowerCase();
+    const providerOk = isAgy ? (provider === 'antigravity' || provider === 'agy') : provider === 'codex';
+    if (list.who?.id !== event.threadId || !providerOk) throw new Error('CHAIN_OWNER_MISMATCH');
     const items = ['doing', 'pending', 'blocked', 'upstream', 'windows'].flatMap(k => list[k] || []);
     if (items.length > 32 || items.some(n => !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(n.id))) throw new Error('CHAIN_ITEMS_INVALID');
     return { list, items };
@@ -24,7 +27,7 @@ export function synchronize(event, config, invoke = args => {
   // IDs must be whole tokens in the public answer, never substrings of another ID.
   const mentions = items.filter(n => String(event.text || '').split(/[^\p{L}\p{N}_-]+/u).includes(n.id));
   const chosen = mentions.length === 1 ? mentions[0] : mentions.length === 0 && items.length === 1 ? items[0] : null;
-  const by = `Codex ${String(list.who.name || event.label || '执行线').replace(/[\r\n]/g, ' ')} ${event.threadId}`;
+  const by = `${isAgy ? 'Antigravity' : 'Codex'} ${String(list.who.name || event.label || '执行线').replace(/[\r\n]/g, ' ')} ${event.threadId}`;
   const actor = ['--by', by, '--proxy', 'Agbrio 宿主 自动同步'];
   const writes = [];
   const write = (n, command, next, note, flags = []) => {

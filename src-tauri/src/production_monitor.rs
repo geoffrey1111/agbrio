@@ -14,11 +14,12 @@ pub(crate) struct Config {
  pub board_port:u16,pub chain_port:u16,
  #[serde(default)]pub members_file:Option<String>,
 }
+fn valid_member_or_root_id(id:&str)->bool{uuid::Uuid::parse_str(id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(id)).is_ok()}
 fn valid(c:&Config)->Result<(),String>{
  if c.members.contains(&c.root_thread_id)||c.members.contains(&c.escalation_thread_id)||c.members.is_empty()||c.members.len()>16||c.board_port==0||c.chain_port==0||c.board_port==c.chain_port||
- uuid::Uuid::parse_str(&c.root_thread_id).is_err()||
+ !valid_member_or_root_id(&c.root_thread_id)||
  !c.escalation_thread_id.strip_prefix("claude_code:").is_some_and(|id|uuid::Uuid::parse_str(id).is_ok())||
- c.members.iter().any(|id|uuid::Uuid::parse_str(id).is_err())||
+ c.members.iter().any(|id|!valid_member_or_root_id(id))||
  !std::path::Path::new(&c.launcher).is_absolute()||!std::path::Path::new(&c.chain_root).is_absolute()||
  std::path::Path::new(&c.launcher).file_name().and_then(|s|s.to_str())!=Some("启动看板.ps1"){
   return Err("PRODUCTION_MONITOR_CONFIG_INVALID".into())
@@ -53,10 +54,12 @@ fn now()->i64{crate::local_safety::now()}
 fn first(text:&str)->&str{text.lines().map(str::trim).find(|s|!s.is_empty()).unwrap_or("")}
 fn stalled_line(text:&str)->bool{let s=first(text);!s.is_empty()&&(s.starts_with("【待审】")||s.starts_with("【卡住】")||!s.starts_with('【'))}
 fn terminal(v:&Value)->bool{
- v["watch"]["enabled"]==true&&v["watch"]["errorCode"].is_null()&&v["externalBusy"]==false&&v["ownedTurnId"].is_null()&&
+ let base=v["watch"]["enabled"]==true&&v["watch"]["errorCode"].is_null()&&v["externalBusy"]==false&&v["ownedTurnId"].is_null()&&
+  !v["replies"].as_array().is_some_and(|rs|rs.iter().any(|r|matches!(r["status"].as_str(),Some("QUEUED"|"SENDING"|"UNKNOWN"))));
+ if !base{return false}
+ if v["provider"]=="ANTIGRAVITY"{return v["watch"]["snapshot"]["state"]=="RESULT_READY"}
  v["latestTurn"]["confirmedTerminal"]==true&&v["latestTurn"]["status"]=="completed"&&v["latestTurn"]["errorCode"].is_null()&&
- v["latestTurn"]["turnId"]==v["watch"]["snapshot"]["turnId"]&&
- !v["replies"].as_array().is_some_and(|rs|rs.iter().any(|r|matches!(r["status"].as_str(),Some("QUEUED"|"SENDING"|"UNKNOWN"))))
+  v["latestTurn"]["turnId"]==v["watch"]["snapshot"]["turnId"]
 }
 pub(crate) fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String,at:i64)->Result<String,String>{
  if core.store.production_monitor_read()?.1!=serde_json::to_value(c).map_err(|_|"PRODUCTION_MONITOR_CONFIG_INVALID")?{return Err("PRODUCTION_MONITOR_CONFIG_CHANGED".into())}
@@ -73,7 +76,8 @@ pub(crate) fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String
  if !watch.enabled{return Err("PRODUCTION_MONITOR_TARGET_PAUSED".into())}
  let event=json!({"id":request,"key":key,"target":target,"text":text,"at":at,"state":"CLAIMED_NO_REPLAY"});
  if !core.store.production_monitor_claim(&request,&event)?{return Ok(request)}
- let command=crate::watch_chat::ChatCommand::Send{thread_id:target.into(),id:request.clone(),generation:watch.generation,source_sequence:None,expected_turn_id:watch.snapshot.turn_id,mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
+ let expected_turn_id=if target.starts_with(crate::antigravity::PREFIX){None}else{watch.snapshot.turn_id};
+ let command=crate::watch_chat::ChatCommand::Send{thread_id:target.into(),id:request.clone(),generation:watch.generation,source_sequence:None,expected_turn_id,mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
  let result=crate::watch_chat::command(core,command);
  let mut event=event;event["result"]=match result{Ok(v)=>v,Err(e)=>json!({"errorCode":e,"automaticRetry":false})};
  core.store.production_monitor_record(&request,&event)?;Ok(request)
@@ -132,7 +136,7 @@ fn check_link(core:&RouterCore,c:&Config,revision:i64,at:i64)->Result<(),String>
  Ok(())
 }
 fn check_members(core:&RouterCore,c:&Config,_revision:i64,at:i64)->Result<(),String>{
- check_members_with(core,c,at,&|thread|crate::watch_chat::read_value(core,thread),&|key,target,text,at|notify(core,c,key,target,text,at))
+ check_members_with(core,c,at,&|thread|if thread.starts_with(crate::antigravity::PREFIX){crate::antigravity::state(core,thread)}else{crate::watch_chat::read_value(core,thread)},&|key,target,text,at|notify(core,c,key,target,text,at))
 }
 fn check_members_with(core:&RouterCore,c:&Config,at:i64,observe:&impl Fn(&str)->Result<Value,String>,send:&impl Fn(&str,&str,String,i64)->Result<String,String>)->Result<(),String>{
  for thread in &c.members {

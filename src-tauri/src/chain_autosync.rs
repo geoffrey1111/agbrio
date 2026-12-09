@@ -16,7 +16,7 @@ pub(crate) fn configure(core:&RouterCore,v:Value)->Result<Value,String>{
  let _admission=core.session.try_lock().map_err(|_|"CHAIN_CONFIG_WRITER_BUSY")?;if active(){return Err("CHAIN_CONFIG_WRITER_BUSY".into())}
  let expected=v["expectedRevision"].as_i64().ok_or("CHAIN_CONFIG_REVISION_REQUIRED")?;
  let c:Config=serde_json::from_value(v["config"].clone()).map_err(|_|"CHAIN_CONFIG_INVALID")?;
- if !std::path::Path::new(&c.cli).is_absolute()||std::path::Path::new(&c.cli).file_name().and_then(|s|s.to_str())!=Some("chain.mjs")||c.members.as_ref().is_some_and(|ids|ids.len()>128||ids.iter().any(|id|uuid::Uuid::parse_str(id).is_err())){return Err("CHAIN_CONFIG_INVALID".into())}
+ if !std::path::Path::new(&c.cli).is_absolute()||std::path::Path::new(&c.cli).file_name().and_then(|s|s.to_str())!=Some("chain.mjs")||c.members.as_ref().is_some_and(|ids|ids.len()>128||ids.iter().any(|id|uuid::Uuid::parse_str(id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(id)).is_err())){return Err("CHAIN_CONFIG_INVALID".into())}
  core.store.chain_autosync_configure(expected,&serde_json::to_value(c).map_err(|_|"CHAIN_CONFIG_INVALID")?)?;status(core)
 }
 fn run(c:&Config,event:&Value)->Result<Value,String>{

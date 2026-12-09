@@ -4,7 +4,7 @@ import {readModels,chatCacheKey,historyCacheKey} from "./readModelCache";
 import type { CodexWatch } from "./CodexNotifications";
 import type { MobileCodexGoal, MobileCodexRequest } from "../../mobile/api";
 
-export type ReplyOptions = { model?: string | null; effort?: string | null; attachments: string[] };
+export type ReplyOptions = { model?: string | null; effort?: string | null; attachments: string[]; mode?: string | null };
 export type WatchReply = { nativeMessageId?:string|null; id: string; threadId: string; sourceSequence: number | null; expectedTurnId: string | null; mode: "SEND" | "QUEUE" | "STEER"; text: string; status: "QUEUED" | "SENDING" | "SENT" | "UNKNOWN" | "ACKNOWLEDGED" | "CANCELLED" | "FAILED"; turnId: string | null; errorCode: string | null; createdAt: number; options: ReplyOptions };
 export type GoalTarget={threadId:string;generation:number;workstreamId:string|null;bindingRevision:number|null;role:"DECISION"|"EXECUTION"|null;endpointId:string|null};
 export type GoalControls={target:GoalTarget;canPause:boolean;canResume:boolean;resumeRequiresOwnerAnswer:boolean;blockedReason:string|null};
