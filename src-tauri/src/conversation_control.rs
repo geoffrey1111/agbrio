@@ -17,6 +17,7 @@ enum Input {
  Receipt{thread_id:String,reply_id:String},
  Continue{thread_id:String,#[serde(default)]generation:Option<i64>},
  CancelQueued{thread_id:String,generation:i64,reply_id:String,expected_hash:String},
+ AcknowledgeUnknown{thread_id:String,#[serde(default)]reply_id:Option<String>,confirmed:bool},
 }
 #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]
 struct PriorMcp{phase:String,prepare_attempts:u32,execute_attempts:u32,action_id:Option<String>}
@@ -135,6 +136,36 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    let expected_turn_id = if thread_id.starts_with(crate::antigravity::PREFIX) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
    let command=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation:w.generation,source_sequence:None,expected_turn_id,mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text:"继续".into(),options:Default::default()};
    if thread_id.starts_with("claude_code:"){crate::claude_chat::command(core,command)}else{watch_chat::command(core,command)}
+  },
+  Input::AcknowledgeUnknown{thread_id,reply_id,confirmed}=>{
+   if !confirmed{return Err("REPLY_OWNER_CONFIRMATION_REQUIRED".into())}
+   core.store.codex_chat_context(&thread_id)?;
+   let mut acknowledged_ids=Vec::new();
+   if let Some(id)=reply_id{
+    core.store.acknowledge_watch_reply_unknown(&thread_id,&id,true)?;
+    acknowledged_ids.push(id);
+   }else{
+    for r in core.store.watch_replies(&thread_id)?.into_iter().filter(|r|r.status=="UNKNOWN"){
+     core.store.acknowledge_watch_reply_unknown(&thread_id,&r.id,true)?;
+     acknowledged_ids.push(r.id);
+    }
+   }
+   let after=core.store.watch_replies(&thread_id)?;
+   let remaining_unknown=after.iter().filter(|r|r.status=="UNKNOWN").count();
+   let queued_count=after.iter().filter(|r|r.status=="QUEUED").count();
+   if remaining_unknown==0&&queued_count>0&&thread_id.starts_with(crate::antigravity::PREFIX){
+    if let Ok(rows)=core.store.queued_watch_replies(){
+     crate::antigravity::dispatch_queue(core,&rows);
+    }
+   }
+   Ok(json!({
+    "threadId":thread_id,
+    "acknowledgedIds":acknowledged_ids,
+    "remainingUnknownCount":remaining_unknown,
+    "queuedRepliesCount":queued_count,
+    "queuedRepliesPreserved":true,
+    "automaticResend":false
+   }))
   }
  }
 }
@@ -176,5 +207,28 @@ fn receipt_summary(v:&Value)->Value{
  }
  #[test]fn owner_send_requires_explicit_queue_and_original_generation(){
   let(_d,c)=fixture();for input in [json!({"action":"SEND","threadId":"exact","generation":1,"mode":"QUEUE","text":"x"}),json!({"action":"SEND","threadId":"exact","generation":999,"mode":"SEND","text":"x"}),json!({"action":"SEND","threadId":"claude_code:isolated","generation":1,"mode":"SEND","text":"x"})]{let id=Uuid::new_v4().to_string();assert!(command(&c,&id,input).is_err());assert!(c.store.watch_reply(&id).unwrap().is_none());}
+ }
+ #[test]fn local_acknowledge_unknown_unlocks_fence_and_preserves_queued_replies_after_restart(){
+  let(_d,c)=fixture();let w=c.store.codex_chat_context("exact").unwrap();
+  let send_id=Uuid::new_v4().to_string();
+  let queued_id=Uuid::new_v4().to_string();
+  let mk=|id:&str,mode:&str,text:&str|router_core::store::watch_reply::WatchReply{id:id.into(),thread_id:"exact".into(),cwd:w.cwd.clone(),generation:w.generation,source_sequence:None,expected_turn_id:None,mode:mode.into(),text:text.into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+  c.store.prepare_watch_reply(&mk(&send_id,"SEND","in-flight before restart")).unwrap();
+  c.store.claim_watch_reply(&send_id).unwrap();
+  c.store.prepare_managed_owner_reply(&mk(&queued_id,"QUEUE","queued before restart")).unwrap();
+  // Simulate host restart recovery: SENDING becomes UNKNOWN, QUEUED stays intact.
+  assert_eq!(c.store.recover_watch_replies().unwrap(),1);
+  assert_eq!(c.store.watch_reply(&send_id).unwrap().unwrap().status,"UNKNOWN");
+  assert_eq!(c.store.watch_reply(&queued_id).unwrap().unwrap().status,"QUEUED");
+  assert!(c.store.queued_watch_replies().unwrap().is_empty(),"UNKNOWN fences queued dispatch");
+  assert_eq!(command(&c,&Uuid::new_v4().to_string(),json!({"action":"ACKNOWLEDGE_UNKNOWN","threadId":"exact","confirmed":false})).unwrap_err(),"REPLY_OWNER_CONFIRMATION_REQUIRED");
+  let res=command(&c,&Uuid::new_v4().to_string(),json!({"action":"ACKNOWLEDGE_UNKNOWN","threadId":"exact","confirmed":true})).unwrap();
+  assert_eq!(res["acknowledgedIds"],json!([send_id]));
+  assert_eq!(res["remainingUnknownCount"],0);
+  assert_eq!(res["queuedRepliesCount"],1);
+  assert_eq!(res["automaticResend"],false);
+  assert_eq!(c.store.watch_reply(&send_id).unwrap().unwrap().status,"ACKNOWLEDGED");
+  assert_eq!(c.store.watch_reply(&queued_id).unwrap().unwrap().status,"QUEUED");
+  assert_eq!(c.store.queued_watch_replies().unwrap().iter().map(|r|r.id.as_str()).collect::<Vec<_>>(),vec![queued_id.as_str()]);
  }
 }
