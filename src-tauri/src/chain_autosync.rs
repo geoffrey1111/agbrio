@@ -6,10 +6,17 @@ use std::{io::{Read,Write},sync::atomic::{AtomicBool,AtomicI64,Ordering},time::{
 static RUNNING:AtomicBool=AtomicBool::new(false);
 pub(crate) fn active()->bool{RUNNING.load(Ordering::Acquire)}
 
+fn default_idle_claimable_minutes()->u64{5}
 #[derive(Clone,Deserialize,Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
-pub(crate) struct Config{pub enabled:bool,pub cli:String,#[serde(default)]pub members:Option<Vec<String>>}
-impl Default for Config{fn default()->Self{Self{enabled:false,cli:"D:/desktop/游戏开发诊断/开发诊断/生产链路/chain.mjs".into(),members:None}}}
+pub(crate) struct Config{
+ pub enabled:bool,
+ pub cli:String,
+ #[serde(default)]pub members:Option<Vec<String>>,
+ #[serde(default)]pub notify_idle_claimable:bool,
+ #[serde(default="default_idle_claimable_minutes")]pub idle_claimable_minutes:u64,
+}
+impl Default for Config{fn default()->Self{Self{enabled:false,cli:"D:/desktop/游戏开发诊断/开发诊断/生产链路/chain.mjs".into(),members:None,notify_idle_claimable:false,idle_claimable_minutes:default_idle_claimable_minutes()}}}
 fn config(core:&RouterCore)->Result<Config,String>{let(_,v)=core.store.chain_autosync_config()?;if v.is_null(){Ok(Config::default())}else{serde_json::from_value(v).map_err(|_|"CHAIN_CONFIG_INVALID".into())}}
 pub(crate) fn status(core:&RouterCore)->Result<Value,String>{let(revision,_)=core.store.chain_autosync_config()?;Ok(json!({"revision":revision,"config":config(core)?,"events":core.store.chain_autosync_history()?,"providerPolling":false,"replayUncertainWrites":false}))}
 fn strip_provider_prefix(id:&str)->String{
@@ -24,17 +31,16 @@ pub(crate) fn configure(core:&RouterCore,v:Value)->Result<Value,String>{
  let _admission=core.session.try_lock().map_err(|_|"CHAIN_CONFIG_WRITER_BUSY")?;if active(){return Err("CHAIN_CONFIG_WRITER_BUSY".into())}
  let expected=v["expectedRevision"].as_i64().ok_or("CHAIN_CONFIG_REVISION_REQUIRED")?;
  let c:Config=serde_json::from_value(v["config"].clone()).map_err(|_|"CHAIN_CONFIG_INVALID")?;
- if !std::path::Path::new(&c.cli).is_absolute()||std::path::Path::new(&c.cli).file_name().and_then(|s|s.to_str())!=Some("chain.mjs")||c.members.as_ref().is_some_and(|ids|ids.len()>128||ids.iter().any(|id|!valid_member_id(id))){return Err("CHAIN_CONFIG_INVALID".into())}
+ if !std::path::Path::new(&c.cli).is_absolute()||std::path::Path::new(&c.cli).file_name().and_then(|s|s.to_str())!=Some("chain.mjs")||!(1..=1440).contains(&c.idle_claimable_minutes)||c.members.as_ref().is_some_and(|ids|ids.len()>128||ids.iter().any(|id|!valid_member_id(id))){return Err("CHAIN_CONFIG_INVALID".into())}
  core.store.chain_autosync_configure(expected,&serde_json::to_value(c).map_err(|_|"CHAIN_CONFIG_INVALID")?)?;status(core)
 }
-fn run(c:&Config,event:&Value)->Result<Value,String>{
+fn invoke_adapter(input:String)->Result<Value,String>{
  let exe=std::env::current_exe().map_err(|_|"CHAIN_RUNTIME_UNAVAILABLE")?;
  let root=exe.parent().ok_or("CHAIN_RUNTIME_UNAVAILABLE")?;
  let node=root.join("browser-executor-node.exe");let script=root.join("app-control/chain-autosync.mjs");
  let mut command=std::process::Command::new(node);command.arg(script).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
  #[cfg(windows)]{use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
  let mut child=command.spawn().map_err(|_|"CHAIN_ADAPTER_START_FAILED")?;
- let input=json!({"config":{"cli":c.cli},"event":event}).to_string();
  if let Some(mut stdin)=child.stdin.take(){stdin.write_all(input.as_bytes()).map_err(|_|"CHAIN_INPUT_FAILED")?;}
  let stdout=child.stdout.take().ok_or("CHAIN_OUTPUT_UNAVAILABLE")?;
  let reader=std::thread::spawn(move||{let mut bytes=Vec::new();stdout.take(65537).read_to_end(&mut bytes).map(|_|bytes)});
@@ -42,6 +48,78 @@ fn run(c:&Config,event:&Value)->Result<Value,String>{
  loop{match child.try_wait(){Ok(Some(exit))=>{if !exit.success(){return Err("CHAIN_ADAPTER_FAILED_NO_REPLAY".into())}break},Ok(None) if Instant::now()<until=>std::thread::sleep(Duration::from_millis(50)),_=>{let _=child.kill();let _=child.wait();return Err("CHAIN_ADAPTER_UNCONFIRMED_NO_REPLAY".into())}}}
  let bytes=reader.join().map_err(|_|"CHAIN_OUTPUT_UNAVAILABLE")?.map_err(|_|"CHAIN_OUTPUT_UNAVAILABLE")?;
  if bytes.len()>65536{return Err("CHAIN_OUTPUT_LIMIT".into())}serde_json::from_slice(&bytes).map_err(|_|"CHAIN_OUTPUT_INVALID".into())
+}
+fn run(c:&Config,event:&Value)->Result<Value,String>{
+ invoke_adapter(json!({"config":{"cli":c.cli},"event":event}).to_string())
+}
+fn query_claimable(c:&Config,thread_id:&str)->Result<Vec<String>,String>{
+ let v=invoke_adapter(json!({"config":{"cli":c.cli},"queryClaimable":{"threadId":thread_id}}).to_string())?;
+ Ok(v["claimableIds"].as_array().into_iter().flatten().filter_map(|x|x.as_str().map(str::to_owned)).collect())
+}
+fn stable_notice_id(key:&str)->String{
+ use sha2::{Digest,Sha256};
+ let bytes=Sha256::digest(key.as_bytes());let mut raw=[0u8;16];raw.copy_from_slice(&bytes[..16]);
+ raw[6]=(raw[6]&15)|64;raw[8]=(raw[8]&63)|128;uuid::Uuid::from_bytes(raw).to_string()
+}
+fn send_idle_claimable_notice(core:&RouterCore,key:&str,manager_id:&str,text:String,at:i64)->Result<String,String>{
+ let request=stable_notice_id(key);
+ if core.store.production_monitor_event(&request)?.is_some(){return Ok(request)}
+ if manager_id.starts_with("claude_code:"){
+  let event=json!({"id":request,"key":key,"target":manager_id,"text":text,"at":at,"kind":"CHAIN_IDLE_CLAIMABLE","state":"RECORDED_STATUS_ONLY","delivery":{"status":"NOT_QUEUED","reason":"CLAUDE_ESCALATION_STATUS_ONLY"}});
+  core.store.production_monitor_claim(&request,&event)?;
+  return Ok(request)
+ }
+ if core.store.watch_failure_breaker_tripped(manager_id)==Ok(true){return Err("TARGET_FAILURE_BREAKER_TRIPPED".into())}
+ let watch=core.store.codex_chat_context(manager_id)?;
+ if !watch.enabled{return Err("CHAIN_IDLE_NOTICE_MANAGER_PAUSED".into())}
+ let event=json!({"id":request,"key":key,"target":manager_id,"text":text,"at":at,"kind":"CHAIN_IDLE_CLAIMABLE","state":"CLAIMED_NO_REPLAY"});
+ if !core.store.production_monitor_claim(&request,&event)?{return Ok(request)}
+ let expected_turn_id=if manager_id.starts_with(crate::antigravity::PREFIX){None}else{watch.snapshot.turn_id};
+ let command=crate::watch_chat::ChatCommand::Send{thread_id:manager_id.into(),id:request.clone(),generation:watch.generation,source_sequence:None,expected_turn_id,mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
+ let result=crate::watch_chat::command(core,command);
+ let mut event=event;event["result"]=match result{Ok(v)=>v,Err(e)=>json!({"errorCode":e,"automaticRetry":false})};
+ core.store.production_monitor_record(&request,&event)?;
+ Ok(request)
+}
+fn check_idle_claimable(core:&RouterCore)->Result<(),String>{
+ check_idle_claimable_with(core,crate::local_safety::now(),&query_claimable,&|key,manager,text,at|send_idle_claimable_notice(core,key,manager,text,at))
+}
+fn check_idle_claimable_with(
+ core:&RouterCore,
+ at:i64,
+ query:&impl Fn(&Config,&str)->Result<Vec<String>,String>,
+ send:&impl Fn(&str,&str,String,i64)->Result<String,String>,
+)->Result<(),String>{
+ let c=config(core)?;
+ if !c.enabled||!c.notify_idle_claimable{return Ok(())}
+ let min_idle_ms=(c.idle_claimable_minutes as i64).saturating_mul(60_000);
+ let zones=core.store.management_zones()?;
+ let all_zones=zones["zones"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+ let managers:Vec<String>=all_zones.iter().filter_map(|z|z["managerId"].as_str()).map(strip_provider_prefix).collect();
+ for z in all_zones{
+  let Some(zone_id)=z["id"].as_str()else{continue};
+  let Some(manager_id)=z["managerId"].as_str().filter(|s|!s.is_empty())else{continue};
+  if core.store.watch_failure_breaker_tripped(manager_id)==Ok(true){continue}
+  for m in z["members"].as_array().into_iter().flatten(){
+   let Some(thread)=m["threadId"].as_str().or_else(||m["conversation"]["threadId"].as_str())else{continue};
+   let normalized=strip_provider_prefix(thread);
+   if managers.iter().any(|mg|mg==&normalized)||!valid_member_id(thread){continue}
+   if c.members.as_ref().is_some_and(|ids|!ids.iter().any(|id|strip_provider_prefix(id)==normalized)){continue}
+   let Ok(w)=core.store.registered_codex_watch(thread)else{continue};
+   if !w.enabled||w.error_code.is_some()||core.store.watch_failure_breaker_tripped(thread)==Ok(true){continue}
+   if !matches!(w.snapshot.state.as_str(),"IDLE"|"RESULT_READY"){continue}
+   let idle_at=if w.changed_at>0{w.changed_at}else{w.checked_at};
+   if idle_at<=0||at-idle_at<min_idle_ms{continue}
+   let Ok(mut ids)=query(&c,thread)else{continue};
+   if ids.is_empty(){continue}
+   ids.sort();ids.dedup();
+   let turn_token=w.snapshot.turn_id.as_deref().unwrap_or("idle");
+   let key=format!("chain-idle-claimable:{zone_id}:{thread}:{}:{turn_token}:{}",w.generation,ids.join(","));
+   let text=format!("Agbrio 链路空闲可领件提醒（仅元数据）：执行线 {}（{}）已空闲约 {} 分钟，链路上有可领件（state=sent、无 wait、上游已完成）：{}。本提醒未直接给执行线开工，请区管理者核对后决定是否派发。",w.label,thread,(at-idle_at)/60_000,ids.join("、"));
+   let _=send(&key,manager_id,text,at);
+  }
+ }
+ Ok(())
 }
 fn pass(core:&RouterCore)->Result<(),String>{
  pass_with(core,&run)
@@ -131,16 +209,58 @@ fn pass_with_notice(core:&RouterCore,runner:&impl Fn(&Config,&Value)->Result<Val
   assert_eq!(seen.borrow().len(),2);
   assert_eq!(seen.borrow()[1],(agy_exec,"RESULT_READY".into()));
  }
+ #[test]fn idle_claimable_notifies_zone_manager_once_with_metadata_only(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("router.db");
+  let store=Arc::new(RouterStore::open_at(&path).unwrap());
+  let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::new(Default::default()))};
+  let raw_exec=uuid::Uuid::new_v4().to_string();
+  let agy_exec=format!("antigravity:{raw_exec}");
+  let raw_mgr=uuid::Uuid::new_v4().to_string();
+  let agy_mgr=format!("antigravity:{raw_mgr}");
+  let snap=WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("managed:acp-agent:done".into()),item_id:None,text:"【交付】 prev".into()};
+  store.enable_codex_watch(&agy_exec,"AGY Exec",d.path().to_str().unwrap(),&snap).unwrap();
+  store.enable_codex_watch(&agy_mgr,"AGY PM",d.path().to_str().unwrap(),&snap).unwrap();
+  for (key,native) in [(&agy_exec,&raw_exec),(&agy_mgr,&raw_mgr)]{
+   store.register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation{thread_id:key.clone(),provider:"ANTIGRAVITY".into(),native_id:native.clone(),cwd:d.path().to_str().unwrap().into(),epoch:"test".into(),configuration:json!({})}).unwrap();
+  }
+  let z=store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"AGY Zone","managerId":agy_mgr})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+  store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"ADD","zoneId":z,"revision":1,"threadId":agy_exec,"generation":1})).unwrap()).unwrap();
+  // Default notifyIdleClaimable is false -> sends nothing.
+  configure(&core,json!({"expectedRevision":0,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":null}})).unwrap();
+  let sent=std::cell::RefCell::new(Vec::new());
+  let query=|_:&Config,_:&str|Ok(vec!["item-a".into(),"item-b".into()]);
+  let sender=|key:&str,target:&str,text:String,_:i64|{let req=stable_notice_id(key);if store.production_monitor_claim(&req,&json!({"target":target}))?{sent.borrow_mut().push((target.to_owned(),text));}Ok(req)};
+  let future=crate::local_safety::now()+10*60_000;
+  check_idle_claimable_with(&core,future,&query,&sender).unwrap();
+  assert!(sent.borrow().is_empty(),"default disabled must not notify");
+  // Enable notifyIdleClaimable -> notifies zone manager once with metadata only, never executor.
+  configure(&core,json!({"expectedRevision":1,"config":{"enabled":true,"cli":"D:/fixture/chain.mjs","members":null,"notifyIdleClaimable":true,"idleClaimableMinutes":5}})).unwrap();
+  check_idle_claimable_with(&core,future,&query,&sender).unwrap();
+  check_idle_claimable_with(&core,future+60_000,&query,&sender).unwrap();
+  assert_eq!(sent.borrow().len(),1);
+  assert_eq!(sent.borrow()[0].0,agy_mgr);
+  assert!(sent.borrow()[0].1.contains("仅元数据"));
+  assert!(sent.borrow()[0].1.contains("item-a"));
+  assert!(sent.borrow()[0].1.contains("未直接给执行线开工"));
+ }
 }
 pub(crate) fn maintain(core:&RouterCore){
  // Fixture suites use pass_with + isolated original CLI; never drain against
  // the production path merely because another unit test starts maintenance.
  if cfg!(test){return}
  static LAST:AtomicI64=AtomicI64::new(0);
+ static LAST_IDLE_CHECK:AtomicI64=AtomicI64::new(0);
  let at=crate::local_safety::now();if at-LAST.load(Ordering::Relaxed)<2000||RUNNING.load(Ordering::Relaxed){return}LAST.store(at,Ordering::Relaxed);
- if core.store.chain_autosync_pending().map(|r|r.is_empty()).unwrap_or(true)&&core.store.chain_autosync_unconfirmed().map(|r|r.is_empty()).unwrap_or(true){return}
+ let has_events=!core.store.chain_autosync_pending().map(|r|r.is_empty()).unwrap_or(true)||!core.store.chain_autosync_unconfirmed().map(|r|r.is_empty()).unwrap_or(true);
+ let idle_due=at-LAST_IDLE_CHECK.load(Ordering::Relaxed)>=60_000&&config(core).is_ok_and(|c|c.enabled&&c.notify_idle_claimable);
+ if !has_events&&!idle_due{return}
  // Same admission mutex as updater seal: neither can start behind the other.
  let Ok(session)=core.session.try_lock()else{return};if session.update_shutdown||RUNNING.compare_exchange(false,true,Ordering::AcqRel,Ordering::Relaxed).is_err(){return}drop(session);
+ if idle_due{LAST_IDLE_CHECK.store(at,Ordering::Relaxed);}
  let core=core.clone();struct Reset;impl Drop for Reset{fn drop(&mut self){RUNNING.store(false,Ordering::Release)}}
- if std::thread::Builder::new().name("chain-autosync".into()).spawn(move||{let _reset=Reset;if let Err(error)=pass(&core){eprintln!("chain-autosync: {error}");}}).is_err(){RUNNING.store(false,Ordering::Release)}
+ if std::thread::Builder::new().name("chain-autosync".into()).spawn(move||{
+  let _reset=Reset;
+  if has_events{if let Err(error)=pass(&core){eprintln!("chain-autosync: {error}");}}
+  if idle_due{if let Err(error)=check_idle_claimable(&core){eprintln!("chain-autosync idle-claimable: {error}");}}
+ }).is_err(){RUNNING.store(false,Ordering::Release)}
 }

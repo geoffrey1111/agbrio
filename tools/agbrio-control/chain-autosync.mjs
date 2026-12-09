@@ -62,8 +62,33 @@ export function synchronize(event, config, invoke = args => {
   } catch (error) { return { outcome: 'PM_REQUIRED', reason: String(error), writes }; }
 }
 
+export function queryClaimable(queryInput, config, invoke = args => {
+  const r = spawnSync(process.execPath, [config.cli, ...args, ...(config.dataDir ? ['--data-dir', config.dataDir] : [])],
+    { encoding: 'utf8', timeout: 12000, maxBuffer: 512 * 1024, windowsHide: true });
+  if (r.error || r.status !== 0) throw new Error(`CHAIN_CLI_FAILED:${r.error?.code || r.status}:${String(r.stderr || r.stdout).slice(0, 1200)}`);
+  return r.stdout;
+}) {
+  const stripPrefix = id => String(id || '').toLowerCase().replace(/^(antigravity|codex):/, '');
+  const threadId = String(queryInput?.threadId || '');
+  const isAgy = /^antigravity:/i.test(threadId);
+  if (!/^(antigravity:|codex:)?[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(threadId)) throw new Error('CHAIN_EVENT_INVALID');
+  const list = JSON.parse(invoke(['list', threadId, '--json']));
+  const provider = String(list.who?.p || '').toLowerCase();
+  const providerOk = isAgy ? (provider === 'antigravity' || provider === 'agy') : provider === 'codex';
+  if (stripPrefix(list.who?.id) !== stripPrefix(threadId) || !providerOk) return { claimableIds: [] };
+  if ((list.doing || []).length > 0) return { claimableIds: [] };
+  const claimableIds = (list.pending || [])
+    .filter(n => n && n.state === 'sent' && !n.wait && !(n.missing || []).some(x => !x.soft) && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(n.id))
+    .map(n => n.id)
+    .slice(0, 16);
+  return { claimableIds, who: list.who || null };
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   let input = ''; for await (const chunk of process.stdin) { input += chunk; if (input.length > 262144) throw new Error('CHAIN_INPUT_LIMIT'); }
-  try { const { event, config } = JSON.parse(input); console.log(JSON.stringify(synchronize(event, config))); }
-  catch (error) { console.log(JSON.stringify({ outcome: 'PM_REQUIRED', reason: String(error), writes: [] })); }
+  try {
+    const parsed = JSON.parse(input);
+    if (parsed.queryClaimable) console.log(JSON.stringify(queryClaimable(parsed.queryClaimable, parsed.config)));
+    else console.log(JSON.stringify(synchronize(parsed.event, parsed.config)));
+  } catch (error) { console.log(JSON.stringify({ outcome: 'PM_REQUIRED', reason: String(error), writes: [], claimableIds: [] })); }
 }
