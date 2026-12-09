@@ -93,7 +93,7 @@ impl RouterStore {
             tx.execute("UPDATE assistant_actions SET result_json=?2 WHERE id=?1",params![id,checkpoint.to_string()]).map_err(db_error)?;
         }
         super::member_auto_continue::validate(&tx,id)?;
-        super::management_zones::validate_reply_route(&tx,id)?;let reply=tx.query_row(&format!("SELECT {COLS} FROM watch_replies WHERE id=?1"),[id],row).map_err(db_error)?;if reply.status!="QUEUED"{return Err("REPLY_ALREADY_ATTEMPTED".into());}let pending:i64=tx.query_row("SELECT COUNT(*) FROM watch_replies WHERE thread_id=?1 AND id!=?2 AND (status IN ('SENDING','UNKNOWN') OR (status='QUEUED' AND NOT ?3 AND rowid<(SELECT rowid FROM watch_replies WHERE id=?2)))",params![reply.thread_id,id,reply.mode=="STEER"&&!reply.thread_id.starts_with(super::claude_manual::PREFIX)],|r|r.get(0)).map_err(db_error)?;if pending>0{return Err("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into());}
+        super::management_zones::validate_reply_route(&tx,id)?;let reply=tx.query_row(&format!("SELECT {COLS} FROM watch_replies WHERE id=?1"),[id],row).map_err(db_error)?;if reply.status!="QUEUED"{return Err("REPLY_ALREADY_ATTEMPTED".into());}let agy_steer=reply.mode=="STEER"&&reply.thread_id.starts_with("antigravity:");let pending:i64=tx.query_row("SELECT COUNT(*) FROM watch_replies WHERE thread_id=?1 AND id!=?2 AND (status='UNKNOWN' OR (status='SENDING' AND NOT ?4) OR (status='QUEUED' AND NOT ?3 AND rowid<(SELECT rowid FROM watch_replies WHERE id=?2)))",params![reply.thread_id,id,reply.mode=="STEER"&&!reply.thread_id.starts_with(super::claude_manual::PREFIX),agy_steer],|r|r.get(0)).map_err(db_error)?;if pending>0{return Err("REPLY_PREVIOUS_PENDING_CHECK_FIRST".into());}
         let current=codex_watch::chat_context(&tx,&reply.thread_id)?;
         if current.cwd!=reply.cwd||current.generation!=reply.generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}
         let busy:i64=tx.query_row("SELECT (SELECT COUNT(*) FROM provider_runs r JOIN endpoints e ON e.id=r.endpoint_id WHERE e.provider='CODEX' AND e.external_id=?1 AND r.status IN ('STARTING','RUNNING','UNKNOWN') AND NOT COALESCE(?2 AND r.status='RUNNING' AND r.external_run_id=?3,0)) + (SELECT COUNT(*) FROM handoffs h JOIN endpoints e ON e.id=h.destination_endpoint_id WHERE e.provider='CODEX' AND e.external_id=?1 AND h.status='SENDING')",params![reply.thread_id,reply.mode=="STEER",reply.expected_turn_id],|r|r.get(0)).map_err(db_error)?;if busy>0{return Err("REPLY_OTHER_WRITER_PENDING".into());}
@@ -221,6 +221,25 @@ fn setup()->(tempfile::TempDir,RouterStore,WatchReply){let d=tempfile::tempdir()
  let(_d,s,mut a)=setup();a.mode="QUEUE".into();s.prepare_watch_reply(&a).unwrap();let mut b=a.clone();b.id=Uuid::new_v4().to_string();s.prepare_watch_reply(&b).unwrap();
  let plan=s.with_connection(|c|{let mut q=c.prepare("EXPLAIN QUERY PLAN SELECT id FROM watch_replies WHERE status='QUEUED' AND mode='QUEUE' AND NOT EXISTS (SELECT 1 FROM watch_replies p WHERE p.thread_id=watch_replies.thread_id AND (p.status IN ('SENDING','UNKNOWN') OR (p.status='QUEUED' AND p.rowid<watch_replies.rowid))) ORDER BY rowid LIMIT 100").map_err(db_error)?;let rows=q.query_map([],|r|r.get::<_,String>(3)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows.join("\n"))}).unwrap();assert!(plan.contains("watch_replies_queued_fifo"),"{plan}");
  assert_eq!(s.queued_watch_replies().unwrap().iter().map(|r|r.id.as_str()).collect::<Vec<_>>(),vec![a.id.as_str()]);s.claim_watch_reply(&a.id).unwrap();s.finish_watch_reply(&a.id,"UNKNOWN",None,Some("fixture")).unwrap();assert!(s.queued_watch_replies().unwrap().is_empty());assert!(s.claim_watch_reply(&b.id).is_err());
+}
+
+#[test]fn agy_steer_claims_behind_sending_and_queued_but_unknown_still_blocks(){
+ let(d,s,_)=setup();let root=d.path().to_string_lossy().to_string();let tid="antigravity:test-steer";
+ s.enable_codex_watch(tid,"AGY",&root,&crate::store::codex_watch::WatchSnapshot{state:"RUNNING".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+ let generation=s.codex_chat_context(tid).unwrap().generation;
+ let mk=|mode:&str,text:&str|WatchReply{id:Uuid::new_v4().to_string(),thread_id:tid.into(),cwd:root.clone(),generation,source_sequence:None,expected_turn_id:None,mode:mode.into(),text:text.into(),options:serde_json::json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+ let send=mk("SEND","running turn");s.prepare_managed_owner_reply(&send).unwrap();s.claim_watch_reply(&send.id).unwrap();
+ let queued=mk("QUEUE","later queued");s.prepare_managed_owner_reply(&queued).unwrap();
+ let steer=mk("STEER","concurrent steer");s.prepare_managed_owner_reply(&steer).unwrap();
+ let claimed=s.claim_watch_reply(&steer.id).unwrap();assert_eq!(claimed.status,"SENDING");
+ s.finish_watch_reply(&steer.id,"SENT",Some("acp-turn"),None).unwrap();
+ let steer2=mk("STEER","second concurrent steer");s.prepare_managed_owner_reply(&steer2).unwrap();
+ assert_eq!(s.claim_watch_reply(&steer2.id).unwrap().status,"SENDING");
+ assert_eq!(s.recover_watch_replies().unwrap(),2);
+ assert_eq!(s.watch_reply(&send.id).unwrap().unwrap().status,"UNKNOWN");
+ assert_eq!(s.watch_reply(&steer2.id).unwrap().unwrap().status,"UNKNOWN");
+ let blocked=mk("STEER","must not pass unknown");
+ assert_eq!(s.prepare_managed_owner_reply(&blocked).unwrap_err(),"REPLY_PREVIOUS_PENDING_CHECK_FIRST");
 }
 
 }

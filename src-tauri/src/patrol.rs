@@ -26,9 +26,12 @@ fn now() -> i64 {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Config {
+    #[serde(default)]
     pub root_thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_zone_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wake_zone_ids: Vec<String>,
     pub zone_ids: Vec<String>,
     #[serde(default = "interval")]
     pub interval_minutes: u32,
@@ -45,8 +48,26 @@ fn quiet() -> u32 {
     10
 }
 impl Config {
+    pub(crate) fn effective_wake_zones(&self) -> Vec<String> {
+        if !self.wake_zone_ids.is_empty() {
+            self.wake_zone_ids.clone()
+        } else if let Some(id) = &self.root_zone_id {
+            vec![id.clone()]
+        } else {
+            Vec::new()
+        }
+    }
     fn validate(&self) -> Result<(), String> {
-        if uuid::Uuid::parse_str(self.root_thread_id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(&self.root_thread_id)).is_err()
+        let wake_zones_valid = self.wake_zone_ids.len() <= 8
+            && self.wake_zone_ids.iter().all(|id| uuid::Uuid::parse_str(id).is_ok() && self.zone_ids.contains(id))
+            && self.wake_zone_ids.iter().collect::<HashSet<_>>().len() == self.wake_zone_ids.len();
+        let root_thread_valid = if self.root_thread_id.is_empty() {
+            !self.wake_zone_ids.is_empty() || self.root_zone_id.is_some()
+        } else {
+            uuid::Uuid::parse_str(self.root_thread_id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(&self.root_thread_id)).is_ok()
+        };
+        if !root_thread_valid
+            || !wake_zones_valid
             || self.root_zone_id.as_ref().is_some_and(|id| uuid::Uuid::parse_str(id).is_err() || !self.zone_ids.contains(id))
             || self.zone_ids.is_empty()
             || self.zone_ids.len() > 8
@@ -68,6 +89,8 @@ impl Config {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Wake {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
     at: i64,
     source_turn: Option<String>,
     native_turn: Option<String>,
@@ -85,6 +108,8 @@ struct State {
     last_check_at: i64,
     idle_since: Option<i64>,
     wake: Option<Wake>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extra_wakes: Vec<Wake>,
     hour_wakes: Vec<i64>,
     #[serde(default)]
     blockers:Vec<Blocker>,
@@ -94,6 +119,24 @@ struct State {
     read_error_streak:u32,
     #[serde(default)]
     error_episode:Option<i64>,
+}
+impl State {
+    fn has_wake(&self) -> bool {
+        self.wake.is_some() || !self.extra_wakes.is_empty()
+    }
+    fn all_wakes(&self) -> impl Iterator<Item = &Wake> {
+        self.wake.iter().chain(self.extra_wakes.iter())
+    }
+    fn all_wakes_mut(&mut self) -> impl Iterator<Item = &mut Wake> {
+        self.wake.iter_mut().chain(self.extra_wakes.iter_mut())
+    }
+    fn all_wakes_sent(&self) -> bool {
+        self.all_wakes().all(|w| w.status == "SENT")
+    }
+    fn clear_wakes(&mut self) {
+        self.wake = None;
+        self.extra_wakes.clear();
+    }
 }
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -120,22 +163,41 @@ fn save(core: &RouterCore, rev: i64, d: &Document, audit: Option<Value>) -> Resu
         audit.as_ref(),
     )
 }
-// Resolve an owner-selected seat. An existing wake remains pinned to its original
-// recipient; a handover cannot replay it or clear its uncertain receipt.
-fn resolve(core: &RouterCore, c: &Config, wake: Option<&Wake>) -> Result<Config, String> {
+// Resolve owner-selected seat(s). Existing wakes remain pinned to their original
+// recipients; a handover cannot replay them or clear their uncertain receipts.
+fn resolve(core: &RouterCore, c: &Config, wakes: &[&Wake]) -> Result<(Config, Vec<String>), String> {
     let mut next = c.clone();
-    if let Some(zone_id) = &c.root_zone_id {
+    let wake_zones = c.effective_wake_zones();
+    let mut resolved_threads = Vec::new();
+    if !wake_zones.is_empty() {
         let view = core.store.management_zones()?;
-        let z = view["zones"].as_array().and_then(|rows| rows.iter().find(|z| z["id"] == *zone_id)).ok_or("PATROL_ZONE_NOT_FOUND")?;
-        let manager = &z["manager"];
-        if manager["provider"] != "CODEX" && manager["provider"] != "ANTIGRAVITY" { return Err("PATROL_CODEX_MANAGER_REQUIRED".into()); }
-        next.root_thread_id = manager["threadId"].as_str().ok_or("PATROL_MANAGER_UNAVAILABLE")?.into();
-        if next.root_thread_id != c.root_thread_id && wake.is_some() {
-            return Err("PATROL_HANDOVER_EXISTING_WAKE".into());
+        let zones = view["zones"].as_array().ok_or("PATROL_ZONES_UNAVAILABLE")?;
+        for zone_id in &wake_zones {
+            let z = zones.iter().find(|z| z["id"] == *zone_id).ok_or("PATROL_ZONE_NOT_FOUND")?;
+            let manager = &z["manager"];
+            if manager["provider"] != "CODEX" && manager["provider"] != "ANTIGRAVITY" {
+                return Err("PATROL_CODEX_MANAGER_REQUIRED".into());
+            }
+            let tid = manager["threadId"].as_str().ok_or("PATROL_MANAGER_UNAVAILABLE")?.to_string();
+            if !resolved_threads.contains(&tid) {
+                resolved_threads.push(tid);
+            }
         }
+        next.root_zone_id = wake_zones.first().cloned();
+        next.root_thread_id = resolved_threads.first().cloned().ok_or("PATROL_MANAGER_UNAVAILABLE")?;
+        if !wakes.is_empty() {
+            let previous_targets: Vec<&str> = wakes.iter().map(|w| w.thread_id.as_deref().unwrap_or(&c.root_thread_id)).collect();
+            if previous_targets.iter().any(|t| !resolved_threads.iter().any(|r| r == t))
+                || (c.wake_zone_ids.is_empty() && next.root_thread_id != c.root_thread_id)
+            {
+                return Err("PATROL_HANDOVER_EXISTING_WAKE".into());
+            }
+        }
+        topology(&view, &next)?;
+    } else if !next.root_thread_id.is_empty() {
+        resolved_threads.push(next.root_thread_id.clone());
     }
-    if c.root_zone_id.is_some() { topology(&core.store.management_zones()?, &next)?; }
-    Ok(next)
+    Ok((next, resolved_threads))
 }
 pub(crate) fn status(core: &RouterCore) -> Result<Value, String> {
     let (r, d) = load(core)?;
@@ -144,15 +206,19 @@ pub(crate) fn status(core: &RouterCore) -> Result<Value, String> {
     let mut all_blockers=serde_json::to_value(&d.state.blockers).map_err(|_|"PATROL_STATE_INVALID")?.as_array().cloned().unwrap_or_default();
     for q in &undelivered { all_blockers.push(json!({"threadId":q["threadId"],"label":q["threadLabel"],"kind":"UNDELIVERED_QUESTION","identity":q["requestId"],"summary":q["summary"],"noticeId":q["noticeId"],"receiverId":q["receiverId"]})); }
 
-    let resolved = d.config.as_ref().map(|c| {let c=resolve(core,c,d.state.wake.as_ref())?;topology(&core.store.management_zones()?,&c)?;Ok::<_,String>(c)}).transpose();
+    let wakes: Vec<&Wake> = d.state.all_wakes().collect();
+    let resolved = d.config.as_ref().map(|c| {let (c, roots)=resolve(core,c,&wakes)?;topology(&core.store.management_zones()?,&c)?;Ok::<_,String>((c, roots))}).transpose();
     let reason = resolved.as_ref().err().cloned();
-    let root = resolved.ok().flatten().map(|c| c.root_thread_id);
+    let (root, roots) = match resolved.ok().flatten() {
+        Some((c, roots)) => (Some(c.root_thread_id), roots),
+        None => (None, Vec::new()),
+    };
     let mut next = d.config.as_ref().filter(|_| d.enabled).map(|c| if d.state.last_check_at == 0 { now() } else { d.state.last_check_at + i64::from(c.interval_minutes)*MINUTE });
     if d.enabled { for since in d.state.blocked_since.values() {let due=*since+d.config.as_ref().map(|c|i64::from(c.blocked_alert_minutes)*MINUTE).unwrap_or(30*MINUTE);if due>d.state.last_check_at{next=Some(next.unwrap_or(i64::MAX).min(due));}} }
-    if d.enabled { if let Some(w)=d.state.wake.as_ref().filter(|w|!w.followup_checked) {next=Some(next.unwrap_or(i64::MAX).min(w.at+30*MINUTE));} }
+    if d.enabled { if let Some(w)=d.state.all_wakes().find(|w|!w.followup_checked) {next=Some(next.unwrap_or(i64::MAX).min(w.at+30*MINUTE));} }
     Ok(json!({"revision":r,"enabled":d.enabled,"config":d.config,"state":d.state,"lastChange":d.last_change,
         "actualState":if !d.enabled {"OFF"} else if reason.is_some() {"PAUSED"} else {"ON"},
-        "pauseReason":reason,"resolvedRootThreadId":root,"nextCheckAt":next,
+        "pauseReason":reason,"resolvedRootThreadId":root,"resolvedRootThreadIds":roots,"nextCheckAt":next,
         "undeliveredQuestions":undelivered,"blockers":all_blockers,"wakeInstruction":MESSAGE,"hourlyWakeLimit":2,"followupMinutes":30,"scheduler":"HOST_LOCAL_ONLY","claudeApiCalls":false,"claudeMessages":false,"recentChecks":checks,"alerts":crate::production_monitor::patrol_escalations(core)?}))
 }
 #[derive(Clone,Serialize,Deserialize,PartialEq,Eq)]
@@ -173,9 +239,9 @@ pub(crate) fn change(core:&RouterCore, input:OwnerChange)->Result<Value,String>{
 fn apply_config(core:&RouterCore,d:&mut Document,config:Option<Config>,enabled:bool)->Result<(),String>{
     if let Some(c)=config {
         c.validate()?;
-        let c=resolve(core,&c,None)?;
+        let (c, _)=resolve(core,&c,&[])?;
         topology(&core.store.management_zones()?,&c)?;
-        if d.config.as_ref()!=Some(&c) && d.state.wake.is_some(){return Err("PATROL_EXISTING_WAKE_REQUIRES_ORIGINAL_CONFIG".into())}
+        if d.config.as_ref()!=Some(&c) && d.state.has_wake(){return Err("PATROL_EXISTING_WAKE_REQUIRES_ORIGINAL_CONFIG".into())}
         if d.config.as_ref()!=Some(&c) {d.state.idle_since=None;}
         d.config=Some(c);
     }
@@ -224,6 +290,13 @@ fn topology(view: &Value, c: &Config) -> Result<Value, String> {
     Ok(json!(rows))
 }
 #[derive(Clone, Default)]
+struct RootTarget {
+    thread_id: String,
+    turn: Option<String>,
+    generation: i64,
+    first_line: String,
+}
+#[derive(Clone, Default)]
 struct Observation {
     running: Vec<String>,
     pending: bool,
@@ -231,6 +304,7 @@ struct Observation {
     root_turn: Option<String>,
     root_generation: i64,
     root_first_line: String,
+    roots: Vec<RootTarget>,
     summary: Value,
     shape: String,
     blockers:Vec<Blocker>,
@@ -238,6 +312,8 @@ struct Observation {
 fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
     let view = core.store.management_zones()?;
     let shape = topology(&view, c)?;
+    let (_, resolved_roots) = resolve(core, c, &[])?;
+    let root_set: HashSet<String> = resolved_roots.iter().cloned().collect();
     // A fresh positive busy observation is enough to do nothing. Avoid native
     // transcript/RPC reads while production lines are actively using the backend.
     let mut busy = Observation::default();
@@ -297,6 +373,7 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
         }
     }
     let mut o = Observation::default();
+    let mut root_map: BTreeMap<String, RootTarget> = BTreeMap::new();
     let mut summary = Vec::new();
     for (id, row) in &threads {
         let cwd = row["cwd"].as_str().ok_or("PATROL_MEMBER_UNAVAILABLE")?;
@@ -360,9 +437,8 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
             {
                 state = "RESULT_READY".into();
             }
-            if id == &c.root_thread_id {
-                o.root_turn = turn.clone();
-                o.root_generation = v["watch"]["generation"]
+            if root_set.contains(id) {
+                let generation = v["watch"]["generation"]
                     .as_i64()
                     .ok_or("PATROL_ROOT_UNAVAILABLE")?;
                 let text = v["watch"]["snapshot"]["text"]
@@ -380,10 +456,21 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
                             .and_then(|m| m["text"].as_str())
                     })
                     .unwrap_or("");
-                o.root_first_line = text.lines().next().unwrap_or("").to_string();
-                if o.root_first_line.len() > 4096 {
+                let first_line = text.lines().next().unwrap_or("").to_string();
+                if first_line.len() > 4096 {
                     return Err("PATROL_STOP_LINE_TOO_LARGE".into());
                 }
+                if id == &c.root_thread_id {
+                    o.root_turn = turn.clone();
+                    o.root_generation = generation;
+                    o.root_first_line = first_line.clone();
+                }
+                root_map.insert(id.clone(), RootTarget {
+                    thread_id: id.clone(),
+                    turn: turn.clone(),
+                    generation,
+                    first_line,
+                });
             }
             (
                 state,
@@ -418,6 +505,7 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
     }
     let mut blocker_keys=HashSet::new();o.blockers.retain(|b|blocker_keys.insert(b.key()));
     o.pending=!o.blockers.is_empty();
+    o.roots = resolved_roots.iter().filter_map(|id| root_map.get(id).cloned()).collect();
     o.shape = fingerprint(&shape);
     o.summary = json!({"zones":shape.as_array().unwrap().iter().map(|z|{let mut counts:BTreeMap<String,usize>=BTreeMap::new();for row in z["conversations"].as_array().unwrap(){if let Some(entry)=summary.iter().find(|s|s["threadId"]==row["threadId"]){*counts.entry(entry["state"].as_str().unwrap_or("UNKNOWN").into()).or_default()+=1;}}json!({"id":z["id"],"states":counts})}).collect::<Vec<_>>(),"pending":o.pending});
     Ok(o)
@@ -504,17 +592,17 @@ fn evaluate(
         return Ok(());
     }
     let original = d.config.clone().ok_or("PATROL_CONFIG_REQUIRED")?;
-    let c = match resolve(core, &original, d.state.wake.as_ref()) {
-        Ok(c)=>c,
+    let active_wakes: Vec<&Wake> = d.state.all_wakes().collect();
+    let (c, resolved_roots) = match resolve(core, &original, &active_wakes) {
+        Ok(v)=>v,
         Err(e)=>{ if at-d.state.last_check_at >= i64::from(original.interval_minutes)*MINUTE { d.state.last_check_at=at; save(core,rev,&d,Some(audit(at,None,"暂停",d.state.wake.as_ref().map(|w|w.id.as_str()),Some(&e))))?; } return Ok(()); }
     };
     if c != original { d.config=Some(c.clone()); d.state.idle_since=None; }
 
     let followup = d
         .state
-        .wake
-        .as_ref()
-        .is_some_and(|w| !w.followup_checked && at - w.at >= 30 * MINUTE);
+        .all_wakes()
+        .any(|w| !w.followup_checked && at - w.at >= 30 * MINUTE);
     let blocked_due=d.state.blocked_since.values().any(|since|{let due=*since+i64::from(c.blocked_alert_minutes)*MINUTE;at>=due&&d.state.last_check_at<due});
     if !followup && !blocked_due
         && d.state.last_check_at > 0
@@ -523,8 +611,8 @@ fn evaluate(
         return Ok(());
     }
     d.state.last_check_at = at;
-    if let Some(w) = d.state.wake.as_mut() {
-        if followup {
+    for w in d.state.all_wakes_mut() {
+        if followup && at - w.at >= 30 * MINUTE {
             w.followup_checked = true;
         }
         if matches!(
@@ -560,64 +648,68 @@ fn evaluate(
     };
     d.state.read_error_streak=0;d.state.error_episode=None;
     d.state.blockers=o.blockers.clone();
-    let own_root_running = d
-        .state
-        .wake
-        .as_ref()
-        .is_some_and(|w| w.native_turn == o.root_turn || w.status != "SENT");
+    let root_targets: Vec<RootTarget> = if !o.roots.is_empty() {
+        o.roots.clone()
+    } else {
+        vec![RootTarget {
+            thread_id: c.root_thread_id.clone(),
+            turn: o.root_turn.clone(),
+            generation: o.root_generation,
+            first_line: o.root_first_line.clone(),
+        }]
+    };
+    let root_id_set: HashSet<&str> = resolved_roots.iter().map(String::as_str).chain(std::iter::once(c.root_thread_id.as_str())).collect();
+    let own_root_running = d.state.all_wakes().any(|w| {
+        let tid = w.thread_id.as_deref().unwrap_or(&c.root_thread_id);
+        let obs_turn = root_targets.iter().find(|r| r.thread_id == tid).map(|r| &r.turn);
+        w.status != "SENT" || obs_turn.is_some_and(|t| w.native_turn == *t)
+    });
     if !o.running.is_empty() {
-        if (o.running.iter().any(|id| id != &c.root_thread_id) || !own_root_running)
-            && d.state.wake.as_ref().is_none_or(|w| w.status == "SENT") {
+        if (o.running.iter().any(|id| !root_id_set.contains(id.as_str())) || !own_root_running)
+            && d.state.all_wakes_sent() {
             d.state.idle_since = None;
-            d.state.wake = None;
+            d.state.clear_wakes();
         }
         d.state.blocked_since.clear();
         save(core, rev, &d, Some(audit(at, Some(&o), "不动", None, None)))?;
         return Ok(());
     }
     blockers::record(core,&c,&mut d,at,&o.blockers,notify)?;
-    if stop_line(&o.root_first_line) {
-        let turn = o
-            .root_turn
-            .as_deref()
-            .ok_or("PATROL_ROOT_TURN_UNAVAILABLE")?;
-        let raised = alert(
-            core,
-            &c,
-            at,
-            &format!("stop:{}:{turn}", c.root_thread_id),
-            "STOP_MARKER",
-            Some(turn),
-            &o.root_first_line,
-            notify,
-        )?;
-        save(
-            core,
-            rev,
-            &d,
-            Some(audit(
+    let mut stop_raised = false;
+    let mut eligible_roots = Vec::new();
+    let mut any_stopped = false;
+    let mut any_blocked_root = false;
+    for target in &root_targets {
+        if stop_line(&target.first_line) {
+            any_stopped = true;
+            let turn = target
+                .turn
+                .as_deref()
+                .ok_or("PATROL_ROOT_TURN_UNAVAILABLE")?;
+            if alert(
+                core,
+                &c,
                 at,
-                Some(&o),
-                if raised { "提醒用户" } else { "不动" },
-                None,
-                None,
-            )),
-        )?;
-        return Ok(());
+                &format!("stop:{}:{turn}", target.thread_id),
+                "STOP_MARKER",
+                Some(turn),
+                &target.first_line,
+                notify,
+            )? {
+                stop_raised = true;
+            }
+            continue;
+        }
+        if (o.pending && o.blockers.is_empty()) || o.blockers.iter().any(|b| b.thread_id == target.thread_id) {
+            any_blocked_root = true;
+            continue;
+        }
+        eligible_roots.push(target.clone());
     }
-    if (o.pending&&o.blockers.is_empty()) || o.blockers.iter().any(|b|b.thread_id==c.root_thread_id) {
-        save(
-            core,
-            rev,
-            &d,
-            Some(audit(
-                at,
-                Some(&o),
-                "不动",
-                None,
-                Some("PENDING_REQUEST_OR_RECEIPT"),
-            )),
-        )?;
+    if eligible_roots.is_empty() {
+        let decision = if stop_raised { "提醒用户" } else { "不动" };
+        let err = if any_blocked_root && !any_stopped { Some("PENDING_REQUEST_OR_RECEIPT") } else { None };
+        save(core, rev, &d, Some(audit(at, Some(&o), decision, None, err)))?;
         return Ok(());
     }
     // Terminal native observations and their last activity can already prove
@@ -641,6 +733,7 @@ fn evaluate(
     }
     if let Some(w) = &d.state.wake {
         let mut raised = false;
+        let all_sent = d.state.all_wakes_sent();
         if at - w.at >= 30 * MINUTE {
             raised = alert(
                 core,
@@ -649,7 +742,7 @@ fn evaluate(
                 &format!("stalled:{}", w.id),
                 "STILL_IDLE",
                 o.root_turn.as_deref(),
-                if w.status == "SENT" {
+                if all_sent {
                     "巡检叫醒后仍空着"
                 } else {
                     "巡检投递尚未确认，请核查原回执；不会自动重发"
@@ -681,20 +774,30 @@ fn evaluate(
         )?;
         return Ok(());
     }
-    let id = uuid::Uuid::new_v4().to_string();
-    d.state.wake = Some(Wake {
-        id: id.clone(),
-        at,
-        source_turn: o.root_turn.clone(),
-        native_turn: None,
-        status: "CLAIMED".into(),
-        shape: o.shape.clone(),
-        followup_checked: false,
-        blockers:o.blockers.clone(),
-    });
+    let planned: Vec<(RootTarget, Wake)> = eligible_roots
+        .into_iter()
+        .map(|target| {
+            let id = uuid::Uuid::new_v4().to_string();
+            let wake = Wake {
+                id,
+                thread_id: Some(target.thread_id.clone()),
+                at,
+                source_turn: target.turn.clone(),
+                native_turn: None,
+                status: "CLAIMED".into(),
+                shape: o.shape.clone(),
+                followup_checked: false,
+                blockers: o.blockers.clone(),
+            };
+            (target, wake)
+        })
+        .collect();
+    let primary_id = planned[0].1.id.clone();
+    d.state.wake = Some(planned[0].1.clone());
+    d.state.extra_wakes = planned.iter().skip(1).map(|(_, w)| w.clone()).collect();
     d.state.hour_wakes.push(at);
-    // Commit before the only native write. A crash/missing acknowledgement is
-    // retained for user reconciliation; this worker never retries the intent.
+    // Commit all wake intents before any native write. A crash/missing acknowledgement
+    // is retained per recipient for user reconciliation; this worker never retries.
     rev = save(
         core,
         rev,
@@ -703,45 +806,62 @@ fn evaluate(
             at,
             Some(&o),
             "叫醒",
-            Some(&id),
+            Some(&primary_id),
             Some("INTENT_COMMITTED"),
         )),
     )?;
-    let result = send(&c, &o, &id);
-    let receipt = core.store.watch_reply(&id)?;
-    let w = d.state.wake.as_mut().unwrap();
-    w.status = receipt
-        .as_ref()
-        .map(|r| r.status.clone())
-        .or_else(|| {
+    let mut any_error = false;
+    for (idx, (target, wake)) in planned.iter().enumerate() {
+        let mut target_cfg = c.clone();
+        target_cfg.root_thread_id = target.thread_id.clone();
+        let mut target_obs = o.clone();
+        target_obs.root_turn = target.turn.clone();
+        target_obs.root_generation = target.generation;
+        target_obs.root_first_line = target.first_line.clone();
+        let result = send(&target_cfg, &target_obs, &wake.id);
+        let receipt = core.store.watch_reply(&wake.id)?;
+        let w = if idx == 0 {
+            d.state.wake.as_mut().unwrap()
+        } else {
+            &mut d.state.extra_wakes[idx - 1]
+        };
+        w.status = receipt
+            .as_ref()
+            .map(|r| r.status.clone())
+            .or_else(|| {
+                result
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v["status"].as_str().map(str::to_owned))
+            })
+            .unwrap_or("UNKNOWN".into());
+        w.native_turn = receipt.and_then(|r| r.turn_id).or_else(|| {
             result
                 .as_ref()
                 .ok()
-                .and_then(|v| v["status"].as_str().map(str::to_owned))
-        })
-        .unwrap_or("UNKNOWN".into());
-    w.native_turn = receipt.and_then(|r| r.turn_id).or_else(|| {
-        result
-            .as_ref()
-            .ok()
-            .and_then(|v| v["turnId"].as_str().map(str::to_owned))
-    });
-    let error = result.as_ref().err().map(|_| "PATROL_SEND_NOT_CONFIRMED");
+                .and_then(|v| v["turnId"].as_str().map(str::to_owned))
+        });
+        if result.is_err() {
+            any_error = true;
+        }
+    }
+    let error = any_error.then_some("PATROL_SEND_NOT_CONFIRMED");
     save(
         core,
         rev,
         &d,
-        Some(audit(at, Some(&o), "叫醒", Some(&id), error)),
+        Some(audit(at, Some(&o), "叫醒", Some(&primary_id), error)),
     )?;
     Ok(())
 }
 fn rearm_observed_work(core: &RouterCore, at: i64) -> Result<(), String> {
     let (rev, mut d) = load(core)?;
-    if !d.enabled || (d.state.wake.is_none() && d.state.idle_since.is_none()) {
+    if !d.enabled || (!d.state.has_wake() && d.state.idle_since.is_none()) {
         return Ok(());
     }
-    if d.state.wake.as_ref().is_some_and(|w| w.status != "SENT") { return Ok(()); }
-    let c = resolve(core, d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?, None)?;
+    if !d.state.all_wakes_sent() { return Ok(()); }
+    let (c, resolved_roots) = resolve(core, d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?, &[])?;
+    let root_id_set: HashSet<&str> = resolved_roots.iter().map(String::as_str).chain(std::iter::once(c.root_thread_id.as_str())).collect();
 
     let view = core.store.management_zones()?;
     topology(&view, &c)?;
@@ -760,7 +880,7 @@ fn rearm_observed_work(core: &RouterCore, at: i64) -> Result<(), String> {
                         .map(|m| &m["conversation"]),
                 )
                 .any(|r| {
-                    r["threadId"] != c.root_thread_id
+                    r["threadId"].as_str().is_some_and(|tid| !root_id_set.contains(tid))
                         && r["state"] == "RUNNING"
                         && r["available"] == true
                         && r["checkedAt"].as_i64().is_some_and(|t| at - t <= 30_000)
@@ -768,7 +888,7 @@ fn rearm_observed_work(core: &RouterCore, at: i64) -> Result<(), String> {
         });
     if running {
         d.state.idle_since = None;
-        d.state.wake = None;
+        d.state.clear_wakes();
         save(core, rev, &d, None)?;
     }
     Ok(())
@@ -796,13 +916,14 @@ pub(crate) fn guard(
     s: &crate::host_application::Session,
 ) -> Result<(), String> {
     let (_, d) = load(core)?;
-    let Some(w) = d.state.wake.as_ref().filter(|w| w.id == r.id) else {
+    let Some(w) = d.state.all_wakes().find(|w| w.id == r.id) else {
         return Ok(());
     };
     let c = d.config.as_ref().ok_or("PATROL_CONFIG_REQUIRED")?;
+    let target_thread_id = w.thread_id.as_deref().unwrap_or(&c.root_thread_id);
     if !d.enabled
-        || r.thread_id != c.root_thread_id
-        || r.text != blockers::wake_message(&c.root_thread_id,&w.blockers)
+        || r.thread_id != target_thread_id
+        || r.text != blockers::wake_message(target_thread_id,&w.blockers)
         || r.mode != "SEND"
         || r.expected_turn_id != w.source_turn
         || w.status != "CLAIMED"
@@ -810,24 +931,26 @@ pub(crate) fn guard(
         return Err("PATROL_POLICY_CHANGED_NOT_SENT".into());
     }
     let view = core.store.management_zones()?;
-    let resolved = resolve(core, c, Some(w))?;
+    let active_wakes: Vec<&Wake> = d.state.all_wakes().collect();
+    let (resolved, _) = resolve(core, c, &active_wakes)?;
     let shape = topology(&view, &resolved)?;
     if fingerprint(&shape) != w.shape {
         return Err("PATROL_MEMBERS_CHANGED_NOT_SENT".into());
     }
-    if core.store.patrol_has_unsettled_except(&[c.root_thread_id.clone()], &r.id)?
+    if core.store.patrol_has_unsettled_except(&[target_thread_id.to_string()], &r.id)?
         || s.pending_codex_requests
             .values()
-            .any(|p| !p.responded && p.thread_id==c.root_thread_id)
+            .any(|p| !p.responded && p.thread_id==target_thread_id)
     {
         return Err("PATROL_REQUEST_BECAME_PENDING_NOT_SENT".into());
     }
+    let batch_targets: HashSet<&str> = d.state.all_wakes().map(|item| item.thread_id.as_deref().unwrap_or(&c.root_thread_id)).collect();
     for z in shape.as_array().unwrap() {
         for row in z["conversations"].as_array().unwrap() {
             let id = row["threadId"]
                 .as_str()
                 .ok_or("PATROL_MEMBER_UNAVAILABLE")?;
-            if id != c.root_thread_id {
+            if !batch_targets.contains(id) {
                 if row["provider"] == "CLAUDE_CODE" {
                     let sid = id
                         .strip_prefix("claude_code:")

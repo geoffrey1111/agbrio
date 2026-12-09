@@ -89,6 +89,46 @@ fn decode_reference(source:&str)->String{
 fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaFile,String>{
  read_bytes(&resolve_reference(root,text,source,user_requested)?)
 }
+fn resolve_relative_in_root(root:&Path,text:&str,raw:&Path)->Option<std::path::PathBuf>{
+ if raw.is_absolute()||raw.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::Prefix(_)|std::path::Component::RootDir)){return None;}
+ let mut parts=text.split('`');let _=parts.next();
+ while let Some(seg)=parts.next(){
+  let _=parts.next();
+  let trimmed=seg.trim();
+  if trimmed.is_empty()||trimmed.len()>512{continue;}
+  let dir_raw=Path::new(trimmed);
+  if dir_raw.components().any(|c|matches!(c,std::path::Component::ParentDir)){continue;}
+  let candidate=if dir_raw.is_absolute(){dir_raw.join(raw)}else{root.join(dir_raw).join(raw)};
+  if let Ok(canon)=std::fs::canonicalize(&candidate){if canon.is_file()&&canon.starts_with(root){return Some(canon);}}
+ }
+ const SKIP:&[&str]=&[".git","node_modules","target","library","temp","obj","bin","dist","build",".next",".turbo"];
+ let mut queue=std::collections::VecDeque::from([(root.to_path_buf(),0usize)]);
+ let mut visited=0usize;
+ let mut matches=Vec::new();
+ while let Some((dir,depth))=queue.pop_front(){
+  if depth>5||visited>=2000{break;}
+  let Ok(entries)=std::fs::read_dir(&dir)else{continue;};
+  for entry in entries.flatten(){
+   visited+=1;if visited>2000{break;}
+   let Ok(ft)=entry.file_type()else{continue;};
+   if ft.is_symlink(){continue;}
+   let p=entry.path();
+   if ft.is_dir(){
+    let name=entry.file_name().to_string_lossy().to_ascii_lowercase();
+    if depth<5&&!SKIP.contains(&name.as_str()){queue.push_back((p,depth+1));}
+   }else if ft.is_file()&&p.ends_with(raw){
+    if let Ok(canon)=std::fs::canonicalize(&p){if canon.is_file()&&canon.starts_with(root){matches.push(canon);}}
+   }
+  }
+ }
+ if matches.len()==1{return matches.pop();}
+ if matches.len()>1{
+  let norm_text=text.replace('\\',"/");
+  let hinted:Vec<_>=matches.into_iter().filter(|p|p.parent().and_then(|d|d.strip_prefix(root).ok()).map(|rel|rel.to_string_lossy().replace('\\',"/")).is_some_and(|rel|!rel.is_empty()&&norm_text.contains(&rel))).collect();
+  if hinted.len()==1{return hinted.into_iter().next();}
+ }
+ None
+}
 pub(crate) fn resolve_reference(root:&str,text:&str,source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  let decoded=decode_reference(source);
  if source.len()>4096||(!referenced(text,source)&&!referenced(text,&decoded)){return Err("MEDIA_SOURCE_MISMATCH".into());}
@@ -101,7 +141,7 @@ pub(crate) fn resolve_reference(root:&str,text:&str,source:&str,user_requested:b
  if local.starts_with("\\\\")||local.starts_with("//")||root.starts_with("\\\\")||root.starts_with("//")||(decoded.starts_with("file://")&&!decoded.starts_with("file:///")){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
  let root=std::fs::canonicalize(root).map_err(|_|"MEDIA_ROOT_UNAVAILABLE")?;
  let raw=Path::new(local);
- let path=std::fs::canonicalize(if raw.is_absolute(){raw.to_owned()}else{root.join(raw)}).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
+ let path=std::fs::canonicalize(if raw.is_absolute(){raw.to_owned()}else{root.join(raw)}).or_else(|_|resolve_relative_in_root(&root,text,raw).ok_or(())).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  // A source-declared raster is previewable even when its original cwd differs.
  if (!path.is_file()&&!(path.is_dir()&&user_requested))||(!path.starts_with(&root)&&!user_requested&&!matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"gif"|"webp")){return Err("MEDIA_OUTSIDE_PROJECT".into());}
@@ -318,5 +358,17 @@ mod extended_drive_tests {
   for source in [r"\\?\UNC\remote.invalid\share\x.csv",r"\\.\PhysicalDrive0",r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\x"] {
    assert_eq!(resolve_reference(d.path().to_str().unwrap(),&format!("`{source}`"),source,true).unwrap_err(),"MEDIA_NONLOCAL_REFERENCE");
   }
+ }
+ #[test] fn bare_filename_resolves_within_project_subdir_using_message_hint_or_unique_match(){
+  let d=tempfile::tempdir().unwrap();let sub=d.path().join("a-pawn5009-wolfkin").join("第1轮");std::fs::create_dir_all(&sub).unwrap();
+  let file=sub.join("wolfkin_r1_01.jpg");std::fs::write(&file,&[255u8,216,255,224,0,16]).unwrap();
+  let root=d.path().to_str().unwrap();
+  let msg="第 1 张完整原图（`wolfkin_r1_01.jpg`, 1752×2336）已存至 `a-pawn5009-wolfkin/第1轮/`";
+  assert_eq!(resolve_reference(root,msg,"wolfkin_r1_01.jpg",true).unwrap(),std::fs::canonicalize(&file).unwrap());
+  assert_eq!(resolve_reference(root,"查看 `wolfkin_r1_01.jpg`","wolfkin_r1_01.jpg",true).unwrap(),std::fs::canonicalize(&file).unwrap());
+  let sub2=d.path().join("other");std::fs::create_dir_all(&sub2).unwrap();
+  std::fs::write(sub2.join("wolfkin_r1_01.jpg"),&[255u8,216,255,224,0,16]).unwrap();
+  assert_eq!(resolve_reference(root,"查看 `wolfkin_r1_01.jpg`","wolfkin_r1_01.jpg",true).unwrap_err(),"MEDIA_FILE_UNAVAILABLE");
+  assert_eq!(resolve_reference(root,msg,"wolfkin_r1_01.jpg",true).unwrap(),std::fs::canonicalize(&file).unwrap());
  }
 }

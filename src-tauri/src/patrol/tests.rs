@@ -134,6 +134,7 @@ fn fixture() -> (tempfile::TempDir, RouterCore) {
         config: Some(Config {
             root_zone_id: None,
             root_thread_id: ROOT.into(),
+            wake_zone_ids: Vec::new(),
             zone_ids: vec!["00000000-0000-4000-8000-000000000002".into()],
             interval_minutes: 1,
             quiet_minutes: 1,
@@ -454,15 +455,15 @@ fn selected_seat_follows_codex_and_pauses_without_discarding_old_wake() {
  let watch=router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
  c.store.enable_codex_watch(ROOT,"First manager","D:/patrol-fictional",&watch).unwrap();
  let zone=c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Seat fixture","managerId":ROOT})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
- let cfg=Config{root_thread_id:ROOT.into(),root_zone_id:Some(zone.clone()),zone_ids:vec![zone.clone()],interval_minutes:30,quiet_minutes:10,blocked_alert_minutes:30};
+ let cfg=Config{root_thread_id:ROOT.into(),root_zone_id:Some(zone.clone()),wake_zone_ids:Vec::new(),zone_ids:vec![zone.clone()],interval_minutes:30,quiet_minutes:10,blocked_alert_minutes:30};
  let (_,mut doc)=load(&c).unwrap();doc.state.wake=None;doc.config=Some(cfg.clone());
  let rev=load(&c).unwrap().0;save(&c,rev,&doc,None).unwrap();
  let new=uuid::Uuid::new_v4().to_string();c.store.enable_codex_watch(&new,"Next manager","D:/patrol-fictional",&watch).unwrap();
  let z=c.store.management_zones().unwrap()["zones"][0].clone();
  c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"APPOINT","zoneId":zone,"revision":z["revision"],"managerId":new})).unwrap()).unwrap();
- assert_eq!(resolve(&c,&cfg,None).unwrap().root_thread_id,new);
+ assert_eq!(resolve(&c,&cfg,&[]).unwrap().0.root_thread_id,new);
  let wake=Wake{id:"original".into(),status:"UNKNOWN".into(),..Default::default()};
- assert_eq!(resolve(&c,&cfg,Some(&wake)).err().unwrap(),"PATROL_HANDOVER_EXISTING_WAKE");
+ assert_eq!(resolve(&c,&cfg,&[&wake]).err().unwrap(),"PATROL_HANDOVER_EXISTING_WAKE");
  let (rev,mut d)=load(&c).unwrap();d.state.wake=Some(wake);save(&c,rev,&d,None).unwrap();
  assert_eq!(status(&c).unwrap()["actualState"],"PAUSED");
  let off=OwnerChange{request_id:uuid::Uuid::new_v4().to_string(),revision:load(&c).unwrap().0,enabled:false,config:None};
@@ -518,4 +519,113 @@ fn undelivered_question_alerts_once_even_when_patrol_is_disabled(){
  blockers::notice_alerts(&c,now(),&notify_done).unwrap();blockers::notice_alerts(&c,now()+1000,&notify_done).unwrap();assert_eq!(done.get(),1);
  assert!(c.store.patrol_history(true).unwrap().iter().any(|v|v.to_string().contains("UNDELIVERED_NOTICE")));
 
+}
+
+#[test]
+fn multi_pm_patrol_wakes_each_configured_zone_manager_independently() {
+    let (t, c) = fixture();
+    let cwd = t.path().to_string_lossy().to_string();
+    let pm_a_native = uuid::Uuid::new_v4().to_string();
+    let pm_b_native = uuid::Uuid::new_v4().to_string();
+    let pm_a = format!("antigravity:{pm_a_native}");
+    let pm_b = format!("antigravity:{pm_b_native}");
+    for (tid, native_id, label) in [(&pm_a, &pm_a_native, "AGY PM"), (&pm_b, &pm_b_native, "AGY Art PM")] {
+        c.store
+            .enable_codex_watch(
+                tid,
+                label,
+                &cwd,
+                &router_core::store::codex_watch::WatchSnapshot {
+                    state: "IDLE".into(),
+                    turn_id: Some("turn-0".into()),
+                    item_id: None,
+                    text: String::new(),
+                },
+            )
+            .unwrap();
+        c.store
+            .register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation {
+                thread_id: tid.clone(),
+                native_id: native_id.clone(),
+                provider: "ANTIGRAVITY".into(),
+                cwd: cwd.clone(),
+                epoch: "fixture".into(),
+                configuration: json!({}),
+            })
+            .unwrap();
+    }
+    let z1 = c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"AGY执行区","managerId":pm_a})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    let z2 = c.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"AGY美术区","managerId":pm_b})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    configure(
+        &c,
+        Some(Config {
+            root_thread_id: String::new(),
+            root_zone_id: None,
+            wake_zone_ids: vec![z1.clone(), z2.clone()],
+            zone_ids: vec![z1.clone(), z2.clone()],
+            interval_minutes: 30,
+            quiet_minutes: 10,
+            blocked_alert_minutes: 30,
+        }),
+        true,
+    )
+    .unwrap();
+    let st = status(&c).unwrap();
+    assert_eq!(st["actualState"], "ON");
+    assert_eq!(st["resolvedRootThreadId"], pm_a);
+    assert_eq!(st["resolvedRootThreadIds"], json!([pm_a, pm_b]));
+
+    let sent_targets = RefCell::new(Vec::<(String, String)>::new());
+    let notices = RefCell::new(Vec::<String>::new());
+    let mut o = idle();
+    o.last_activity = 80 * MINUTE;
+    o.roots = vec![
+        RootTarget { thread_id: pm_a.clone(), turn: Some("turn-a".into()), generation: 1, first_line: String::new() },
+        RootTarget { thread_id: pm_b.clone(), turn: Some("turn-b".into()), generation: 1, first_line: String::new() },
+    ];
+    evaluate(
+        &c,
+        100 * MINUTE,
+        &|_| Ok(o.clone()),
+        &|cfg, _obs, id| {
+            sent_targets.borrow_mut().push((cfg.root_thread_id.clone(), id.to_string()));
+            Ok(json!({"status":"SENT","turnId":"woke-turn"}))
+        },
+        &|_, body, _| { notices.borrow_mut().push(body.to_owned()); Ok(()) },
+    )
+    .unwrap();
+    let targets = sent_targets.borrow();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].0, pm_a);
+    assert_eq!(targets[1].0, pm_b);
+    assert_ne!(targets[0].1, targets[1].1);
+    let (_, doc) = load(&c).unwrap();
+    assert_eq!(doc.state.hour_wakes.len(), 1);
+    assert_eq!(doc.state.wake.as_ref().unwrap().thread_id.as_deref(), Some(pm_a.as_str()));
+    assert_eq!(doc.state.extra_wakes.len(), 1);
+    assert_eq!(doc.state.extra_wakes[0].thread_id.as_deref(), Some(pm_b.as_str()));
+    drop(targets);
+
+    // Clear wakes and verify that if pm_a has a stop marker, pm_a alerts and is skipped while pm_b still wakes.
+    let (rev, mut doc) = load(&c).unwrap();
+    doc.state.clear_wakes();
+    doc.state.idle_since = None;
+    save(&c, rev, &doc, None).unwrap();
+    sent_targets.borrow_mut().clear();
+    let mut o2 = o.clone();
+    o2.roots[0].first_line = "【停：等用户】等定方案".into();
+    evaluate(
+        &c,
+        140 * MINUTE,
+        &|_| Ok(o2.clone()),
+        &|cfg, _obs, id| {
+            sent_targets.borrow_mut().push((cfg.root_thread_id.clone(), id.to_string()));
+            Ok(json!({"status":"SENT","turnId":"woke-b"}))
+        },
+        &|_, body, _| { notices.borrow_mut().push(body.to_owned()); Ok(()) },
+    )
+    .unwrap();
+    assert_eq!(notices.borrow().len(), 1);
+    assert_eq!(sent_targets.borrow().len(), 1);
+    assert_eq!(sent_targets.borrow()[0].0, pm_b);
 }
