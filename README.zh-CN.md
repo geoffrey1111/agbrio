@@ -1,18 +1,20 @@
+<div align="center">
+
+<img src="public/assets/brand/app-192-v1.png" width="76" height="76" alt="Agbrio" />
+
 # Agbrio
 
-按业务建立管理区，一键更换管理对话或转移执行对话；Codex 和 Claude Code 都能担任管理。
+**面向组织化多 Agent 协作的受控路由总线 + 手机监工台**
 
-**电脑上的 Agent 继续工作，你在手机上掌握进展。**
+将本地 **Codex**、**Claude Code**、**Antigravity**、**Pi** 编排为 **管理区（Management Zones）**，通过对话级 MCP 打通网页 AI 指挥本地 Agent，并支持受控状态机与手机端审阅看板。
 
-[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![Build](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml)
-[![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
+[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest) [![Build](https://img.shields.io/github/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml) [![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE) [![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest) [![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
 
-**[Windows 下载](https://github.com/geoffrey1111/agbrio/releases/latest) · [macOS 测试版下载（Apple Silicon）](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)**
+**[在线体验交互沙盒](https://agbrio-sandbox.pages.dev/?lang=zh-CN)** · **[Windows 下载](https://github.com/geoffrey1111/agbrio/releases/latest)** · **[macOS 测试版下载（Apple Silicon）](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)** · **[英文完整版 / Showcase](README.md)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+
+</div>
 
 > Mac 公开测试版：仅 Apple Silicon，未经真机验证。[限制见 Mac Beta 一节](#mac-beta)。
 

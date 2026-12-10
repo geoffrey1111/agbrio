@@ -1,28 +1,70 @@
+<div align="center">
+
+<img src="public/assets/brand/app-192-v1.png" width="84" height="84" alt="Agbrio" />
+
 # Agbrio
 
-**An AI-native multi-agent orchestration bus + mobile supervisor.**
+**Don't just run AI threads. Run an AI organization.**
 
-Group native coding & planning agents into **Management Zones**, bridge **Web AI (Gemini / ChatGPT / Claude)** to local agents via chat-scoped MCP, enforce a **financial-grade handoff state machine**, and approve deliverables from your phone PWA—without abandoning your native clients.
+An AI-native multi-agent orchestration bus + mobile supervisor.<br/>
+Group native **Codex**, **Claude Code**, **Antigravity**, and **Pi** sessions into **Management Zones**, bridge **Web AI (Gemini / ChatGPT / Claude)** to local agents via chat-scoped MCP, enforce an **audited handoff state machine**, and approve deliverables from your phone PWA—without abandoning your native clients.
 
-**Your agents keep working. Stay in control from your phone.**
-
-[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest)
+[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=release&color=black)](https://github.com/geoffrey1111/agbrio/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml)
-[![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
+[![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
 
-**[Try Interactive Web Sandbox](https://agbrio-sandbox.pages.dev) · [Windows download](https://github.com/geoffrey1111/agbrio/releases/latest) · [macOS beta download (Apple Silicon)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync) · [Architecture Deep-Dive (Dev.to)](https://dev.to/agbrio/t3-code-has-90k-stars-why-i-still-built-open-source-agbrio-1jba) · [YouTube C02](https://youtu.be/TSdZeF_QVuE)**
+**[Try Live Interactive Sandbox](https://agbrio-sandbox.pages.dev)** · **[Windows Download](https://github.com/geoffrey1111/agbrio/releases/latest)** · **[macOS Beta (Apple Silicon)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)** · **[Architecture Deep-Dive](https://dev.to/agbrio/t3-code-has-90k-stars-why-i-still-built-open-source-agbrio-1jba)** · **[Walkthrough Video](https://youtu.be/TSdZeF_QVuE)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-> Mac public beta: Apple Silicon only; not yet validated on a real Mac. [Limitations: Mac Beta](#mac-beta).
+</div>
+
+<br/>
+
+<div align="center">
+  <a href="https://agbrio-sandbox.pages.dev">
+    <img src="docs/assets/showcase/showcase-hero.png" width="100%" alt="Agbrio Live Interactive Sandbox" />
+  </a>
+  <br/>
+  <sub><i>Click the preview above to explore the live interactive web sandbox (Desktop & Mobile PWA, 3 industry scenarios, zero install).</i></sub>
+</div>
+
+<br/>
+
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <strong>1. Management Zones (8/8 Map)</strong><br/>
+      <sub>Organize Manager &amp; Executor sessions with noise-filtered upward reporting (<code>ALL</code> / <code>IMPORTANT</code> / <code>OFF</code>).</sub>
+      <br/><br/>
+      <img src="docs/assets/showcase/showcase-constellation.png" alt="Management Zones Constellation Map" />
+    </td>
+    <td width="33%" valign="top">
+      <strong>2. Business Decision Gates</strong><br/>
+      <sub>Escalate only real architecture forks and owner sign-offs instead of low-level tool permissions.</sub>
+      <br/><br/>
+      <img src="docs/assets/showcase/showcase-decision.png" alt="Business Decision Gate" />
+    </td>
+    <td width="33%" valign="top">
+      <strong>3. Phone &amp; Desktop Review Boards</strong><br/>
+      <sub>Publish HTML deliverables &amp; structured sign-off checklists directly to your paired phone PWA.</sub>
+      <br/><br/>
+      <img src="docs/assets/showcase/showcase-board.png" alt="Review Board" />
+    </td>
+  </tr>
+</table>
+
+> **Mac public beta:** Apple Silicon only; not yet validated on a real Mac. See [Mac Beta limits](#mac-beta).
 
 ---
 
 ## How Agbrio Fits In
 
-Unified multi-agent shells (such as T3 Code, Conductor, Paradev, and Claude Squad) make running multiple local coding threads much smoother. Once you scale past **5+ daily agents**—or want **Web AI**, **non-code deliverables**, and **strict handoff verification** in the loop—you need an organization layer on top of your existing clients.
+Unified multi-agent shells (such as **T3 Code**, **Conductor**, **Paradev**, and **Claude Squad**) make running multiple local coding threads much smoother. Once you scale past **5+ daily agents**—or want **Web AI**, **non-code deliverables**, and **strict handoff verification** in the loop—you need an organization layer on top of your existing clients.
 
 **Agbrio complements native coding tools as an auditable AI organization bus:**
 
@@ -40,68 +82,39 @@ Unified multi-agent shells (such as T3 Code, Conductor, Paradev, and Claude Squa
 
 ## 8 Core Architectural Differentiators
 
-1. **Organization-Grade Management Zones** — Group sessions into **Manager** and **Executor** roles with signal filtering (`ALL / IMPORTANT / OFF`), `AutoContinue`, `PATROL`, and `PRODUCTION_MONITOR`. Escalates only real blockers and owner decisions.
-2. **Keep Native Clients + Bridge Web AI → Local MCP** — Keep using native **Codex**, **Claude Code**, **Antigravity**, **Pi**, or **ChatGPT**. Let web AI inspect chat-referenced files/images and dispatch local agents via MCP with zero copy-paste.
-3. **Financial-Grade Handoff State Machine** — Strictly runs `prepare → decision → execute → receipt` with `payloadHash` verification, `UNKNOWN` evidence recovery (never blind-retrying), `WAIT_FOR_IDLE_NEVER_STEER`, and a withdrawable 32-item FIFO queue.
-4. **Business Decision Gates (Beyond `Allow Bash`)** — Separates routine tool permissions from high-stakes `request_decision` gates so your phone only pings when an architectural split or blocker actually needs you.
-5. **Phone Review Boards for Non-Code Deliverables** — Publish HTML specs, rendered images, or deliverable checklists straight to a paired-device **Review Board** in your mobile PWA—no domain or tunnel required—and route annotations straight back to your AI.
-6. **Chat-Scoped Least-Privilege Sandbox** — Remote MCP never exposes a raw shell or arbitrary disk scanning; it reads only files explicitly referenced in public chats/manifests, with built-in **raster image scaling** and **Office OpenXML (DOCX/XLSX/PPTX)** parsing.
-7. **Rust + Tauri + Zero-Install Mobile PWA + Windows First-Class** — Lightweight Rust `router-core`, install-free mobile PWA (hosted relay or self-hosted), and native Windows named-pipe CLI support.
-8. **Auditable Daily Receipt Ledger** — Paginated delivery & action receipts (`agbrio_read_report`) distinguish `APPLIED` from verified native message IDs so multi-agent runs are fully auditable.
-
----
-
-Follow Codex, Claude Code, Antigravity, Pi, and ChatGPT conversations, reply with the next instruction, and get notified when something needs you. Pair planning with execution, or let one managing conversation coordinate several executors.
-
-![Desktop conversation overview](docs/assets/en/conversations-current.png)
-
-## Check progress. Reply from wherever you are.
-
-See running work, pending decisions and child-conversation activity at a glance. Open the original conversation to read results, follow up or answer supported questions—without a remote desktop.
-
-<p align="center"><img src="docs/assets/en/mobile-conversations-current.png" width="300" alt="Phone conversation list and activity"> &nbsp; <img src="docs/assets/en/mobile-reply-current.png" width="300" alt="Reply to the original conversation from your phone"></p>
-
-## Choose conversations. Watch or connect them.
-
-Pick existing conversations on your computer. Watch one to stay up to date, or bind a manager and executor as a Bridge. Select the content, check the destination and approve each handoff.
-
-<p align="center"><img src="docs/assets/en/select-conversation-current.png" width="300" alt="Choose a conversation to watch"> &nbsp; <img src="docs/assets/en/review-current.png" width="300" alt="Review content and recipient before sending"></p>
-
-![Choose a planning conversation and executor](docs/assets/en/binding-current.png)
-
-## Let a managing conversation handle the follow-up.
-
-Delegate progress checks, task messages and result summaries across several Codex conversations. Bring decisions back to you when needed. Your managing conversation can be in Claude Code or Codex.
+1. **Organization-Grade Management Zones** — Group sessions into **Manager** + **Executor** zones with `ALL` / `IMPORTANT` / `OFF` report routing, automatic escalation on blockers, `AutoContinue` chains, and patrol monitoring.
+2. **Non-Invasive Native Mounting + Web AI → Local MCP** — Keep using Codex, Claude Code, Antigravity, and Pi natively while letting Web Gemini / ChatGPT / Claude inspect local progress and dispatch local work via MCP—zero copy-pasting.
+3. **Production Handoff State Machine (`UNKNOWN` Recovery)** — Every cross-agent handoff runs `prepare → review / decision → execute → receipt` with `payloadHash` integrity, `WAIT_FOR_IDLE_NEVER_STEER` protection, a withdrawable 32-item FIFO queue, and evidence-checked `RECOVER_UNKNOWN_CHAT` (never blind-resending).
+4. **Business-Level Decision Gates** — Beyond bash/file permission prompts: block risky handoffs on architectural forks via `request_decision` until the human owner records an explicit answer.
+5. **Phone & Desktop Review Boards** — Publish local HTML deliverables, charts, and review checklists to your paired phone PWA with zero domain/tunnel setup; structured annotations flow straight back to your AI via `agbrio_read_board`.
+6. **Chat-Scoped Read-Only File Sandbox** — Remote MCP exposes zero shell access and zero arbitrary disk scans—only files explicitly referenced in public threads or linked Markdown manifests, with built-in raster image resizing and Office OpenXML (`DOCX`/`XLSX`/`PPTX`) parsing.
+7. **Lightweight Rust + Tauri + Zero-Install PWA + Windows First-Class** — Native Rust core (`crates/router-core`), Windows named-pipe CLI (`control.ps1`), UAC/directory ceiling controls, and QR-paired mobile PWA.
+8. **Auditable Daily Receipt Ledger** — Persistent ledger (`agbrio_read_report`) distinguishing `APPLIED`, native delivery proof (`nativeMessageId`), and completion.
 
 ```mermaid
 flowchart TD
-  U["You · direction and key decisions"] <--> M["Manager · Claude Code / Codex"]
-  M <--> A["Codex · interface"]
-  M <--> B["Codex · API work"]
-  M <--> C["Codex · verification"]
+  U["You · Direction & Key Decisions (Desktop / Phone PWA)"] <--> M["Manager · Antigravity / Claude Code / Codex"]
+  W["Web AI (Gemini / ChatGPT / Claude via MCP)"] --> M
+  M <--> A["Executor · Codex (Code & Tests)"]
+  M <--> B["Executor · Claude Code (Review & QA)"]
+  M <--> C["Executor · Pi / Antigravity (Docs & Ops)"]
 ```
 
-Delegated sends target Codex. You can reply to Claude Code yourself from your phone. You keep control of decisions and delegated scope.
+---
 
 ## Get started
 
-1. Download and open the Windows app. Choose Codex, Claude Code, or both.
-2. Follow the first-run guide to connect your agents, authorize access and pair your phone.
-3. Choose a conversation and follow up from your phone. Skip setup whenever you want, or reopen it from Settings.
+1. Try the **[Live Interactive Web Sandbox](https://agbrio-sandbox.pages.dev)** in your browser first (Desktop & Mobile PWA views).
+2. Download and open the **[Windows app](https://github.com/geoffrey1111/agbrio/releases/latest)** (or **[macOS Apple Silicon beta](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)**). Choose Codex, Claude Code, Antigravity, or Pi.
+3. Follow the first-run guide to connect your agents, authorize access, and pair your phone.
 
 Keep your computer and Agbrio online. Enable notifications on the receiving device.
 
-[Download](https://github.com/geoffrey1111/agbrio/releases/latest) · [Setup guide](docs/START_HERE.md)
+[Try Web Sandbox](https://agbrio-sandbox.pages.dev) · [Download](https://github.com/geoffrey1111/agbrio/releases/latest) · [Setup guide](docs/START_HERE.md)
 
-<details>
-<summary>A few useful extras</summary>
+<sub>Screenshots show the live web sandbox interface with sanitized example data.</sub>
 
-Read linked documents, images and project boards in place. API / MCP is available when you need a custom integration.
-
-</details>
-
-<sub>Screenshots show the current interface with fictional example data.</sub>
-
+---
 
 ## Mac Beta
 

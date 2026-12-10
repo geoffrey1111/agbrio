@@ -1,16 +1,20 @@
+<div align="center">
+
+<img src="public/assets/brand/app-192-v1.png" width="76" height="76" alt="Agbrio" />
+
 # Agbrio
 
-**電腦上的 Agent 繼續工作，你在手機上掌握進展。**
+**面向組織化多 Agent 協作的受控路由總線 + 手機監工台**
 
-[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![Build](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml)
-[![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
+將本機 **Codex**、**Claude Code**、**Antigravity**、**Pi** 編排為 **管理區（Management Zones）**，透過對話級 MCP 打通網頁 AI 指揮本機 Agent，並支援受控狀態機與手機端審閱看板。
 
-**[Windows 下載](https://github.com/geoffrey1111/agbrio/releases/latest) · [macOS 測試版下載（Apple Silicon）](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)**
+[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest) [![Build](https://img.shields.io/github/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml) [![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE) [![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest) [![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
+
+**[線上體驗互動沙盒](https://agbrio-sandbox.pages.dev/?lang=zh-TW)** · **[Windows 下載](https://github.com/geoffrey1111/agbrio/releases/latest)** · **[macOS 測試版下載（Apple Silicon）](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)** · **[英文完整版 / Showcase](README.md)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+
+</div>
 
 > Mac 公開測試版：僅 Apple Silicon，未經實機驗證。[限制請見 Mac Beta 一節](#mac-beta)。
 
