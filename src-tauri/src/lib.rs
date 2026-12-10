@@ -1,15 +1,41 @@
+pub mod storage_layout;
+mod claude_manager_wake;
+#[tauri::command]
+async fn claude_manager_wake_settings(state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{state.store.claude_manager_wake_settings()}
+#[tauri::command]
+async fn claude_manager_wake_save(state:tauri::State<'_,RouterState>,enabled:bool)->Result<serde_json::Value,String>{state.store.set_claude_manager_wake(enabled)}
 mod pi;
 mod platform;
+mod conversation_creation;
+mod claude_creation;
+mod antigravity;
+#[tauri::command]
+async fn owner_conversation_creation(state:tauri::State<'_,RouterState>,host:tauri::State<'_,HostRuntime>,input:conversation_creation::Command)->Result<serde_json::Value,String>{let core=state.inner().clone();let host=host.inner().clone();tauri::async_runtime::spawn_blocking(move||conversation_creation::command_with_host(&core,&host,input)).await.map_err(|_|"CONVERSATION_CREATION_UNCONFIRMED_CHECK_RECEIPT")?}
+#[tauri::command]
+async fn antigravity_permissions(state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||antigravity::permissions(&core)).await.map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?}
+#[tauri::command]
+async fn antigravity_permissions_save(state:tauri::State<'_,RouterState>,mode:String)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||{core.store.set_antigravity_permission_mode(&mode)?;antigravity::permissions(&core)}).await.map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?}
+#[tauri::command]
+async fn antigravity_queued_messages_save(state:tauri::State<'_,RouterState>,mode:String)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||antigravity::set_queued_messages(&core,&mode)).await.map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?}
 mod todo_projection;
 #[cfg(test)]mod completed_empty_turn_tests;
 mod attachment_cache;
 mod local_safety;
 mod codex_notices;
 mod management_zones;
+mod member_auto_continue;
+mod production_monitor;
+mod chain_autosync;
+mod update_safety;
+mod queue_resumption;
 #[tauri::command]
-async fn management_zones_read(state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||management_zones::read(&core)).await.map_err(|_|"MANAGEMENT_READ_UNAVAILABLE")?}
+async fn management_zones_read(state:tauri::State<'_,RouterState>,refresh_titles:Option<bool>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||management_zones::read(&core,refresh_titles.unwrap_or(false))).await.map_err(|_|"MANAGEMENT_READ_UNAVAILABLE")?}
 #[tauri::command]
-async fn management_zones_change(state:tauri::State<'_,RouterState>,input:router_core::store::management_zones::Change)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||core.store.change_management_zone(&input)).await.map_err(|_|"MANAGEMENT_CHANGE_UNCONFIRMED")?}
+async fn management_zones_change(state:tauri::State<'_,RouterState>,input:router_core::store::management_zones::Change)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||management_zones::change(&core,&input)).await.map_err(|_|"MANAGEMENT_CHANGE_UNCONFIRMED")?}
+#[tauri::command]
+async fn patrol_status(state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||patrol::status(&core)).await.map_err(|_|"PATROL_READ_UNAVAILABLE")?}
+#[tauri::command]
+async fn patrol_change(state:tauri::State<'_,RouterState>,input:patrol::OwnerChange)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||patrol::change(&core,input)).await.map_err(|_|"PATROL_CHANGE_UNCONFIRMED")?}
 mod resource_monitor;
 #[tauri::command]
 async fn resource_monitor_read()->Result<serde_json::Value,String>{tauri::async_runtime::spawn_blocking(resource_monitor::read).await.map_err(|_|"RESOURCE_MONITOR_UNAVAILABLE")?}
@@ -26,6 +52,7 @@ async fn app_cache_cleanup(state:tauri::State<'_,RouterState>)->Result<attachmen
 mod app_control;
 mod published_boards;
 mod review_boards;
+mod review_board_status;
 #[tauri::command]
 async fn review_board_desktop_url(id:String)->Result<String,String>{review_boards::desktop_url(id).await}
 #[tauri::command]
@@ -43,7 +70,10 @@ fn published_board_asset(id:String,revision:String,asset_id:String)->Result<publ
 mod local_control;
 mod codex_quota;
 mod claude_quota;
+mod antigravity_quota;
+mod patrol;
 mod claude_transcript;
+mod claude_titles;
 mod claude_task_tree;
 mod claude_owner_requests;
 mod claude_child_contexts;
@@ -77,9 +107,9 @@ async fn character_board_asset(revision:String,asset_id:String,variant:Option<St
     tauri::async_runtime::spawn_blocking(move||character_board::display_asset(&revision,&asset_id,variant.as_deref().unwrap_or("original"))).await.map_err(|_|"BOARD_UNAVAILABLE".to_string())?
 }
 mod artifact;
-mod chatgpt;
-mod chatgpt_direct_writer;
+mod relay_model;
 mod codex;
+pub mod codex_light;
 mod host;
 mod host_application;
 mod mobile_http;
@@ -87,34 +117,34 @@ mod mobile_connection;
 mod hosted_relay;
 mod web_auth;
 mod web_availability;
-#[cfg(windows)]
-mod shared_codex;
-#[cfg(not(windows))]
-#[path = "platform/shared_codex_unsupported.rs"]
-mod shared_codex;
+
 use host::HostRuntime;
 use host_application::*;
-#[cfg(test)]
-mod normal_browser;
-#[cfg(test)]
-mod normal_chrome_extension;
 mod persistence;
-#[cfg(test)]
-mod playwright_chatgpt;
 mod presentation;
 mod push;
 mod runtime_reconciler;
 mod role_bridge;
 mod assistant_mcp;
+mod watch_status;
+mod assistant_files;
+mod conversation_control;
 mod assistant_events;
 mod event_keychain;
 mod assistant_help;
 mod assistant_connection_endpoint;
 mod assistant_operations;
+mod assistant_claude;
 
 #[tauri::command]
 fn assistant_settings(state:tauri::State<'_,RouterState>,host:tauri::State<'_,HostRuntime>)->Result<serde_json::Value,String>{
-    assistant_settings_view(state.inner(),host.mobile_configuration().map(|c|c.allowed_origin))
+    let mut view=assistant_settings_view(state.inner(),host.mobile_configuration().map(|c|c.allowed_origin))?;
+    view["claudeConnectionPolicy"]=state.store.claude_connection_policy()?;
+    Ok(view)
+}
+#[tauri::command]
+fn claude_code_set_connection_days(days:i64,state:State<'_,RouterState>)->Result<(),String>{
+    state.store.set_claude_connection_days(days)
 }
 pub(crate) fn assistant_settings_view(core:&RouterCore,live_origin:Option<String>)->Result<serde_json::Value,String>{
     let bridges=core.store.snapshot()?.workstreams.into_iter().filter(|w|w.trashed_at.is_none()&&w.archived_at.is_none()).filter_map(|w|{
@@ -153,46 +183,19 @@ mod goal_control;
 mod notification_activation;
 
 #[tauri::command]
-async fn codex_watch_chat(thread_id:String,state:State<'_,RouterState>)->Result<watch_chat::ChatState,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||watch_chat::state(&core,&thread_id)).await.map_err(|_|"WATCH_CHAT_FAILED".to_string())?}
+async fn codex_watch_chat(thread_id:String,state:State<'_,RouterState>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||watch_chat::read_value(&core,&thread_id)).await.map_err(|_|"WATCH_CHAT_FAILED".to_string())?}
 #[tauri::command]
 async fn codex_watch_chat_command(input:watch_chat::ChatCommand,state:State<'_,RouterState>)->Result<serde_json::Value,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||watch_chat::command(&core,input)).await.map_err(|_|"WATCH_CHAT_FAILED".to_string())?}
 
 #[tauri::command]
-async fn shared_codex_status()->Result<shared_codex::Status,String>{tauri::async_runtime::spawn_blocking(||Ok(shared_codex::status())).await.map_err(|_|"SHARED_STATUS_UNAVAILABLE".to_string())?}
+async fn codex_connection_status()->Result<codex_light::Status,String>{tauri::async_runtime::spawn_blocking(||Ok(codex_light::status())).await.map_err(|_|"CODEX_CONNECTION_STATUS_UNAVAILABLE".to_string())?}
+/// Desktop only: the owner's confirmation that an old shared backend may be stopped.
 #[tauri::command]
-async fn shared_codex_set_launch_administrator(enabled:bool)->Result<shared_codex::Status,String>{tauri::async_runtime::spawn_blocking(move||shared_codex::set_launch_administrator(enabled)).await.map_err(|_|"SHARED_LAUNCH_PREFERENCES_UNAVAILABLE".to_string())?}
-#[tauri::command]
-async fn shared_codex_setup(app:AppHandle,state:State<'_,RouterState>)->Result<shared_codex::Status,String>{
-    let core=state.inner().clone();let sink=Arc::new(TauriEventSink(app));
-    tauri::async_runtime::spawn_blocking(move||{
-        let mut session=core.session.lock().map_err(|_|"SHARED_ROUTER_BUSY")?;
-        if session.connecting||session.codex_adapter_borrowed||session.adapter.as_ref().is_some_and(|a|a.has_owned_turns()) {return Err("SHARED_ROUTER_BUSY".into());}
-        let status=shared_codex::setup()?;
-        if status.enabled && session.adapter.as_ref().is_some_and(|a|!a.is_shared()) {
-            if let Some(mut adapter)=session.adapter.take(){adapter.shutdown();}
-            session.ready_threads.clear();session.codex_observer_epoch=session.codex_observer_epoch.wrapping_add(1);
-        }
-        drop(session);if status.enabled {connect_codex_for_resident_host(sink,&core);}Ok(status)
-    }).await.map_err(|_|"SHARED_SETUP_UNAVAILABLE".to_string())?
-}
-#[tauri::command]
-async fn shared_codex_launch(app:AppHandle,state:State<'_,RouterState>)->Result<shared_codex::Status,String>{
-    shared_codex_change(app,state,true).await
-}
-#[tauri::command]
-async fn shared_codex_disable(app:AppHandle,state:State<'_,RouterState>)->Result<shared_codex::Status,String>{
-    shared_codex_change(app,state,false).await
-}
-async fn shared_codex_change(app:AppHandle,state:State<'_,RouterState>,launch:bool)->Result<shared_codex::Status,String>{
-    let core=state.inner().clone();let sink=Arc::new(TauriEventSink(app));
-    tauri::async_runtime::spawn_blocking(move||{
-        let mut session=core.session.lock().map_err(|_|"SHARED_ROUTER_BUSY")?;
-        if session.connecting||session.codex_adapter_borrowed||session.adapter.as_ref().is_some_and(|a|a.has_owned_turns()){return Err("SHARED_ROUTER_BUSY".into());}
-        let status=if launch{shared_codex::launch()?}else{shared_codex::disable()?};
-        if let Some(mut adapter)=session.adapter.take(){adapter.shutdown();}
-        session.ready_threads.clear();session.codex_observer_epoch=session.codex_observer_epoch.wrapping_add(1);
-        drop(session);connect_codex_for_resident_host(sink,&core);Ok(status)
-    }).await.map_err(|_|"SHARED_SETUP_UNAVAILABLE".to_string())?
+async fn codex_retire_shared()->Result<(),String>{
+ #[cfg(windows)]
+ return tauri::async_runtime::spawn_blocking(codex_light::retirement::confirm_stop).await.map_err(|_|"SHARED_RETIREMENT_BUSY".to_owned())?;
+ #[cfg(not(windows))]
+ Err("CODEX_LIGHT_UNSUPPORTED_PLATFORM".into())
 }
 #[tauri::command]
 fn web_availability_status(host:State<'_,HostRuntime>)->web_availability::Status{host.web.status()}
@@ -204,6 +207,8 @@ fn web_availability_setup(app:tauri::AppHandle)->Result<(),String>{web_availabil
 fn mobile_connection_view(host:State<'_,HostRuntime>)->Result<mobile_connection::ConnectionView,String>{mobile_connection::view(host.inner())}
 #[tauri::command]
 fn hosted_connection_status(host:State<'_,HostRuntime>)->hosted_relay::Status{hosted_relay::status(host.inner())}
+#[tauri::command]
+async fn hosted_connection_connect(core:State<'_,RouterCore>,host:State<'_,HostRuntime>)->Result<hosted_relay::Status,String>{let core=core.inner().clone();let host=host.inner().clone();tauri::async_runtime::spawn_blocking(move||hosted_relay::connect(&core,&host)).await.map_err(|_|"HOSTED_CONNECTION_FAILED".to_string())?}
 #[tauri::command]
 async fn hosted_connection_redeem(input:hosted_relay::RedeemInput,core:State<'_,RouterCore>,host:State<'_,HostRuntime>)->Result<hosted_relay::Status,String>{let core=core.inner().clone();let host=host.inner().clone();tauri::async_runtime::spawn_blocking(move||hosted_relay::redeem(&core,&host,input)).await.map_err(|_|"HOSTED_ACTIVATION_FAILED".to_string())?}
 #[tauri::command]
@@ -241,7 +246,7 @@ fn claude_watch_chat_command(input:watch_chat::ChatCommand,state:State<'_,Router
 #[tauri::command]
 fn codex_watch_candidates(state:State<'_,RouterState>)->Result<ExistingCodexThreadCatalog,String>{codex_watch::candidates(state.inner())}
 #[tauri::command]
-fn codex_watch_list(state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{crate::todo_projection::watches(&state)}
+async fn codex_watch_list(state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||crate::todo_projection::watches(&core)).await.map_err(|_|"WATCH_LIST_READ_UNAVAILABLE")?}
 #[tauri::command]
 fn codex_watch_mark_thread_read(thread_id:String,up_to_sequence:Option<i64>,state:State<'_,RouterState>)->Result<serde_json::Value,String>{state.store.todo_mark_thread_read(&thread_id,up_to_sequence)}
 #[tauri::command]
@@ -253,7 +258,22 @@ fn codex_watch_show(thread_id:String,state:State<'_,RouterState>)->Result<serde_
 #[tauri::command]
 fn codex_watch_pause(thread_id:String,state:State<'_,RouterState>)->Result<(),String>{state.store.pause_codex_watch(&thread_id)}
 #[tauri::command]
-fn codex_watch_remove(kind:String,id:String,removed:bool,state:State<'_,RouterState>)->Result<(),String>{state.store.set_watch_item_removed(&kind,&id,removed)}
+fn codex_watch_remove(kind:String,id:String,removed:bool,state:State<'_,RouterState>)->Result<(),String>{
+    state.store.set_watch_item_removed(&kind,&id,removed)?;
+    if kind=="WATCH"&&removed&&id.starts_with(antigravity::PREFIX){
+        let core=state.inner().clone();
+        let _=std::thread::Builder::new().name("agy-archive-unload".into()).spawn(move||{let _=antigravity::unload_session(&core,&id);});
+    }
+    Ok(())
+}
+#[tauri::command]
+fn codex_watch_archived(state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{state.store.archived_codex_watches()}
+#[tauri::command]
+async fn antigravity_unload_idle(idle_minutes:Option<u64>,state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{
+    let core=state.inner().clone();
+    let ms=(idle_minutes.unwrap_or(0) as i64).saturating_mul(60_000);
+    tauri::async_runtime::spawn_blocking(move||antigravity::unload_idle_sessions(&core,ms)).await.map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+}
 #[tauri::command]
 fn codex_watch_mark_seen(sequence:i64,state:State<'_,RouterState>)->Result<(),String>{state.store.mark_codex_watch_event_seen(sequence)}
 #[tauri::command]
@@ -266,17 +286,15 @@ fn codex_watch_event(sequence:i64,state:State<'_,RouterState>)->Result<router_co
 fn codex_notifications_web_url()->Option<String>{crate::mobile_http::configured_mobile_allowed_origin().and_then(|s|{let mut u=url::Url::parse(&s).ok()?;if u.scheme()!="https"||u.host_str().is_none()||!u.username().is_empty()||u.password().is_some(){return None;}u.set_path("/mobile/notifications");u.set_query(None);u.set_fragment(None);Some(u.to_string())})}
 
 use artifact::detector::{detect, AttachmentCandidate};
-use chatgpt::direct::CompletedChatGptResponse;
-use chatgpt::model::{
-    ConversationHistory, ConversationHistoryDiagnostics, ConversationHistoryMessage,
-};
+#[cfg(test)]
 use codex::adapter::CodexAdapter;
 use persistence::{
-    DashboardProjection, Endpoint, ExternalProjectLink, Project, Provider, RouterStore,
+    DashboardProjection, Endpoint, ExternalProjectLink, Project, RouterStore,
     WorkspaceSnapshot, Workstream,
 };
 use presentation::TauriEventSink;
 use serde::Serialize;
+#[cfg(test)]
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -286,6 +304,10 @@ use tauri::{AppHandle, Manager, State, WebviewWindow, WindowEvent};
 
 #[tauri::command]
 fn read_message_media(input:message_media::MediaInput,state:State<'_,RouterState>)->Result<message_media::MediaFile,String>{message_media::read(state.inner(),input)}
+#[tauri::command]
+fn inspect_message_file(app:AppHandle,input:message_media::MediaInput,state:State<'_,RouterState>)->Result<serde_json::Value,String>{message_media::inspect_desktop(state.inner(),&input,|path|app.asset_protocol_scope().allow_file(path).map_err(|_|"MEDIA_FILE_SCOPE_UNAVAILABLE".into()))}
+#[tauri::command]
+fn open_message_directory(input:message_media::MediaInput,containing:bool,state:State<'_,RouterState>)->Result<(),String>{message_media::open_directory(state.inner(),&input,containing)}
 #[tauri::command]
 async fn bridge_directory_activity(workstream_ids:Vec<String>,state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{
  let core=state.inner().clone();tauri::async_runtime::spawn_blocking(move||todo_projection::bridge_activity(&core,&workstream_ids)).await.map_err(|_|"BRIDGE_ACTIVITY_UNAVAILABLE".to_string())?
@@ -342,7 +364,7 @@ fn approve_role_handoff(handoff_id:String,expected_hash:String,state:State<'_,Ro
 #[tauri::command]
 fn role_bridge_attachments(workstream_id:String,role:String,observation_id:String,state:State<'_,RouterState>)->Result<Vec<role_bridge::AttachmentOption>,String>{role_bridge::attachments(state.inner(),&workstream_id,&role,&observation_id)}
 #[tauri::command]
-fn role_bridge_blocks(workstream_id:String,role:String,observation_id:String,state:State<'_,RouterState>)->Result<Vec<chatgpt::model::RelayTextBlock>,String>{role_bridge::blocks(state.inner(),&workstream_id,&role,&observation_id)}
+fn role_bridge_blocks(workstream_id:String,role:String,observation_id:String,state:State<'_,RouterState>)->Result<Vec<crate::relay_model::RelayTextBlock>,String>{role_bridge::blocks(state.inner(),&workstream_id,&role,&observation_id)}
 #[tauri::command]
 fn edit_role_handoff(handoff_id:String,expected_hash:String,text:String,state:State<'_,RouterState>)->Result<persistence::HandoffHistoryItem,String>{state.store.edit_role_handoff(&handoff_id,&expected_hash,&text)}
 #[tauri::command]
@@ -715,66 +737,11 @@ fn bind_workspace_endpoint(
     )
 }
 
-/// Validates the exact user-supplied ChatGPT URL through the native provider surface
-/// but deliberately persists nothing. The candidate is scoped to one
-/// Workstream and one reviewed binding revision for this Router session.
-// Native UI-window creation must run off the Windows IPC/UI thread.
-#[tauri::command(async)]
-fn prepare_explicit_chatgpt_endpoint_binding(
-    workstream_id: String,
-    input: String,
-    state: State<'_, RouterState>,
-) -> Result<ExplicitChatGptBindingCandidate, String> {
-    state.prepare_explicit_chatgpt_endpoint_binding(&workstream_id, &input)
-}
 
-/// Creates a session-only candidate from an exact URL the owner has already
-/// checked in the Windows default browser. It deliberately performs no
-/// browser/provider operation and cannot change an Endpoint by itself.
-#[tauri::command]
-fn prepare_owner_confirmed_chatgpt_endpoint_binding(
-    workstream_id: String,
-    input: String,
-    state: State<'_, RouterState>,
-) -> Result<ExplicitChatGptBindingCandidate, String> {
-    state.prepare_owner_confirmed_chatgpt_endpoint_binding(&workstream_id, &input)
-}
 
-/// Performs the only Endpoint write for an explicit ChatGPT binding. The
-/// existing revision-checked atomic transaction preserves lineage and rejects
-/// stale review before any ACTIVE Endpoint changes.
-/// Prepare the exact provider-native browser selection; confirmation is still separate.
-#[tauri::command(async)]
-fn prepare_current_chatgpt_endpoint_binding(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-) -> Result<ExplicitChatGptBindingCandidate, String> {
-    host_application::service_prepare_current_chatgpt_endpoint_binding(workstream_id, state.inner())
-}
 
-/// Only the owner-facing explicit login/security completion action calls this.
-#[tauri::command(async)]
-fn confirm_chatgpt_authentication_completed(state: State<'_, RouterState>) -> Result<(), String> {
-    state.chatgpt.owner_confirmed_authentication()?;
-    Ok(())
-}
 
-#[tauri::command]
-fn confirm_explicit_chatgpt_endpoint_binding(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-) -> Result<Endpoint, String> {
-    state.confirm_explicit_chatgpt_endpoint_binding(&workstream_id)
-}
 
-#[tauri::command]
-fn confirm_explicit_chatgpt_codex_pairing(
-    workstream_id: String,
-    codex: EndpointPairingSideInput,
-    state: State<'_, RouterState>,
-) -> Result<persistence::EndpointPairingResult, String> {
-    state.confirm_explicit_chatgpt_codex_pairing(&workstream_id, codex)
-}
 
 #[tauri::command]
 fn begin_codex_rollover(
@@ -815,6 +782,16 @@ fn cancel_rollover(workstream_id: String, state: State<'_, RouterState>) -> Resu
 }
 
 #[tauri::command]
+async fn antigravity_quota_read() -> Result<codex_quota::Quota,String> {
+ tauri::async_runtime::spawn_blocking(antigravity_quota::read).await.map_err(|_|"QUOTA_UNAVAILABLE".to_string())
+}
+
+#[tauri::command]
+async fn antigravity_quota_refresh() -> Result<codex_quota::Quota,String> {
+ tauri::async_runtime::spawn_blocking(antigravity_quota::refresh).await.map_err(|_|"QUOTA_UNAVAILABLE".to_string())
+}
+
+#[tauri::command]
 async fn claude_quota_read() -> Result<codex_quota::Quota,String> {
  tauri::async_runtime::spawn_blocking(claude_quota::read).await.map_err(|_|"QUOTA_UNAVAILABLE".to_string())
 }
@@ -835,11 +812,8 @@ fn codex_status(state: State<'_, RouterState>) -> Result<BackendStatus, String> 
 
 /// Local Host facts only; external login and provider connectivity are separate.
 #[tauri::command]
-fn host_environment_status(
-    host: State<'_, HostRuntime>,
-    state: State<'_, RouterState>,
-) -> HostEnvironmentStatus {
-    host.environment_status(&state)
+fn host_environment_status(host: State<'_, HostRuntime>) -> HostEnvironmentStatus {
+    host.environment_status()
 }
 
 #[tauri::command]
@@ -1084,120 +1058,19 @@ fn mark_reply_observation_handled(
     state.acknowledge_mobile_reply_observation(&workstream_id, &observation_id, true)
 }
 
-#[tauri::command]
-fn prepare_chatgpt_to_codex_handoff(
-    workstream_id: String,
-    response_id: String,
-    initial_message: Option<String>,
-    attachment_filenames: Option<Vec<String>>,
-    state: State<'_, RouterState>,
-) -> Result<MobileHandoffReview, String> {
-    host_application::service_prepare_chatgpt_to_codex_handoff(
-        workstream_id,
-        response_id,
-        initial_message,
-        attachment_filenames,
-        state.inner(),
-    )
-}
 
-#[tauri::command]
-fn select_chatgpt_to_codex_handoff_attachments(
-    action_id: String,
-    revision: u64,
-    attachment_filenames: Vec<String>,
-    state: State<'_, RouterState>,
-) -> Result<MobileHandoffReview, String> {
-    host_application::service_select_chatgpt_to_codex_handoff_attachments(
-        action_id,
-        revision,
-        attachment_filenames,
-        state.inner(),
-    )
-}
 
-#[tauri::command]
-fn approve_chatgpt_to_codex_handoff(
-    action_id: String,
-    revision: u64,
-    message: String,
-    state: State<'_, RouterState>,
-) -> Result<MobileHandoffReview, String> {
-    state.approve_mobile_reverse(&action_id, MobileApproveInput { revision, message })
-}
 
-#[tauri::command]
-async fn send_chatgpt_to_codex_handoff_review(
-    action_id: String,
-    revision: u64,
-    state: State<'_, RouterState>,
-) -> Result<TurnStartResult, String> {
-    let core = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        core.send_mobile_reverse(&action_id, MobileSendInput { revision })
-    })
-    .await
-    .map_err(|error| format!("ChatGPT-to-Codex Handoff worker ended unexpectedly: {error}"))?
-}
 
-#[tauri::command]
-fn prepare_codex_to_chatgpt_handoff(
-    workstream_id: String,
-    run_id: String,
-    attachment_ids: Vec<String>,
-    state: State<'_, RouterState>,
-) -> Result<MobileHandoffReview, String> {
-    host_application::service_prepare_codex_to_chatgpt_handoff(
-        workstream_id,
-        run_id,
-        attachment_ids,
-        state.inner(),
-    )
-}
 
-#[tauri::command]
-fn approve_codex_to_chatgpt_handoff(
-    action_id: String,
-    revision: u64,
-    message: String,
-    state: State<'_, RouterState>,
-) -> Result<MobileHandoffReview, String> {
-    state.approve_mobile_codex_outbound(&action_id, MobileApproveInput { revision, message })
-}
 
-#[tauri::command]
-async fn send_codex_to_chatgpt_handoff(
-    action_id: String,
-    revision: u64,
-    state: State<'_, RouterState>,
-) -> Result<OutboundHandoffResult, String> {
-    let core = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        core.send_mobile_codex_outbound(&action_id, MobileSendInput { revision })
-    })
-    .await
-    .map_err(|error| format!("Codex-to-ChatGPT Handoff worker ended unexpectedly: {error}"))?
-}
 
 #[tauri::command]
 fn detect_attachments(source_message_id: String, text: String) -> Vec<AttachmentCandidate> {
     detect(&source_message_id, &text)
 }
 
-/// Historical DevTools setup. The retired observer is hard-paused and this
-/// command cannot be used as a fallback from the installed Connector.
-#[tauri::command]
-async fn connect_normal_chrome_read_only() -> Result<(), String> {
-    Err("LEGACY_CHATGPT_TRANSPORT_RETIRED".into())
-}
 
-#[tauri::command]
-async fn check_new_chatgpt_replies(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-) -> Result<ChatGptManualRefreshResult, String> {
-    state.check_mobile_chatgpt_replies(&workstream_id)
-}
 
 /// One explicit, read-only check against the selected Workstream's exact
 /// active Codex endpoint. It does not reconnect, resume, or create a run.
@@ -1214,125 +1087,12 @@ fn check_new_codex_replies(
     )
 }
 
-/// Proves the persisted ACTIVE endpoint through the Router-owned Playwright
-/// carrier. The sidecar opens only the canonical exact route and rejects a
-/// redirect or non-matching URL; no embedded surface, client, title, or page text
-/// is used as routing authority.
-#[tauri::command]
-async fn bound_chatgpt_provider_surface_status(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-    host: State<'_, HostRuntime>,
-) -> Result<BoundChatGptProviderSurfaceStatus, String> {
-    let _operation = host
-        .exact_host_operation
-        .lock()
-        .map_err(|_| "ChatGPT direct-carrier operation is unavailable")?;
-    let endpoint = state
-        .store
-        .active_endpoint_for_workstream(&workstream_id, Provider::Chatgpt)?
-        .ok_or("The Workstream has no ACTIVE ChatGPT Endpoint")?;
-    state.chatgpt.verify_exact(&endpoint.external_id)?;
-    Ok(BoundChatGptProviderSurfaceStatus {
-        state: "EXACT_BOUND".into(),
-        current_conversation_id: Some(endpoint.external_id),
-    })
-}
 
-/// Returns one bounded terminal-assistant summary from the exact ACTIVE
-/// conversation. This direct-carrier projection is not a transcript read.
-#[tauri::command]
-async fn read_active_chatgpt_provider_latest_snapshot(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-    host: State<'_, HostRuntime>,
-) -> Result<ChatGptProviderSurfaceSnapshot, String> {
-    let _operation = host
-        .exact_host_operation
-        .lock()
-        .map_err(|_| "ChatGPT direct-carrier operation is unavailable")?;
-    let endpoint = state
-        .store
-        .active_endpoint_for_workstream(&workstream_id, Provider::Chatgpt)?
-        .ok_or("The Workstream has no ACTIVE ChatGPT Endpoint")?;
-    let turns = std::iter::once(state.chatgpt.observe_exact(&endpoint.external_id)?)
-        .map(|reply| DirectChatGptTerminalTurn {
-            id: Some(reply.message_id),
-            role: "ASSISTANT",
-            text: reply.text,
-            streaming: false,
-            terminal: true,
-        })
-        .collect();
-    Ok(ChatGptProviderSurfaceSnapshot {
-        href: format!("https://chatgpt.com/c/{}", endpoint.external_id),
-        conversation_id: endpoint.external_id,
-        turns,
-    })
-}
 
-/// Opens and URL-verifies the exact persisted ACTIVE endpoint through the
-/// Router-owned Playwright carrier. It never changes an Endpoint or sends a
-/// provider request.
-#[tauri::command(async)]
-fn open_bound_chatgpt_conversation(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-    host: State<'_, HostRuntime>,
-) -> Result<(), String> {
-    host_application::service_open_bound_chatgpt_conversation(
-        workstream_id,
-        state.inner(),
-        host.inner(),
-    )
-}
 
-/// Opens the exact ACTIVE conversation in the user's default browser only
-/// after the narrow read-only observer proved no matching normal-Chrome tab is
-/// already open. This never starts/restarts the observer or opens a duplicate.
-#[tauri::command]
-fn open_bound_chatgpt_in_default_browser(
-    workstream_id: String,
-    state: State<'_, RouterState>,
-) -> Result<DefaultBrowserOpenResult, String> {
-    host_application::service_open_bound_chatgpt_in_default_browser(workstream_id, state.inner())
-}
 
-/// Opens the shared native provider profile at its fixed sign-in home.
-/// No provider startup or Router binding side effect.
-#[tauri::command(async)]
-fn open_host_chatgpt_browser_setup(
-    host: State<'_, HostRuntime>,
-    state: State<'_, RouterState>,
-) -> Result<(), String> {
-    host.open_chatgpt_browser_setup(&state)
-}
 
-#[tauri::command]
-async fn send_chatgpt_request(
-    workstream_id: String,
-    message: String,
-    state: State<'_, RouterState>,
-) -> Result<CompletedChatGptResponse, String> {
-    let core = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        send_chatgpt_request_for_workstream(&core, &workstream_id, &message)
-    })
-    .await
-    .map_err(|_| "ChatGPT request worker stopped")?
-}
 
-/// Test-only V0-005 source fixture. The only synthetic part of the routing
-/// smoke is the completed ChatGPT response; downstream candidate extraction,
-/// approval, persistence, endpoint resolution, and Codex delivery remain the
-/// production application path.
-#[cfg(debug_assertions)]
-#[tauri::command]
-fn seed_v0_005_routing_fixture(
-    state: State<'_, RouterState>,
-) -> Result<V0_005RoutingFixture, String> {
-    host_application::service_seed_v0_005_routing_fixture(state.inner())
-}
 
 fn show_dashboard<R: tauri::Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
@@ -1453,6 +1213,7 @@ fn configure_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let _ = watch_notifications::repair_legacy_toasts(&core.store);
     watch_notifications::start(core.clone());
     watch_chat::start_queue(core.clone());
+    app.state::<HostRuntime>().start_patrol(core.clone());
     watch_notifications::navigate(app.handle(),std::env::args());
     let host = app.state::<HostRuntime>();
     let development_dist = || {
@@ -1467,50 +1228,17 @@ fn configure_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let static_dir = packaged_dist
         .filter(|path| path.join("index.html").is_file())
         .unwrap_or_else(development_dist);
-    let resources = app.path().resource_dir()?.join("browser-executor");
-    let node = std::env::current_exe()?
-        .parent()
-        .ok_or("Host executable directory unavailable")?
-        .join(platform::node_filename());
-    #[cfg(debug_assertions)]
-    let (resources, node) = if resources.join("production-entry.mjs").is_file() {
-        (resources, node)
-    } else {
-        let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        (
-            source.join("resources/browser-executor"),
-            source.join("binaries").join(platform::development_node_filename()),
-        )
-    };
-    let data = std::path::PathBuf::from(
-        router_core::platform::local_data_base()?,
-    )
-    .join("AIWorkRouter/browser-executor");
-    core.chatgpt
-        .configure(router_core::chatgpt_service::ExecutorConfiguration {
-            node,
-            resources,
-            data,
-        })?;
-    let shared_resources=app.path().resource_dir()?.join("codex-shared");
-    let shared_node=std::env::current_exe()?.parent().ok_or("Host directory unavailable")?.join(platform::node_filename());
-    #[cfg(debug_assertions)]let(shared_resources,shared_node)=if shared_resources.join("runtime.mjs").is_file(){(shared_resources,shared_node)}else{let source=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));(source.join("resources/codex-shared"),source.join("binaries").join(platform::development_node_filename()))};
+    let node=std::env::current_exe()?.parent().ok_or("Host directory unavailable")?.join(platform::node_filename());
+    #[cfg(debug_assertions)]let node=if node.is_file(){node}else{std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries").join(platform::development_node_filename())};
     let hosted_resources=app.path().resource_dir()?.join("hosted-relay");
     #[cfg(debug_assertions)]let hosted_resources=if hosted_resources.join("connector.mjs").is_file(){hosted_resources}else{std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/hosted-relay")};
-    crate::hosted_relay::configure_assets(hosted_resources,shared_node.clone());
-    crate::shared_codex::configure(shared_resources,shared_node);
+    crate::hosted_relay::configure_assets(hosted_resources,node.clone());
     connect_codex_for_resident_host(Arc::new(TauriEventSink(app.handle().clone())), &core);
     host.start_shared_reconnection(core.clone(),Arc::new(TauriEventSink(app.handle().clone())));
-    let observer_core = core.clone();
-    std::thread::spawn(move || run_chatgpt_existing_conversation_observer(observer_core));
     crate::claude_watch::start(core.clone());
     local_control::start(app.handle().clone(),core.clone(),host.inner().clone());
-    // Integrated startup has exactly one ChatGPT transport: Core's Executor.
-    // Clearing AUTH_REQUIRED must not reactivate Connector/Native Messaging
-    // registration, provisioning or its listener on the next normal startup.
-    // Keep the paused legacy implementation/resources until replacement
-    // coverage permits their separate retirement; do not initialize them here.
     host.start_mobile(core, static_dir, controlled_host_acceptance_requested());
+    desktop_update::start(app.handle().clone());
 
     let handle = app.handle();
     let mobile_status = host.mobile_status();
@@ -1608,9 +1336,8 @@ pub fn run() {
         .expect("Could not open Router persistence database"),
     );
     let core = RouterCore {
-        chatgpt: Arc::default(),
+        
         session: Arc::new(Mutex::new(Session::default())),
-        completed_chatgpt_responses: Arc::new(Mutex::new(HashMap::new())),
         store,
     };
     let builder = tauri::Builder::default()
@@ -1655,11 +1382,10 @@ pub fn run() {
     let builder = builder.setup(|app| configure_host(app));
     #[cfg(debug_assertions)]
     let builder = builder.invoke_handler(tauri::generate_handler![
-        pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
-        claude_code_sessions,claude_code_connections,claude_code_setup,claude_code_connect,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
-        desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,hosted_connection_status,hosted_connection_redeem,hosted_connection_trial,event_keychain::assistant_event_keychain_status,event_keychain::assistant_event_keychain_authorize,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, shared_codex_status, shared_codex_set_launch_administrator, shared_codex_setup, shared_codex_launch, shared_codex_disable,
-        read_message_media, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
-        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
+        pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,patrol_status,patrol_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
+        claude_code_sessions,claude_code_connections,claude_code_set_connection_days,claude_code_setup,claude_code_connect,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
+        codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,event_keychain::assistant_event_keychain_status,event_keychain::assistant_event_keychain_authorize,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, read_message_media, inspect_message_file, open_message_directory, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
+        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, codex_watch_archived, antigravity_unload_idle, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
         codex_delivery_settings, codex_request_desktop_notifications, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
         workspace_snapshot,
         workstream_snapshot,
@@ -1687,23 +1413,18 @@ pub fn run() {
         save_codex_feedback_draft,
         select_workspace,
         bind_workspace_endpoint,
-        prepare_explicit_chatgpt_endpoint_binding,
-        prepare_owner_confirmed_chatgpt_endpoint_binding,
-        confirm_explicit_chatgpt_endpoint_binding,
-        prepare_current_chatgpt_endpoint_binding,
-        confirm_chatgpt_authentication_completed,
-        confirm_explicit_chatgpt_codex_pairing,
         begin_codex_rollover,
         initialize_codex_rollover,
         verify_codex_rollover,
         confirm_rollover,
         cancel_rollover,
-        codex_status,codex_quota_read,claude_quota_read,
+        codex_status,codex_quota_read,claude_quota_read,antigravity_quota_read,antigravity_quota_refresh,
         host_environment_status,
         connect_codex,
         list_existing_codex_threads,
         verify_existing_codex_thread,
         create_thread,
+        owner_conversation_creation,antigravity_permissions,antigravity_permissions_save,antigravity_queued_messages_save,claude_manager_wake_settings,claude_manager_wake_save,
         start_unprojected_codex_thread,
         read_thread_history,
         resume_thread,
@@ -1721,35 +1442,18 @@ pub fn run() {
         reply_observations,
         mark_reply_observation_read,
         mark_reply_observation_handled,
-        prepare_chatgpt_to_codex_handoff,
-        select_chatgpt_to_codex_handoff_attachments,
-        approve_chatgpt_to_codex_handoff,
-        send_chatgpt_to_codex_handoff_review,
-        prepare_codex_to_chatgpt_handoff,
-        approve_codex_to_chatgpt_handoff,
-        send_codex_to_chatgpt_handoff,
         detect_attachments,
-        connect_normal_chrome_read_only,
-        check_new_chatgpt_replies,
         check_new_codex_replies,
-        bound_chatgpt_provider_surface_status,
-        read_active_chatgpt_provider_latest_snapshot,
-        open_bound_chatgpt_conversation,
-        open_bound_chatgpt_in_default_browser,
-        open_host_chatgpt_browser_setup,
-        send_chatgpt_request,
         autostart_enabled,
         set_autostart_enabled,
-        seed_v0_005_routing_fixture
     ]);
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(tauri::generate_handler![
-        pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
-        claude_code_sessions,claude_code_connections,claude_code_setup,claude_code_connect,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
-        desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,hosted_connection_status,hosted_connection_redeem,hosted_connection_trial,event_keychain::assistant_event_keychain_status,event_keychain::assistant_event_keychain_authorize,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, shared_codex_status, shared_codex_set_launch_administrator, shared_codex_setup, shared_codex_launch, shared_codex_disable,
-        codex_delivery_settings, codex_request_desktop_notifications, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
-        read_message_media, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
-        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
+        pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,patrol_status,patrol_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
+        claude_code_sessions,claude_code_connections,claude_code_set_connection_days,claude_code_setup,claude_code_connect,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
+        codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,event_keychain::assistant_event_keychain_status,event_keychain::assistant_event_keychain_authorize,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, codex_delivery_settings, codex_request_desktop_notifications, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
+        read_message_media, inspect_message_file, open_message_directory, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
+        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, codex_watch_archived, antigravity_unload_idle, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
         workspace_snapshot,
         workstream_snapshot,
         native_window_monitor_evidence,
@@ -1774,23 +1478,18 @@ pub fn run() {
         save_codex_feedback_draft,
         select_workspace,
         bind_workspace_endpoint,
-        prepare_explicit_chatgpt_endpoint_binding,
-        prepare_owner_confirmed_chatgpt_endpoint_binding,
-        confirm_explicit_chatgpt_endpoint_binding,
-        prepare_current_chatgpt_endpoint_binding,
-        confirm_chatgpt_authentication_completed,
-        confirm_explicit_chatgpt_codex_pairing,
         begin_codex_rollover,
         initialize_codex_rollover,
         verify_codex_rollover,
         confirm_rollover,
         cancel_rollover,
-        codex_status,codex_quota_read,claude_quota_read,
+        codex_status,codex_quota_read,claude_quota_read,antigravity_quota_read,antigravity_quota_refresh,
         host_environment_status,
         connect_codex,
         list_existing_codex_threads,
         verify_existing_codex_thread,
         create_thread,
+        owner_conversation_creation,antigravity_permissions,antigravity_permissions_save,antigravity_queued_messages_save,claude_manager_wake_settings,claude_manager_wake_save,
         start_unprojected_codex_thread,
         read_thread_history,
         resume_thread,
@@ -1808,23 +1507,8 @@ pub fn run() {
         reply_observations,
         mark_reply_observation_read,
         mark_reply_observation_handled,
-        prepare_chatgpt_to_codex_handoff,
-        select_chatgpt_to_codex_handoff_attachments,
-        approve_chatgpt_to_codex_handoff,
-        send_chatgpt_to_codex_handoff_review,
-        prepare_codex_to_chatgpt_handoff,
-        approve_codex_to_chatgpt_handoff,
-        send_codex_to_chatgpt_handoff,
         detect_attachments,
-        connect_normal_chrome_read_only,
-        check_new_chatgpt_replies,
         check_new_codex_replies,
-        bound_chatgpt_provider_surface_status,
-        read_active_chatgpt_provider_latest_snapshot,
-        open_bound_chatgpt_conversation,
-        open_bound_chatgpt_in_default_browser,
-        open_host_chatgpt_browser_setup,
-        send_chatgpt_request,
         autostart_enabled,
         set_autostart_enabled
     ]);
@@ -1846,10 +1530,5 @@ pub fn run() {
 #[path = "host_application_tests.rs"]
 mod tests;
 
-/// Historical protocol fixtures only; absent from the production executable.
-#[cfg(test)]
-pub fn run_native_messaging_bridge() -> Result<(), String> {
-    host_application::run_legacy_native_messaging_bridge()
-}
 
 mod native_runtime;

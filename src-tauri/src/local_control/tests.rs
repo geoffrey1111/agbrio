@@ -1,14 +1,81 @@
-use super::*;
+﻿use super::*;
 use std::sync::{Arc,Mutex,atomic::{AtomicUsize,Ordering}};
 pub(super) fn fixture()->(tempfile::TempDir,RouterCore,HostRuntime){
     let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
-    let core=RouterCore{store,chatgpt:Arc::default(),session:Arc::new(Mutex::new(Default::default())),completed_chatgpt_responses:Arc::new(Mutex::new(Default::default()))};
+    let core=RouterCore{store,session:Arc::new(Mutex::new(Default::default()))};
     (temp,core,HostRuntime::default())
 }
 pub(super) fn request(command:&str,expected:Option<&str>)->Vec<u8>{serde_json::to_vec(&json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4().to_string(),"command":command,"expectedInstance":expected})).unwrap()}
-#[test]fn publication_requires_current_host_and_never_becomes_a_remote_path_reader(){let(_temp,core,host)=fixture();let mut seen=HashMap::new();assert_eq!(dispatch(&core,&host,&request("PUBLISH_BOARD",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");assert_eq!(dispatch(&core,&host,&request("PUBLISH_BOARD",Some("old")),&mut seen).0["errorCode"],"APP_CONTROL_INSTANCE_CHANGED");assert_eq!(dispatch(&core,&host,&request("PUBLISH_BOARD",Some(host.instance_id())),&mut seen).0["errorCode"],"PUBLISHED_BOARD_FOLDER_REQUIRED");assert!(core.session.lock().unwrap().adapter.is_none());}
+#[test]fn owner_queue_cancel_is_exact_and_never_clears_an_attempted_write(){
+ let(d,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+ core.store.enable_codex_watch("exact","fixture",d.path().to_str().unwrap(),&router_core::store::codex_watch::WatchSnapshot{state:"INTERRUPTED".into(),turn_id:Some("old".into()),item_id:None,text:String::new()}).unwrap();
+ let id=uuid::Uuid::new_v4().to_string();let r=core.store.prepare_watch_reply(&router_core::store::watch_reply::WatchReply{id:id.clone(),thread_id:"exact".into(),cwd:d.path().to_string_lossy().into(),generation:1,source_sequence:None,expected_turn_id:Some("old".into()),mode:"QUEUE".into(),text:"obsolete metadata".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0}).unwrap();
+ let mut q:Value=serde_json::from_slice(&request("CONVERSATION_COMMAND",None)).unwrap();q["conversationCommand"]=json!({"action":"CANCEL_QUEUED","threadId":"exact","generation":1,"replyId":id,"expectedHash":r.payload_hash});
+ assert_eq!(dispatch(&core,&host,&serde_json::to_vec(&q).unwrap(),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+ q["requestId"]=json!(uuid::Uuid::new_v4().to_string());q["expectedInstance"]=json!(host.instance_id());
+ let bytes=serde_json::to_vec(&q).unwrap();let first=dispatch(&core,&host,&bytes,&mut seen).0;assert_eq!(first["data"]["status"],"CANCELLED");assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0,first);
+ assert_eq!(core.store.watch_reply(&id).unwrap().unwrap().status,"CANCELLED");
+}
+#[test]
+fn patrol_owner_commands_pin_host_validate_zone_and_replay_without_resetting_state(){
+    let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+    let status=dispatch(&core,&host,&request("PATROL_STATUS",None),&mut seen).0;
+    assert_eq!(status["data"]["enabled"],false);
+    assert_eq!(dispatch(&core,&host,&request("PATROL_ENABLE",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+    assert_eq!(dispatch(&core,&host,&request("PATROL_ENABLE",Some("old-host")),&mut seen).0["errorCode"],"APP_CONTROL_INSTANCE_CHANGED");
+    let root=uuid::Uuid::new_v4().to_string();
+    core.store.enable_codex_watch(&root,"Fictional manager","D:/fictional-patrol",&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+    let zone=core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Patrol fixture","managerId":root})).unwrap()).unwrap()["zoneId"].clone();
+    let mut enable:Value=serde_json::from_slice(&request("PATROL_ENABLE",Some(host.instance_id()))).unwrap();
+    enable["patrolConfig"]=json!({"rootThreadId":root,"zoneIds":[zone]});
+    let bytes=serde_json::to_vec(&enable).unwrap();
+    let first=dispatch(&core,&host,&bytes,&mut seen).0;
+    assert_eq!(first["data"]["enabled"],true,"{first}");
+    assert_eq!(first["data"]["config"]["intervalMinutes"],30);
+    assert_eq!(first["data"]["config"]["quietMinutes"],10);
+    assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0,first);
+    let disabled=dispatch(&core,&host,&request("PATROL_DISABLE",Some(host.instance_id())),&mut seen).0;
+    assert_eq!(disabled["data"]["enabled"],false);
+    assert_eq!(disabled["data"]["config"],first["data"]["config"]);
+    assert!(core.session.lock().unwrap().adapter.is_none());
+}
+#[test]
+fn more_than_128_publications_succeed_and_old_replays_keep_the_original_result(){
+    let(temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+    let folder=temp.path().join("board");std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("agbrio-board.json"),r#"{"schemaVersion":1,"title":"Fixture","entry":"index.html","files":["index.html"]}"#).unwrap();
+    *crate::published_boards::TEST_STORE.lock().unwrap()=Some(temp.path().join("registry.json"));
+    struct Reset;impl Drop for Reset{fn drop(&mut self){*crate::published_boards::TEST_STORE.lock().unwrap()=None;}}
+    let _reset=Reset;
+    let mut originals=Vec::new();
+    for n in 0..512{
+        std::fs::write(folder.join("index.html"),format!("<h1>Revision {n}</h1>")).unwrap();
+        let mut input:Value=serde_json::from_slice(&request("PUBLISH_BOARD",Some(host.instance_id()))).unwrap();input["folder"]=json!(folder);
+        let bytes=serde_json::to_vec(&input).unwrap();let(reply,shutdown)=dispatch(&core,&host,&bytes,&mut seen);
+        assert!(!shutdown);assert!(reply.get("errorCode").is_none(),"publication {n}: {reply}");
+        originals.push((bytes,reply));
+    }
+    // The sources have changed 511 times: replay must not invoke publish again.
+    std::fs::remove_file(folder.join("index.html")).unwrap();
+    for(bytes,reply)in &originals{assert_eq!(dispatch(&core,&host,bytes,&mut seen),(reply.clone(),false));}
+    let mut changed:Value=serde_json::from_slice(&originals[0].0).unwrap();changed["command"]=json!("REGISTER_CODEX_NOTICES");
+    assert_eq!(dispatch(&core,&host,&serde_json::to_vec(&changed).unwrap(),&mut seen).0["errorCode"],"APP_CONTROL_REPLAY_CONFLICT");
+    assert!(core.session.lock().unwrap().adapter.is_none());
+}
+
+#[test]
+fn reserved_unknown_requests_are_fenced_and_disk_receipts_have_a_fixed_page_cache(){
+    let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+    let bytes=request("SHUTDOWN",Some(host.instance_id()));let input:Request=serde_json::from_slice(&bytes).unwrap();
+    seen.reserve(&input).unwrap();
+    assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0["errorCode"],"APP_CONTROL_REQUEST_UNCONFIRMED");
+    let mut changed:Value=serde_json::from_slice(&bytes).unwrap();changed["command"]=json!("STATUS");
+    assert_eq!(dispatch(&core,&host,&serde_json::to_vec(&changed).unwrap(),&mut seen).0["errorCode"],"APP_CONTROL_REPLAY_CONFLICT");
+    assert_eq!(seen.cache_kib(),256);
+}
+#[test]fn publication_requires_current_host_and_never_becomes_a_remote_path_reader(){let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();assert_eq!(dispatch(&core,&host,&request("PUBLISH_BOARD",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");assert_eq!(dispatch(&core,&host,&request("PUBLISH_BOARD",Some("old")),&mut seen).0["errorCode"],"APP_CONTROL_INSTANCE_CHANGED");assert_eq!(dispatch(&core,&host,&request("PUBLISH_BOARD",Some(host.instance_id())),&mut seen).0["errorCode"],"PUBLISHED_BOARD_FOLDER_REQUIRED");assert!(core.session.lock().unwrap().adapter.is_none());}
 #[test]fn shutdown_pins_exact_host_and_cannot_replay_or_become_a_shell(){
-    let(_temp,core,host)=fixture();let mut seen=HashMap::new();
+    let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
     assert_eq!(dispatch(&core,&host,&request("SHUTDOWN",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
     assert_eq!(dispatch(&core,&host,&request("SHUTDOWN",Some("old-host")),&mut seen).0["errorCode"],"APP_CONTROL_INSTANCE_CHANGED");
     for op in ["RESTART_PROVIDER","SHELL","SEND_CHAT"]{assert_eq!(dispatch(&core,&host,&request(op,None),&mut seen).0["errorCode"],"APP_CONTROL_COMMAND_UNSUPPORTED");}
@@ -50,4 +117,158 @@ pub(super) fn request(command:&str,expected:Option<&str>)->Vec<u8>{serde_json::t
         let _=exchange(&name,&request("SHUTDOWN",Some(host.instance_id())),true).await;
         tokio::time::timeout(std::time::Duration::from_secs(5),server).await.unwrap().unwrap().unwrap();assert_eq!(calls.load(Ordering::SeqCst),1);
     });
+}
+
+#[test]
+fn replace_zone_manager_discovers_desktop_child_and_moves_routes_atomically() {
+    let (temp,core,host)=fixture();
+    let mut seen=ReplayStore::new().unwrap();
+    let cwd=temp.path().to_string_lossy().into_owned();
+    let old=uuid::Uuid::new_v4().to_string();
+    let child=uuid::Uuid::new_v4().to_string();
+    let alias=format!("local_{}",uuid::Uuid::new_v4());
+    let source=uuid::Uuid::new_v4().to_string();
+    for (id,label) in [(&old,"Old manager"),(&source,"Executor")] {
+        core.store.enable_codex_watch(id,label,&cwd,&router_core::store::codex_watch::WatchSnapshot{
+            state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()
+        }).unwrap();
+    }
+    let change=|input:Value|core.store.change_management_zone(&serde_json::from_value(input).unwrap());
+    let zone=change(json!({"requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Fixture","managerId":old})).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    change(json!({"requestId":uuid::Uuid::new_v4(),"action":"ADD","zoneId":zone,"revision":1,"threadId":source,"generation":1})).unwrap();
+    let roots=&crate::claude_code_desktop::TEST_ROOTS;
+    *roots.lock().unwrap()=vec![temp.path().to_owned()];
+    struct Reset;
+    impl Drop for Reset{fn drop(&mut self){crate::claude_code_desktop::TEST_ROOTS.lock().unwrap().clear();}}
+    let _reset=Reset;
+    let dir=temp.path().join("claude-code-sessions/account/project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path=dir.join(format!("{alias}.json"));
+    std::fs::write(&path,format!("{{\"sessionId\":\"{alias}\",\"cliSessionId\":\"{child}\",\"cwd\":{},\"lastActivityAt\":123,\"title\":\"Child manager\",\"spawnedFrom\":{{\"sessionId\":\"local_parent\"}}}}",json!(cwd))).unwrap();
+    let candidate=crate::management_zones::read(&core,true).unwrap()["candidates"].as_array().unwrap().iter()
+        .find(|row|row["localSessionId"]==alias).cloned().expect("fresh unregistered child in picker");
+    let manager=format!("claude_code:{child}");
+    assert_eq!(candidate["threadId"],manager);
+    assert_eq!(candidate["label"],"Child manager");
+    assert_eq!(candidate["available"],false);
+    let mut input=json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4(),"command":"REPLACE_ZONE_MANAGER",
+        "zoneId":zone,"expectedRevision":1,"newManager":{"provider":"CLAUDE_CODE","sessionId":alias}});
+    let mut call=|v:&Value|dispatch(&core,&host,&serde_json::to_vec(v).unwrap(),&mut seen).0;
+    assert_eq!(call(&input)["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+    input["expectedInstance"]=json!(host.instance_id());
+    assert_eq!(call(&input)["errorCode"],"MANAGEMENT_CHANGED_REFRESH");
+    assert_eq!(core.store.management_zones().unwrap()["zones"][0]["managerId"],old);
+    input["expectedRevision"]=json!(2);
+    let receipt=call(&input);
+    assert_eq!(receipt["data"]["managerId"],manager,"{receipt}");
+    assert_eq!(receipt["data"]["revision"],3);
+    std::fs::write(&path,format!("{{\"sessionId\":\"{alias}\",\"cliSessionId\":\"{child}\",\"cwd\":{},\"pendingSystemReminder\":\"ignored\",\"lastActivityAt\":124,\"title\":\"Renamed child manager\"}}",json!(cwd))).unwrap();
+    let refreshed=crate::management_zones::read(&core,true).unwrap();
+    assert_eq!(refreshed["zones"][0]["manager"]["label"],"Renamed child manager");
+    assert_eq!(refreshed["zones"][0]["revision"],3);
+    // The exact retry returns its durable receipt even if discovery later hides it.
+    std::fs::write(dir.join("archived-sessions.idx"),json!({"archived":[alias]}).to_string()).unwrap();
+    assert_eq!(call(&input),receipt);
+    input["newManager"]["sessionId"]=json!(old);
+    assert_eq!(call(&input)["errorCode"],"MANAGEMENT_REQUEST_CONFLICT");
+    let view=call(&json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4(),"command":"READ_MANAGEMENT_ZONE","zoneId":zone}));
+    let row=&view["data"];
+    assert_eq!(row["managerId"],manager);
+    assert_eq!(row["revision"],3);
+    assert_eq!(row["members"][0]["threadId"],source);
+    let routes=row["members"][0]["subscriptions"].as_array().unwrap();
+    assert_eq!(routes.len(),1);
+    assert_eq!(routes[0]["receiverSid"],child);
+    assert_eq!(routes[0]["receiverProvider"],"CLAUDE_CODE");
+    assert!(core.store.claude_session(&child).is_err(),"owner selection must not register a publisher");
+}
+
+#[test]
+fn local_owner_adds_multiple_executors_and_routes_in_one_revision(){
+    let(temp,core,host)=fixture();
+    let mut seen=ReplayStore::new().unwrap();
+    let mut call=|v:&Value|dispatch(&core,&host,&serde_json::to_vec(v).unwrap(),&mut seen).0;
+    let cwd=temp.path().to_string_lossy().into_owned();
+    let manager=uuid::Uuid::new_v4().to_string();
+    let a=uuid::Uuid::new_v4().to_string();
+    let b=uuid::Uuid::new_v4().to_string();
+    for id in [&manager,&a,&b]{
+        core.store.enable_codex_watch(id,"Fixture",&cwd,&router_core::store::codex_watch::WatchSnapshot{
+            state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()
+        }).unwrap();
+    }
+    let zone=core.store.change_management_zone(&serde_json::from_value(json!({
+        "requestId":uuid::Uuid::new_v4(),"action":"CREATE","name":"Fixture","managerId":manager
+    })).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+    let mut request=json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4(),"command":"ADD_ZONE_EXECUTORS",
+        "zoneId":zone,"expectedRevision":1,"executors":[{"threadId":a,"generation":1},{"threadId":b,"generation":2}]});
+    assert_eq!(call(&request)["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+    request["expectedInstance"]=json!(host.instance_id());
+    assert_eq!(call(&request)["errorCode"],"MANAGEMENT_SOURCE_CHANGED_REFRESH");
+    assert_eq!(core.store.management_zones().unwrap()["zones"][0]["members"],json!([]));
+    request["executors"][1]["generation"]=json!(1);
+    let receipt=call(&request);
+    assert_eq!(receipt["data"]["addedThreadIds"],json!([a,b]),"{receipt}");
+    assert_eq!(receipt["data"]["revision"],2);
+    assert_eq!(call(&request),receipt);
+    request["expectedRevision"]=json!(2);
+    assert_eq!(call(&request)["errorCode"],"MANAGEMENT_REQUEST_CONFLICT");
+    request["requestId"]=json!(uuid::Uuid::new_v4());
+    assert_eq!(call(&request)["data"]["alreadyAssignedThreadIds"],json!([a,b]));
+    let view=core.store.management_zones().unwrap();
+    assert_eq!(view["zones"][0]["revision"],2);
+    for member in view["zones"][0]["members"].as_array().unwrap(){
+        assert_eq!(member["subscriptions"].as_array().unwrap().len(),1);
+        assert_eq!(member["subscriptions"][0]["receiverSid"],manager);
+    }
+}
+
+#[test]
+fn owner_cli_management_uses_the_shared_action_and_durable_receipt() {
+    let (_temp,core,host)=fixture();
+    let mut seen=ReplayStore::new().unwrap();
+    let manager=uuid::Uuid::new_v4().to_string();
+    core.store.enable_codex_watch(&manager,"Manager","C:/fixture",&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+    let id=uuid::Uuid::new_v4().to_string();
+    let mut wire=json!({"apiVersion":1,"requestId":id,"command":"CHANGE_MANAGEMENT_ZONE","expectedInstance":null,"managementChange":{"requestId":id,"action":"CREATE","managerId":manager,"name":"CLI fixture"}});
+    let mut send=|v:&Value|dispatch(&core,&host,&serde_json::to_vec(v).unwrap(),&mut seen).0;
+    assert_eq!(send(&wire)["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+    wire["expectedInstance"]=json!(host.instance_id());
+    let applied=send(&wire);
+    assert!(applied["data"]["zoneId"].is_string(),"{applied}");
+    assert_eq!(send(&wire),applied);
+    wire["managementChange"]["name"]=json!("Changed");
+    assert_eq!(send(&wire)["errorCode"],"MANAGEMENT_REQUEST_CONFLICT");
+    let result=dispatch(&core,&host,&request("LIST_MANAGEMENT_ZONES",None),&mut seen).0;
+    assert_eq!(result["data"]["zones"][0]["name"],"CLI fixture");
+}
+
+#[test]
+fn owner_creation_cli_requires_exact_instance_and_original_identity_and_reads_unknown_receipts(){
+ let (_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+ let id=uuid::Uuid::new_v4().to_string();
+ let input=json!({"requestId":id,"provider":"CODEX","directory":"D:/unavailable-fixture","model":null,"effort":null,"text":"fixture only; never sent"});
+ let request=|expected:Option<&str>,payload:Value|serde_json::to_vec(&json!({"apiVersion":1,"requestId":id,"command":"CREATE_CONVERSATION","expectedInstance":expected,"creationInput":payload})).unwrap();
+ assert_eq!(dispatch(&core,&host,&request(None,input.clone()),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+ let mut wrong=input.clone();wrong["requestId"]=json!(uuid::Uuid::new_v4().to_string());
+ assert_eq!(dispatch(&core,&host,&request(Some(host.instance_id()),wrong),&mut seen).0["errorCode"],"CONVERSATION_CREATION_REQUEST_ID_MISMATCH_NOT_STARTED");
+ core.store.claim_owner_conversation_creation(&id,&input).unwrap();
+ core.store.checkpoint_owner_conversation_created(&id,"original-native-id").unwrap();
+ core.store.finish_owner_conversation_creation(&id,&json!({"error":"fixture unknown"}),true).unwrap();
+ let before=core.store.owner_conversation_creation(&id).unwrap();
+ let reply=dispatch(&core,&host,&request(Some(host.instance_id()),input.clone()),&mut seen).0;
+ assert!(reply.get("errorCode").is_none(),"{reply}");assert_eq!(reply["data"]["nativeId"],"original-native-id");
+ let receipt=serde_json::to_vec(&json!({"apiVersion":1,"requestId":id,"command":"CONVERSATION_RECEIPT","expectedInstance":host.instance_id()})).unwrap();
+ assert_eq!(dispatch(&core,&host,&receipt,&mut seen).0["data"],serde_json::to_value(before).unwrap());
+ let mut changed=input.clone();changed["text"]=json!("changed input");
+ assert!(dispatch(&core,&host,&request(Some(host.instance_id()),changed),&mut seen).0.get("errorCode").is_some());
+}
+
+#[test]fn permission_default_can_only_be_changed_by_exact_local_owner_and_replays_are_fenced(){let(_d,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();let mut r:Value=serde_json::from_slice(&request("SET_ANTIGRAVITY_PERMISSIONS",None)).unwrap();r["permissionMode"]=json!("FULL_ACCESS");assert_eq!(dispatch(&core,&host,&serde_json::to_vec(&r).unwrap(),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");assert_eq!(core.store.antigravity_permission_mode().unwrap(),"ASK");r["expectedInstance"]=json!(host.instance_id());let bytes=serde_json::to_vec(&r).unwrap();let reply=dispatch(&core,&host,&bytes,&mut seen).0;assert_eq!(reply["data"]["defaultMode"],"FULL_ACCESS","{reply}");assert_eq!(dispatch(&core,&host,&bytes,&mut seen).0,reply);r["permissionMode"]=json!("ASK");assert!(dispatch(&core,&host,&serde_json::to_vec(&r).unwrap(),&mut seen).0.get("errorCode").is_some());assert_eq!(core.store.antigravity_permission_mode().unwrap(),"FULL_ACCESS");}
+
+#[test]fn claude_manager_wake_owner_only_setting_is_pinned_and_replay_safe(){
+ let(_temp,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
+ assert_eq!(dispatch(&core,&host,&request("CLAUDE_MANAGER_WAKE",None),&mut seen).0["data"]["enabled"],false);
+ assert_eq!(dispatch(&core,&host,&request("SET_CLAUDE_MANAGER_WAKE",None),&mut seen).0["errorCode"],"APP_CONTROL_EXPECTED_INSTANCE_REQUIRED");
+ let mut input:Value=serde_json::from_slice(&request("SET_CLAUDE_MANAGER_WAKE",Some(host.instance_id()))).unwrap();input["claudeWakeEnabled"]=json!(true);let bytes=serde_json::to_vec(&input).unwrap();let applied=dispatch(&core,&host,&bytes,&mut seen);assert_eq!(applied.0["data"]["enabled"],true);core.store.set_claude_manager_wake(false).unwrap();assert_eq!(dispatch(&core,&host,&bytes,&mut seen),applied);assert_eq!(core.store.claude_manager_wake_settings().unwrap()["enabled"],false);
 }

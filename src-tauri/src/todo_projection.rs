@@ -83,7 +83,7 @@ fn native_async(core: &RouterCore, w: &CodexWatch) -> Vec<Value> {
         .and_then(|s| {
             s.adapter
                 .as_ref()
-                .map(|a| a.read_async_owner_questions(&w.thread_id, Some(&path)))
+                .map(|a| a.read_async_owner_questions_for_list(&w.thread_id, Some(&path)))
         })
         .unwrap_or_default()
 }
@@ -171,6 +171,7 @@ pub(crate) fn watches(core: &RouterCore) -> Result<Vec<Value>, String> {
         .map(|row| {
             let w = &row.watch;
             let mut out = serde_json::to_value(&row).map_err(|_| "WATCH_RESPONSE_INVALID")?;
+            if w.thread_id.starts_with(crate::antigravity::PREFIX) { out["progress"] = json!(crate::antigravity::progress(core,&w.thread_id)); }
             out["unreadResult"] = json!(core.store.todo_unread_result(&w.thread_id)?);
             out["management"] = json!(core.store.management_assignment(&w.thread_id)?);
             let (mut pending, mut available) = (vec![], true);
@@ -464,9 +465,8 @@ mod tests {
         }
         let core = RouterCore {
             store,
-            chatgpt: Arc::default(),
+            
             session: Arc::new(Mutex::new(session)),
-            completed_chatgpt_responses: Arc::default(),
         };
         let w = core.store.registered_codex_watch("exact").unwrap();
         let (rows, available) = codex_pending(&core, &w);

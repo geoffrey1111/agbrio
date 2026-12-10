@@ -45,7 +45,7 @@ fn prepare_native()->Result<Cohort,String>{
  let owner=identity(None)?;let task_helper=super::elevation::script()?;
  let helper=task_helper.with_file_name("cohort.ps1");
  if fs::read(&helper).map_err(|_|"PI_ELEVATION_HELPER_UNAVAILABLE")?!=include_bytes!("../../../tools/pi-adapter/cohort.ps1"){return Err("PI_ELEVATION_HELPER_CHANGED".into());}
- let base=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("PI_OWNER_UNAVAILABLE")?).join("AIWorkRouter/data/pi-elevation");
+ let base=crate::storage_layout::app_root()?.join("data/pi-elevation");
  fs::create_dir_all(&base).map_err(|_|"PI_ELEVATION_STORAGE_UNAVAILABLE")?;super::permissions::canonical_directory(&super::session::plain(&base))?;
  let directory=base.join(uuid::Uuid::new_v4().to_string());fs::create_dir(&directory).map_err(|_|"PI_ELEVATION_STORAGE_UNAVAILABLE")?;
  let listener=TcpListener::bind(("127.0.0.1",0)).map_err(|_|"PI_ELEVATION_CHANNEL_UNAVAILABLE")?;listener.set_nonblocking(true).map_err(|_|"PI_ELEVATION_CHANNEL_UNAVAILABLE")?;

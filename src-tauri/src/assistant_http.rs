@@ -47,13 +47,23 @@ fn boundary(headers:&HeaderMap,state:&MobileHttpState)->Result<(),ApiError>{
 }
 fn bad()->ApiError{ApiError(StatusCode::BAD_REQUEST,"ASSISTANT_OAUTH_REQUEST_INVALID".into())}
 fn resource(state:&MobileHttpState)->String{format!("{}/mcp",state.config.allowed_origin.trim_end_matches('/'))}
+/// This computer's own entrance, so a local assistant does not depend on the public path.
+/// Only /mcp and its metadata use it. A browser sends Origin on any POST that could carry a
+/// token, so requiring none keeps web pages out, and a bearer token is still required.
+fn local_origin(state:&MobileHttpState)->String{format!("http://127.0.0.1:{}",state.config.port)}
+fn local_resource(state:&MobileHttpState)->String{format!("{}/mcp",local_origin(state))}
+fn local_caller(headers:&HeaderMap,state:&MobileHttpState)->bool{headers.get("host").and_then(|v|v.to_str().ok())==Some(format!("127.0.0.1:{}",state.config.port).as_str())&&!headers.contains_key("origin")}
+/// True for the local entrance. Everything else keeps the exact public boundary.
+fn resource_boundary(headers:&HeaderMap,state:&MobileHttpState)->Result<bool,ApiError>{if local_caller(headers,state){return Ok(true);}boundary(headers,state)?;Ok(false)}
+/// One grant, one audience: both entrances reach the same resource.
+fn canonical_resource(state:&MobileHttpState,value:&str)->String{if value==local_resource(state){resource(state)}else{value.to_owned()}}
 pub(super) async fn metadata(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<serde_json::Value>{
- boundary(&headers,&state)?;let origin=&state.config.allowed_origin;
- Ok(Json(serde_json::json!({"resource":resource(&state),"authorization_servers":[origin],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"bearer_methods_supported":["header"]})))
+ let local=resource_boundary(&headers,&state)?;let origin=&state.config.allowed_origin;
+ Ok(Json(serde_json::json!({"resource":if local{local_resource(&state)}else{resource(&state)},"authorization_servers":[if local{local_origin(&state)}else{origin.clone()}],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"bearer_methods_supported":["header"]})))
 }
 pub(super) async fn authorization_metadata(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<serde_json::Value>{
- boundary(&headers,&state)?;let origin=&state.config.allowed_origin;
- Ok(Json(serde_json::json!({"issuer":origin,"authorization_endpoint":format!("{origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),"registration_endpoint":format!("{origin}/oauth/register"),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"client_id_metadata_document_supported":false})))
+ let local=resource_boundary(&headers,&state)?;let origin=if local{local_origin(&state)}else{state.config.allowed_origin.clone()};let consent_origin=&state.config.allowed_origin;
+ Ok(Json(serde_json::json!({"issuer":origin,"authorization_endpoint":format!("{consent_origin}/oauth/authorize"),"token_endpoint":format!("{origin}/oauth/token"),"registration_endpoint":format!("{origin}/oauth/register"),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"scopes_supported":[SCOPE,INSTANCE_SCOPE],"client_id_metadata_document_supported":false})))
 }
 fn default_client_name()->String{"MCP client".into()}
 #[derive(Deserialize)]pub(super) struct Registration{#[serde(default="default_client_name")]client_name:String,redirect_uris:Vec<String>,token_endpoint_auth_method:Option<String>,grant_types:Option<Vec<String>>,response_types:Option<Vec<String>>}
@@ -71,7 +81,7 @@ fn workbuddy_redirect_allowed(value:&str,u:&url::Url)->bool{
  !source.is_empty()&&source.len()<=128&&source.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'-')&&source.as_bytes()[0].is_ascii_alphanumeric()
 }
 pub(super) async fn register(State(state):State<MobileHttpState>,headers:HeaderMap,Json(input):Json<Registration>)->Result<(StatusCode,Json<serde_json::Value>),ApiError>{
- boundary(&headers,&state)?;
+ resource_boundary(&headers,&state)?;
  // Refresh is opt-in at registration. Legacy clients deserialize refresh=false;
  // their existing authorization/token semantics and credentials are preserved.
  if input.client_name.trim().is_empty()||input.client_name.len()>120||input.redirect_uris.is_empty()||input.redirect_uris.len()>8||!input.redirect_uris.iter().all(|v|redirect_allowed(v))||input.token_endpoint_auth_method.as_deref().is_some_and(|m|m!="none")||input.grant_types.as_ref().is_some_and(|g|!g.iter().any(|v|v=="authorization_code")||g.len()>2||g.iter().any(|v|v!="authorization_code"&&v!="refresh_token")||(g.len()==2&&g[0]==g[1]))||input.response_types.as_ref().is_some_and(|g|g!=&["code"]){return Err(bad());}
@@ -84,9 +94,10 @@ pub(super) async fn register(State(state):State<MobileHttpState>,headers:HeaderM
 #[derive(Deserialize)]pub(super) struct Authorization{client_id:String,redirect_uri:String,response_type:String,code_challenge:String,code_challenge_method:String,state:String,resource:String,scope:Option<String>}
 pub(super) async fn authorize(State(state):State<MobileHttpState>,headers:HeaderMap,Query(input):Query<Authorization>)->Result<Redirect,ApiError>{
  boundary(&headers,&state)?;let mut auth=oauth(&state)?;auth.prune();let client=auth.clients.get(&input.client_id).cloned().ok_or_else(bad)?;
- if input.response_type!="code"||input.code_challenge_method!="S256"||input.code_challenge.len()!=43||!input.code_challenge.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||!client.redirects.contains(&input.redirect_uri)||input.resource!=resource(&state)||input.scope.as_deref().is_some_and(|s|!valid_scope_request(s))||input.state.is_empty()||input.state.len()>2048{return Err(bad());}
+ let requested=canonical_resource(&state,&input.resource);
+ if input.response_type!="code"||input.code_challenge_method!="S256"||input.code_challenge.len()!=43||!input.code_challenge.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')||!client.redirects.contains(&input.redirect_uri)||requested!=resource(&state)||input.scope.as_deref().is_some_and(|s|!valid_scope_request(s))||input.state.is_empty()||input.state.len()>2048{return Err(bad());}
  if auth.intents.len()>=128{return Err(ApiError(StatusCode::TOO_MANY_REQUESTS,"ASSISTANT_AUTHORIZATION_LIMIT".into()));}
- let id=secret();crate::owner_authorization::observed(&id,&client.name,&input.redirect_uri,&input.resource,clock()+300);auth.intents.insert(id.clone(),Intent{client,client_id:input.client_id,redirect:input.redirect_uri,challenge:input.code_challenge,state:input.state,resource:input.resource,scope:input.scope.unwrap_or_default(),expires:clock()+300});
+ let id=secret();crate::owner_authorization::observed(&id,&client.name,&input.redirect_uri,&requested,clock()+300);auth.intents.insert(id.clone(),Intent{client,client_id:input.client_id,redirect:input.redirect_uri,challenge:input.code_challenge,state:input.state,resource:requested,scope:input.scope.unwrap_or_default(),expires:clock()+300});
  Ok(Redirect::to(&format!("/assistant/connect?request={id}")))
 }
 pub(super) async fn page(State(state):State<MobileHttpState>,headers:HeaderMap)->Result<Response,ApiError>{
@@ -124,26 +135,49 @@ pub(super) async fn consent(State(state):State<MobileHttpState>,headers:HeaderMa
 }
 #[derive(Deserialize)]pub(super) struct Exchange{grant_type:String,#[serde(default)]code:String,client_id:String,#[serde(default)]redirect_uri:String,#[serde(default)]code_verifier:String,#[serde(default)]resource:String,#[serde(default)]refresh_token:String,scope:Option<String>}
 pub(super) async fn token(State(state):State<MobileHttpState>,headers:HeaderMap,Form(input):Form<Exchange>)->Result<Response,ApiError>{
- boundary(&headers,&state)?;let mut auth=oauth(&state)?;auth.prune();
+ resource_boundary(&headers,&state)?;
  if input.grant_type=="refresh_token"{
-  let audience=if input.resource.is_empty(){resource(&state)}else{input.resource.clone()};
-  let result=if audience!=resource(&state){Err("ASSISTANT_OAUTH_INVALID_GRANT".into())}else{state.core.store.refresh_assistant_oauth_tokens(&input.refresh_token,&input.client_id,&audience,input.scope.as_deref())};
-  return Ok(match result{Ok(pair)=>oauth_token_response(serde_json::json!({"access_token":pair.access_token,"refresh_token":pair.refresh_token,"token_type":"Bearer","expires_in":(pair.expires_at/1000-clock() as i64).max(0),"scope":pair.scope})),Err(_)=>{let mut r=oauth_token_response(serde_json::json!({"error":"invalid_grant"}));*r.status_mut()=StatusCode::BAD_REQUEST;r}});
+  let audience=if input.resource.is_empty(){resource(&state)}else{canonical_resource(&state,&input.resource)};
+  let result=if audience!=resource(&state){Err("ASSISTANT_OAUTH_INVALID_GRANT".into())}else{
+   let store=state.core.store.clone();
+   match tokio::task::spawn_blocking(move||store.refresh_assistant_oauth_tokens(&input.refresh_token,&input.client_id,&audience,input.scope.as_deref())).await{
+    Ok(result)=>result,Err(_)=>Err("ASSISTANT_AUTH_WORKER_UNAVAILABLE".into()),
+   }
+  };
+  state.assistant_discovery.authorization("REFRESH",result.as_ref().err().map(String::as_str));
+  return Ok(match result{Ok(pair)=>oauth_token_response(serde_json::json!({"access_token":pair.access_token,"refresh_token":pair.refresh_token,"token_type":"Bearer","expires_in":(pair.expires_at/1000-clock() as i64).max(0),"scope":pair.scope})),Err(code)=>oauth_refresh_error(&code)});
  }
+ let mut auth=oauth(&state)?;auth.prune();
+ let requested=canonical_resource(&state,&input.resource);
  let code=auth.codes.get(&digest(&input.code)).ok_or_else(bad)?;
- if input.grant_type!="authorization_code"||input.client_id!=code.intent.client_id||input.redirect_uri!=code.intent.redirect||input.resource!=code.intent.resource||input.resource!=resource(&state)||!(43..=128).contains(&input.code_verifier.len())||!input.code_verifier.bytes().all(|b|b.is_ascii_alphanumeric()||b"-._~".contains(&b))||Base64UrlUnpadded::encode_string(&Sha256::digest(input.code_verifier.as_bytes()))!=code.intent.challenge{return Err(bad());}
+ if input.grant_type!="authorization_code"||input.client_id!=code.intent.client_id||input.redirect_uri!=code.intent.redirect||requested!=code.intent.resource||requested!=resource(&state)||!(43..=128).contains(&input.code_verifier.len())||!input.code_verifier.bytes().all(|b|b.is_ascii_alphanumeric()||b"-._~".contains(&b))||Base64UrlUnpadded::encode_string(&Sha256::digest(input.code_verifier.as_bytes()))!=code.intent.challenge{return Err(bad());}
  let grant=state.core.store.assistant_grant(&code.grant_id).map_err(core_error)?;
  // Tokens are revocable via the owner grant, expire no later than it, and never
  // authenticate human/device routes. Only their one-way hashes are persisted.
  let result=if code.intent.client.refresh{
-  let pair=state.core.store.issue_assistant_oauth_tokens(&grant.id,&input.client_id,&input.resource).map_err(core_error)?;
+  let pair=state.core.store.issue_assistant_oauth_tokens(&grant.id,&input.client_id,&requested).map_err(core_error)?;
   serde_json::json!({"access_token":pair.access_token,"refresh_token":pair.refresh_token,"token_type":"Bearer","expires_in":(pair.expires_at/1000-clock() as i64).max(0),"scope":pair.scope})
  }else{
-  let access=state.core.store.issue_assistant_access(&grant.id,&input.resource,grant.expires_at).map_err(core_error)?;
+  let access=state.core.store.issue_assistant_access(&grant.id,&requested,grant.expires_at).map_err(core_error)?;
   serde_json::json!({"access_token":access,"token_type":"Bearer","expires_in":(grant.expires_at/1000-clock() as i64).max(0),"scope":if grant.scope=="INSTANCE"{INSTANCE_SCOPE}else{SCOPE}})
  };
  auth.codes.remove(&digest(&input.code));
  Ok(oauth_token_response(result))
+}
+// Only known credential failures ask a client to abandon its cached login.
+// Persistence/service failures retain credentials and remain retryable.
+fn auth_unavailable()->Response{
+ let mut response=(StatusCode::SERVICE_UNAVAILABLE,Json(serde_json::json!({"error":"temporarily_unavailable"}))).into_response();
+ response.headers_mut().insert("retry-after",HeaderValue::from_static("1"));
+ response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));response
+}
+fn oauth_refresh_error(code:&str)->Response{
+ let error=match code{
+  "ASSISTANT_OAUTH_INVALID_GRANT"|"ASSISTANT_OAUTH_REFRESH_REPLAY"|"ASSISTANT_GRANT_REVOKED_OR_EXPIRED"|"ASSISTANT_GRANT_UNAVAILABLE"|"ASSISTANT_BRIDGE_CHANGED_OR_REMOVED"=>"invalid_grant",
+  "ASSISTANT_OAUTH_SCOPE_INVALID"=>"invalid_scope",
+  _=>return auth_unavailable(),
+ };
+ let mut response=oauth_token_response(serde_json::json!({"error":error}));*response.status_mut()=StatusCode::BAD_REQUEST;response
 }
 fn oauth_token_response(value:serde_json::Value)->Response{
  let mut response=Json(value).into_response();
@@ -156,10 +190,13 @@ pub(super) async fn mcp(State(state):State<MobileHttpState>,headers:HeaderMap,Js
  result
 }
 async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json::Value,trace:Option<u64>)->Result<Response,ApiError>{
- boundary(&headers,&state)?;
- let credential=headers.get("authorization").and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).unwrap_or("");
- let grant=match state.core.store.authenticate_assistant(credential,&resource(&state)){
-    Ok(g)=>g,Err(_)=>{let mut response=(StatusCode::UNAUTHORIZED,Json(serde_json::json!({"error":"invalid_token"}))).into_response();response.headers_mut().insert("www-authenticate",format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{INSTANCE_SCOPE}\"",state.config.allowed_origin).parse().map_err(|_|bad())?);return Ok(response);}
+ let local=resource_boundary(&headers,state)?;
+ let credential=headers.get("authorization").and_then(|v|v.to_str().ok()).and_then(|v|v.strip_prefix("Bearer ")).unwrap_or("").to_owned();
+ let store=state.core.store.clone();let audience=resource(state);
+ let authenticated=match tokio::task::spawn_blocking(move||store.authenticate_assistant(&credential,&audience)).await{Ok(result)=>result,Err(_)=>Err("ASSISTANT_AUTH_WORKER_UNAVAILABLE".into())};
+ if let Err(code)=&authenticated{state.assistant_discovery.authorization("MCP",Some(code));}
+ let grant=match authenticated{
+    Ok(g)=>g,Err(code) if !matches!(code.as_str(),"ASSISTANT_UNAUTHORIZED"|"ASSISTANT_GRANT_REVOKED_OR_EXPIRED"|"ASSISTANT_GRANT_UNAVAILABLE"|"ASSISTANT_BRIDGE_CHANGED_OR_REMOVED")=>return Ok(auth_unavailable()),Err(_)=>{let mut response=(StatusCode::UNAUTHORIZED,Json(serde_json::json!({"error":"invalid_token"}))).into_response();response.headers_mut().insert("www-authenticate",format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{INSTANCE_SCOPE}\"",if local{local_origin(state)}else{state.config.allowed_origin.clone()}).parse().map_err(|_|bad())?);return Ok(response);}
  };
  state.assistant_discovery.authorized(trace);
  if let Some(v)=headers.get("mcp-protocol-version"){if !matches!(v.to_str().ok(),Some("2026-07-28"|"2025-11-25"|"2025-06-18"|"2025-03-26")){return Err(bad());}}
@@ -171,7 +208,9 @@ async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json:
     return Err(bad()); // Never execute tools disguised as a notification.
  }
  if input["method"].as_str().is_some_and(|m|m.starts_with("events/")){if !mcp2{return Err(ApiError(StatusCode::BAD_REQUEST,"MCP Events requires protocol2026-07-28".into()));}let result=crate::assistant_events::rpc(&state.core,&grant.id,input).await;state.assistant_discovery.rpc(trace,&result);let mut response=Json(result).into_response();response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));return Ok(response);}
+ let read_file=input["method"]=="tools/call"&&input.pointer("/params/name").and_then(serde_json::Value::as_str)==Some("agbrio_read_chat_file");
  let read_app=input["method"]=="tools/call"&&input.pointer("/params/name").and_then(serde_json::Value::as_str)==Some("agbrio_read_app");
+ let tool_name=if input["method"]=="tools/call"{input.pointer("/params/name").and_then(serde_json::Value::as_str).map(str::to_owned)}else{None};
  let core=state.core.clone();let host=state.host.clone();let gid=grant.id;
  let mut result=run_core_blocking("Assistant MCP",move||Ok(crate::assistant_mcp::rpc_with_host(&core,Some(&host),&gid,input))).await?;
  if read_app&&result.pointer("/result/isError")==Some(&serde_json::Value::Bool(false)){
@@ -181,6 +220,8 @@ async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,input:serde_json:
     }
  }
  state.assistant_discovery.rpc(trace,&result);
+ if let Some(name)=tool_name{state.assistant_discovery.tool_response(&name,&result);}
+ if read_file{state.assistant_discovery.file_response(&result);}
  let mut response=Json(result).into_response();response.headers_mut().insert("cache-control",HeaderValue::from_static("no-store"));Ok(response)
 }
 pub(super) async fn grants(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<Vec<router_core::store::assistant::AssistantGrant>>{authenticated(&headers,&state,false).await?;state.core.store.assistant_grants().map(Json).map_err(core_error)}

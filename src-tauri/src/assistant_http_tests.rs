@@ -4,7 +4,7 @@ use router_core::store::{RouterStore,assistant::{GrantInput,BriefRule},role_brid
 use serde_json::{json,Value};
 use std::time::Instant;
 // Owner-selected platform contract: Mac omits Pi; Windows retains the full toolset.
-fn expected_instance_tool_count()->usize{if cfg!(target_os="macos"){22}else{23}}
+fn expected_instance_tool_count()->usize{if cfg!(target_os="macos"){23}else{24}}
 fn assert_instance_toolset(tools:&Value){
  let tools=tools.as_array().expect("instance tools array");
  assert_eq!(tools.len(),expected_instance_tool_count());
@@ -45,11 +45,25 @@ fn mcp_send_notification_anchor_rejects_another_thread_before_preparing(){
 #[path="assistant_events_http_tests.rs"]
 mod events_contract;
 fn now_ms()->i64{clock() as i64*1000}
+#[test]fn mcp_sender_can_withdraw_only_its_own_unattempted_queue_without_native_write(){
+ let(dir,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();
+ let g=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Queue sender".into(),rules:old.rules.clone(),expires_at:now_ms()+600000}).unwrap();
+ let other=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Other sender".into(),rules:old.rules,expires_at:now_ms()+600000}).unwrap();
+ std::fs::write(dir.path().join("native-active"),b"active").unwrap();crate::codex_watch::enable(&core,"qa-watch-original").unwrap();let w=core.store.codex_chat_context("qa-watch-original").unwrap();
+ let call=|name:&str,input:Value|crate::assistant_mcp::call(&core,&g.id,name,input);
+ let p=call("agbrio_prepare_action",json!({"requestId":"original-queue-for-withdrawal","operation":"SEND_CHAT","input":{"threadId":w.thread_id,"generation":w.generation,"mode":"QUEUE","queueRequested":true,"text":"fictional queue to withdraw"}})).unwrap();
+ let approval=json!({"actionId":p["id"],"expectedHash":p["payloadHash"],"ruleId":"continue","useOwnerAnswer":false,"assessment":"Isolated pending queue"});assert_eq!(call("agbrio_execute_action",approval).unwrap()["status"],"APPLIED");
+ let pending=call("agbrio_read_chat",json!({"threadId":w.thread_id})).unwrap();assert_eq!(pending["state"]["queueStatus"]["oldestReplyId"],p["id"]);assert_eq!(pending["state"]["queueStatus"]["reason"],"NATIVE_TURN_RUNNING");
+ let reference=json!({"actionId":p["id"],"expectedHash":p["payloadHash"]});assert!(crate::assistant_mcp::call(&core,&other.id,"agbrio_withdraw_queued_chat",reference.clone()).is_err());
+ let withdrawn=call("agbrio_withdraw_queued_chat",reference.clone()).unwrap();assert_eq!(withdrawn["withdrawn"],true);assert_eq!(withdrawn["delivery"],"NOT_SENT");assert_eq!(withdrawn["reason"],"SENDER_WITHDREW_NOT_SENT");assert_eq!(call("agbrio_withdraw_queued_chat",reference.clone()).unwrap(),withdrawn);
+ let receipt=call("agbrio_action_receipt",reference).unwrap();assert_eq!(receipt["delivery"]["status"],"CANCELLED");assert_eq!(receipt["delivery"]["errorCode"],"SENDER_WITHDREW_NOT_SENT");assert!(!dir.path().join("native-writes.jsonl").exists());
+ assert!(crate::assistant_mcp::tools()["tools"].as_array().unwrap().iter().any(|t|t["name"]=="agbrio_withdraw_queued_chat"));core.shutdown_owned_adapter();
+}
 #[test]#[ignore="explicit existing shared backend, creates one disposable empty Codex thread; no model prompt or owner-session mutation"]
 fn real_mcp_create_empty_codex_and_read_without_any_model_turn(){
  let root=std::path::PathBuf::from(std::env::var("AGBRIO_CREATE_QA_ROOT").unwrap());assert!(root.is_absolute()&&root.is_dir());
  let store=Arc::new(RouterStore::open_at(root.join("isolated-create.db")).unwrap());
- let core=RouterCore{store,chatgpt:Arc::default(),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::default()};
+ let core=RouterCore{store,session:Arc::new(Mutex::new(Session::default())),};
  let mut command=std::process::Command::new("node");command.arg(std::env::var("AGBRIO_READONLY_TRANSPORT").unwrap()).arg(std::env::var("AGBRIO_READONLY_SHARED_URL").unwrap());
  #[cfg(windows)]{use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
  let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();adapter.initialize().unwrap();core.session.lock().unwrap().adapter=Some(adapter);
@@ -153,7 +167,7 @@ fn fixture()->(tempfile::TempDir,RouterCore,String,String){
  let src=bindings.decision.unwrap().endpoint;store.record_reply_observation(&w.id,&src.id,Some("codex:qa-turn:qa-item"),"Owner-approved plan: continue. No change of scope.",None).unwrap();
  let observation=store.reply_observations_for_workstream(&w.id).unwrap()[0].id.clone();
  let g=store.create_assistant_grant(GrantInput{workstream_id:w.id,source_role:"DECISION".into(),binding_revision:bindings.binding_revision,label:"QA assistant".into(),rules:vec![BriefRule{id:"continue".into(),text:"Forward the approved plan; ask me about any change.".into()}],expires_at:now_ms()+86400000}).unwrap();
- let core=RouterCore{store,chatgpt:Arc::default(),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::default()};
+ let core=RouterCore{store,session:Arc::new(Mutex::new(Session::default())),};
  let path=dir.path().join("fixture-native.mjs");std::fs::write(&path,r#"
 import readline from 'node:readline';
 import fs from 'node:fs';
@@ -257,6 +271,51 @@ fn client()->reqwest::Client{reqwest::Client::builder().no_proxy().redirect(reqw
 async fn rpc(client:&reqwest::Client,base:&str,token:&str,name:&str,args:Value)->Value{
  let r=client.post(format!("{base}/mcp")).header("host","assistant.fixture.invalid").header("accept","application/json, text/event-stream").bearer_auth(token)
  .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).send().await.unwrap();assert_eq!(r.status(),StatusCode::OK);r.json().await.unwrap()
+}
+#[test]
+fn the_local_entrance_serves_only_mcp_with_the_same_grant(){
+ let(d,core,gid,_)=fixture();let host=crate::HostRuntime::default();let runtime=tokio::runtime::Runtime::new().unwrap();runtime.block_on(async {let token=core.store.issue_assistant_access(&gid,"https://assistant.fixture.invalid/mcp",now_ms()+600000).unwrap();
+ let handle=start(core.clone(),config(d.path()),host.clone()).await.unwrap();let base=format!("http://{}",handle.address);let c=client();let local="127.0.0.1:0";
+ let list=json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+ let post=|name:&str|c.post(format!("{base}/mcp")).header("host",name).header("accept","application/json, text/event-stream");
+ let unauth=post(local).json(&list).send().await.unwrap();assert_eq!(unauth.status(),StatusCode::UNAUTHORIZED);assert!(unauth.headers()["www-authenticate"].to_str().unwrap().contains("http://127.0.0.1:0/.well-known/oauth-protected-resource/mcp"));
+ let meta:Value=c.get(format!("{base}/.well-known/oauth-protected-resource/mcp")).header("host",local).send().await.unwrap().json().await.unwrap();assert_eq!(meta["resource"],"http://127.0.0.1:0/mcp");assert_eq!(meta["authorization_servers"][0],"http://127.0.0.1:0");
+ let public:Value=c.get(format!("{base}/.well-known/oauth-protected-resource/mcp")).header("host","assistant.fixture.invalid").send().await.unwrap().json().await.unwrap();assert_eq!(public["resource"],"https://assistant.fixture.invalid/mcp");
+ assert_eq!(post(local).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::OK);
+ assert_eq!(post("assistant.fixture.invalid").bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::OK);
+ for origin in ["http://127.0.0.1:0","https://evil.invalid","null"]{assert_eq!(post(local).header("origin",origin).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::FORBIDDEN);}
+ for name in ["localhost:0","127.0.0.1:1","127.0.0.1","evil.invalid"]{assert_eq!(post(name).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::FORBIDDEN);}
+ assert_eq!(c.post(format!("{base}/oauth/register")).header("host",local).header("origin","https://evil.invalid").json(&json!({"redirect_uris":["http://127.0.0.1:1/cb"]})).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+ assert_eq!(c.post(format!("{base}/oauth/token")).header("host",local).form(&[("grant_type","refresh_token"),("client_id","x"),("refresh_token","y")]).send().await.unwrap().status(),StatusCode::BAD_REQUEST);
+ let auth_meta:Value=c.get(format!("{base}/.well-known/oauth-authorization-server")).header("host",local).send().await.unwrap().json().await.unwrap();assert_eq!(auth_meta["issuer"],"http://127.0.0.1:0");assert_eq!(auth_meta["token_endpoint"],"http://127.0.0.1:0/oauth/token");assert_eq!(auth_meta["authorization_endpoint"],"https://assistant.fixture.invalid/oauth/authorize");
+ assert_eq!(c.get(format!("{base}/v1/mobile/assistant/settings")).header("host",local).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+ core.store.revoke_assistant_grant(&gid).unwrap();assert_eq!(post(local).bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::UNAUTHORIZED);assert_eq!(post("assistant.fixture.invalid").bearer_auth(&token).json(&list).send().await.unwrap().status(),StatusCode::UNAUTHORIZED);
+ let _=handle.shutdown.send(());handle.task.await.unwrap();
+ });
+}
+#[test]
+fn signing_in_for_the_local_entrance_issues_the_same_audience(){
+ let(d,core,gid,_)=fixture();let host=crate::HostRuntime::default();let runtime=tokio::runtime::Runtime::new().unwrap();runtime.block_on(async { let web=Arc::new(crate::web_auth::WebAuth::open(None).unwrap());
+ let code=web.issue().unwrap();let owner=web.exchange(&code.code,"QA owner",false).unwrap();let cookie=format!("{}={owner}",crate::web_auth::COOKIE);
+ let handle=start_with_web_auth(core.clone(),config(d.path()),host.clone(),web).await.unwrap();let base=format!("http://{}",handle.address);let c=client();let public="assistant.fixture.invalid";let callback="http://127.0.0.1:34567/oauth/callback";let local="http://127.0.0.1:0/mcp";
+ let request=|path:&str|c.post(format!("{base}{path}")).header("host",public);
+ let meta:Value=request("/oauth/register").json(&json!({"client_name":"QA local","redirect_uris":[callback],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]})).send().await.unwrap().json().await.unwrap();let cid=meta["client_id"].as_str().unwrap();
+ let verifier="a".repeat(64);let challenge=Base64UrlUnpadded::encode_string(&Sha256::digest(verifier.as_bytes()));
+ let mut url=url::Url::parse(&format!("{base}/oauth/authorize")).unwrap();url.query_pairs_mut().extend_pairs([("client_id",cid),("redirect_uri",callback),("response_type","code"),("code_challenge",&challenge),("code_challenge_method","S256"),("state","s"),("resource",local),("scope",SCOPE)]);
+ let auth=c.get(url).header("host",public).send().await.unwrap();assert_eq!(auth.status(),StatusCode::SEE_OTHER);
+ let next=auth.headers()["location"].to_str().unwrap();let intent=url::Url::parse(&format!("{base}{next}")).unwrap().query_pairs().find(|(k,_)|k=="request").unwrap().1.to_string();
+ let pending=crate::owner_authorization::list("https://assistant.fixture.invalid/mcp");assert!(pending.iter().any(|row|row.request_id==intent),"the owner's card binds the one real resource");
+ let approve:Value=request("/v1/mobile/assistant/consent").header("cookie",&cookie).header("origin","https://assistant.fixture.invalid").json(&json!({"request":intent,"grantId":gid,"allow":true})).send().await.unwrap().json().await.unwrap();
+ let code=url::Url::parse(approve["redirect"].as_str().unwrap()).unwrap().query_pairs().find(|(k,_)|k=="code").unwrap().1.to_string();
+ assert_eq!(request("/oauth/token").form(&[("grant_type","authorization_code"),("client_id",cid),("redirect_uri",callback),("code",code.as_str()),("code_verifier",verifier.as_str()),("resource","http://127.0.0.1:1/mcp")]).send().await.unwrap().status(),StatusCode::BAD_REQUEST);
+ let pair:Value=request("/oauth/token").form(&[("grant_type","authorization_code"),("client_id",cid),("redirect_uri",callback),("code",code.as_str()),("code_verifier",verifier.as_str()),("resource",local)]).send().await.unwrap().json().await.unwrap();
+ let list=json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});let call=|name:&str,token:String|{let name=name.to_owned();let list=list.clone();let c=c.clone();let base=base.clone();async move{c.post(format!("{base}/mcp")).header("host",name).header("accept","application/json, text/event-stream").bearer_auth(token).json(&list).send().await.unwrap().status()}};
+ let access=pair["access_token"].as_str().unwrap().to_owned();
+ assert_eq!(call("127.0.0.1:0",access.clone()).await,StatusCode::OK);assert_eq!(call(public,access).await,StatusCode::OK);
+ let refreshed:Value=request("/oauth/token").form(&[("grant_type","refresh_token"),("client_id",cid),("refresh_token",pair["refresh_token"].as_str().unwrap()),("resource",local)]).send().await.unwrap().json().await.unwrap();
+ assert_eq!(call("127.0.0.1:0",refreshed["access_token"].as_str().unwrap().to_owned()).await,StatusCode::OK);
+ let _=handle.shutdown.send(());handle.task.await.unwrap();
+ });
 }
 #[test]
 fn oauth_pkce_owner_consent_resource_binding_and_revocation_over_real_http(){
@@ -478,7 +537,7 @@ fn instance_fixture_for_sdk_and_browser(){
 
 #[test]fn app_capability_discovery_preserves_legacy_scope_and_diagnostics_are_read_only(){
  let(_dir,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();let grant=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"app-control-test".into(),rules:old.rules,expires_at:now_ms()+60000}).unwrap();
- let caps=crate::assistant_mcp::call(&core,&grant.id,"agbrio_capabilities",json!({})).unwrap();assert_instance_toolset(&caps["tools"]);assert_eq!(caps["boards"]["readTool"],"agbrio_read_board");assert_eq!(caps["boards"]["mcpWrite"],false);assert_eq!(caps["providers"]["CLAUDE_CODE"]["mcpWrite"],false);assert_eq!(caps["localMaintenance"]["remoteShutdown"],false);
+ let caps=crate::assistant_mcp::call(&core,&grant.id,"agbrio_capabilities",json!({})).unwrap();assert_instance_toolset(&caps["tools"]);assert_eq!(caps["boards"]["readTool"],"agbrio_read_board");assert_eq!(caps["boards"]["mcpWrite"],false);assert_eq!(caps["providers"]["CLAUDE_CODE"]["mcpWrite"],true);assert_eq!(caps["providers"]["CLAUDE_CODE"]["assistantSend"]["textOnly"],true);assert_eq!(caps["localMaintenance"]["remoteShutdown"],false);
  assert_eq!(crate::assistant_mcp::call(&core,&legacy,"agbrio_capabilities",json!({})).unwrap_err(),"ASSISTANT_INSTANCE_AUTHORITY_REQUIRED");
  assert!(crate::assistant_mcp::call(&core,&grant.id,"agbrio_diagnostics",json!({"path":"private"})).is_err());
  let before=core.store.snapshot().unwrap().workstreams.len();let read=crate::assistant_mcp::call(&core,&grant.id,"agbrio_diagnostics",json!({})).unwrap();assert_eq!(read["providerProbePerformed"],false);assert_eq!(read["host"],Value::Null);assert_eq!(before,core.store.snapshot().unwrap().workstreams.len());
@@ -536,3 +595,118 @@ fn mcp_async_question_response_uses_exact_card_and_one_durable_answer(){
 }
 
 #[test]fn legacy_bridge_grant_cannot_discover_or_read_instance_published_boards(){let(_d,core,legacy,_)=fixture();for name in ["agbrio_list_boards","agbrio_read_board"]{let result=crate::assistant_mcp::call(&core,&legacy,name,json!({"boardId":"a".repeat(32)}));assert_eq!(result.unwrap_err(),"ASSISTANT_INSTANCE_AUTHORITY_REQUIRED");}let tools=crate::assistant_mcp::tools_for_scope("BRIDGE");assert!(!tools.to_string().contains("agbrio_read_board"));}
+
+#[test]
+fn agent_model_discovery_matches_capabilities_and_keeps_legacy_scope_closed() {
+ let(_dir,core,old_gid,_)=fixture();let old=core.store.assistant_grant(&old_gid).unwrap();
+ let g=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Discovery fixture".into(),rules:old.rules,expires_at:now_ms()+600000}).unwrap();
+ let listed=crate::assistant_mcp::rpc(&core,&g.id,json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+ let caps=crate::assistant_mcp::call(&core,&g.id,"agbrio_capabilities",json!({})).unwrap();
+ assert_eq!(listed["result"]["tools"],caps["tools"]);
+ let rows=listed["result"]["tools"].as_array().unwrap();
+ let models=rows.iter().filter(|v|v["name"]=="agbrio_list_agent_models").collect::<Vec<_>>();assert_eq!(models.len(),1);
+ assert_eq!(models[0]["inputSchema"]["properties"]["provider"]["enum"],json!(["CLAUDE_CODE","ANTIGRAVITY"]));
+ let legacy=crate::assistant_mcp::rpc(&core,&old_gid,json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+ assert!(!legacy["result"]["tools"].as_array().unwrap().iter().any(|v|v["name"]=="agbrio_list_agent_models"));
+}
+
+#[test]
+fn reviewed_created_chat_can_join_exact_zone_without_grant_or_native_task_changes() {
+ let(_dir,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();
+ let g=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Zone fixture".into(),rules:old.rules,expires_at:now_ms()+600000}).unwrap();
+ let call=|name:&str,input:Value|crate::assistant_mcp::call(&core,&g.id,name,input);
+ let prepared=call("agbrio_prepare_action",json!({"requestId":"new-executor","operation":"CREATE_CHAT","input":{"directory":_dir.path()}})).unwrap();
+ let approve=|a:&Value|json!({"actionId":a["id"],"expectedHash":a["payloadHash"],"ruleId":"continue","useOwnerAnswer":false,"assessment":"Owner delegated exact zone and created executor"});
+ let made=call("agbrio_execute_action",approve(&prepared)).unwrap();let thread=made["result"]["threadId"].as_str().unwrap();
+ let manager=uuid::Uuid::new_v4().to_string();core.store.enable_codex_watch(&manager,"Manager",_dir.path().to_str().unwrap(),&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+ let zone=core.store.change_management_zone(&serde_json::from_value(json!({"requestId":uuid::Uuid::new_v4().to_string(),"action":"CREATE","name":"Fixture zone","managerId":manager})).unwrap()).unwrap()["zoneId"].as_str().unwrap().to_owned();
+ let input=json!({"threadId":thread,"management":{"zoneId":zone,"revision":1,"managerId":manager,"generation":1}});
+ let join=call("agbrio_prepare_action",json!({"requestId":"join-created","operation":"ENABLE_WATCH","input":input})).unwrap();
+ let joined=call("agbrio_execute_action",approve(&join)).unwrap();assert_eq!(joined["status"],"APPLIED");assert_eq!(joined["result"]["addedThreadIds"],json!([thread]));
+ assert_eq!(call("agbrio_execute_action",approve(&join)).unwrap(),joined);
+ assert!(core.store.watch_replies(thread).unwrap().is_empty());
+ let other=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Other grant".into(),rules:g.rules.clone(),expires_at:now_ms()+600000}).unwrap();
+ let denied=crate::assistant_mcp::call(&core,&other.id,"agbrio_prepare_action",json!({"requestId":"cross-grant","operation":"ENABLE_WATCH","input":{"threadId":thread,"management":{"zoneId":zone,"revision":2,"managerId":manager,"generation":1}}})).unwrap();
+ let rejected=crate::assistant_mcp::call(&core,&other.id,"agbrio_execute_action",approve(&denied)).unwrap();assert_eq!(rejected["status"],"FAILED");assert_eq!(rejected["errorCode"],"MANAGEMENT_SAME_GRANT_CREATION_REQUIRED");
+}
+
+#[test]fn loopback_oauth_refresh_survives_store_restart_with_original_grant_and_browser_boundaries(){
+ let(d,core,gid,_)=fixture();let resource="https://assistant.fixture.invalid/mcp";
+ let pair=core.store.issue_assistant_oauth_tokens(&gid,"native-agy-existing",resource).unwrap();
+ // Reopen the same store just as an update does. Tokens and grants are durable,
+ // while metadata/native client registration stays on the exact local entrance.
+ let reopened=Arc::new(RouterStore::open_at(d.path().join("router.db")).unwrap());
+ let core=RouterCore{store:reopened,session:Arc::new(Mutex::new(Default::default()))};
+ let host=crate::HostRuntime::default();let rt=tokio::runtime::Runtime::new().unwrap();rt.block_on(async{
+  let handle=start(core.clone(),config(d.path()),host.clone()).await.unwrap();let base=format!("http://{}",handle.address);let c=client();let local="127.0.0.1:0";
+  let exchange=|origin:Option<&str>|{let mut request=c.post(format!("{base}/oauth/token")).header("host",local);if let Some(origin)=origin{request=request.header("origin",origin)}request.form(&[("grant_type","refresh_token"),("client_id","native-agy-existing"),("refresh_token",pair.refresh_token.as_str()),("resource","http://127.0.0.1:0/mcp")])};
+  assert_eq!(exchange(Some("https://evil.invalid")).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+  let response=exchange(None).send().await.unwrap();assert_eq!(response.status(),StatusCode::OK);let renewed:Value=response.json().await.unwrap();
+  let grant=core.store.authenticate_assistant(renewed["access_token"].as_str().unwrap(),resource).unwrap();assert_eq!(grant.id,gid);
+  assert_eq!(c.post(format!("{base}/mcp")).header("host",local).header("accept","application/json, text/event-stream").bearer_auth(renewed["access_token"].as_str().unwrap()).json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).send().await.unwrap().status(),StatusCode::OK);
+  assert_eq!(c.get(format!("{base}/v1/mobile/assistant/settings")).header("host",local).send().await.unwrap().status(),StatusCode::FORBIDDEN);
+  core.store.revoke_assistant_grant(&gid).unwrap();assert!(core.store.authenticate_assistant(renewed["access_token"].as_str().unwrap(),resource).is_err());
+  handle.shutdown.send(()).unwrap();handle.task.await.unwrap();
+ });
+}
+
+#[test]fn oauth_transient_store_failure_never_requests_reauthentication(){
+ let response=oauth_refresh_error("Router persistence error: database is locked");
+ assert_eq!(response.status(),StatusCode::SERVICE_UNAVAILABLE);
+ assert_eq!(response.headers()["retry-after"],"1");
+ assert!(!response.headers().contains_key("www-authenticate"));
+ for code in ["ASSISTANT_OAUTH_INVALID_GRANT","ASSISTANT_OAUTH_REFRESH_REPLAY","ASSISTANT_GRANT_REVOKED_OR_EXPIRED"]{
+  assert_eq!(oauth_refresh_error(code).status(),StatusCode::BAD_REQUEST);
+ }
+}
+
+#[test]fn refresh_waiting_for_database_never_blocks_listener_or_discovery(){
+ let(d,core,gid,_)=fixture();let audience="https://assistant.fixture.invalid/mcp";
+ let pair=core.store.issue_assistant_oauth_tokens(&gid,"lock-fixture",audience).unwrap();
+ let host=crate::HostRuntime::default();
+ let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+ rt.block_on(async{
+  let handle=start(core.clone(),config(d.path()),host.clone()).await.unwrap();
+  let base=format!("http://{}",handle.address);let client=client();
+  let(path, (ready_tx,ready_rx),(release_tx,release_rx))=(d.path().join("router.db"),std::sync::mpsc::channel(),std::sync::mpsc::channel());
+  let lock=std::thread::spawn(move||{
+   let db=rusqlite::Connection::open(path).unwrap();db.execute_batch("BEGIN IMMEDIATE").unwrap();
+   ready_tx.send(()).unwrap();let _=release_rx.recv_timeout(std::time::Duration::from_secs(3));
+   db.execute_batch("ROLLBACK").unwrap();
+  });
+  ready_rx.recv().unwrap();let started=Instant::now();let refresh_client=client.clone();let refresh_base=base.clone();
+  let refresh=tokio::spawn(async move{
+   refresh_client.post(format!("{refresh_base}/oauth/token")).header("host","127.0.0.1:0")
+    .form(&[("grant_type","refresh_token"),("client_id","lock-fixture"),("refresh_token",pair.refresh_token.as_str()),("resource","http://127.0.0.1:0/mcp")]).send().await.unwrap()
+  });
+  tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+  let metadata=client.get(format!("{base}/.well-known/oauth-authorization-server")).header("host","127.0.0.1:0").send().await.unwrap();
+  let elapsed=started.elapsed();let _=release_tx.send(());lock.join().unwrap();
+  assert_eq!(metadata.status(),StatusCode::OK);
+  assert!(elapsed<std::time::Duration::from_secs(1),"listener stalled behind refresh DB lock: {elapsed:?}");
+  let response=refresh.await.unwrap();assert_eq!(response.status(),StatusCode::OK);
+  let renewed:Value=response.json().await.unwrap();assert_eq!(core.store.authenticate_assistant(renewed["access_token"].as_str().unwrap(),audience).unwrap().id,gid);
+  handle.shutdown.send(()).unwrap();handle.task.await.unwrap();
+ });
+}
+
+#[test]
+fn six_mcp_image_reads_cross_real_http_without_losing_typed_blocks(){
+ let(d,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();let expires=now_ms()+60000;
+ let grant=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"isolated image HTTP proof".into(),rules:old.rules,expires_at:expires}).unwrap();
+ image::RgbImage::from_pixel(3,2,image::Rgb([19,83,217])).save(d.path().join("image.png")).unwrap();
+ let original=std::fs::read(d.path().join("image.png")).unwrap();
+ core.store.enable_codex_watch("http-file-fixture","fixture",d.path().to_str().unwrap(),&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("fixture-turn".into()),item_id:Some("fixture-item".into()),text:"[image](image.png)".into()}).unwrap();
+ let token=core.store.issue_assistant_access(&grant.id,"https://assistant.fixture.invalid/mcp",expires).unwrap();
+ let rt=tokio::runtime::Runtime::new().unwrap();rt.block_on(async{
+  let mut cfg=config(d.path());cfg.port=0;let h=start_with_web_auth(core.clone(),cfg,crate::HostRuntime::default(),Arc::new(crate::web_auth::WebAuth::open(None).unwrap())).await.unwrap();
+  let url=format!("http://{}/mcp",h.address);let c=client();let mut jobs=tokio::task::JoinSet::new();
+  for id in 0..6 {let c=c.clone();let url=url.clone();let token=token.clone();jobs.spawn(async move{
+    let response=c.post(url).header("host","assistant.fixture.invalid").header("accept","application/json, text/event-stream").bearer_auth(token).json(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"agbrio_read_chat_file","arguments":{"scope":{"kind":"WATCH","threadId":"http-file-fixture"},"source":"image.png","format":"IMAGE"}}})).send().await.unwrap();
+    assert_eq!(response.status(),StatusCode::OK);response.json::<Value>().await.unwrap()
+  });}
+  use base64ct::Encoding;let mut count=0;
+  while let Some(result)=jobs.join_next().await {let value=result.unwrap();assert_eq!(value["result"]["isError"],false,"{value}");let image=&value["result"]["content"][1];assert_eq!(image["type"],"image");assert_eq!(image["mimeType"],"image/png");assert_eq!(base64ct::Base64::decode_vec(image["data"].as_str().unwrap()).unwrap(),original);count+=1;}
+  assert_eq!(count,6);h.shutdown().await;
+ });core.shutdown_owned_adapter();
+}

@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build && npm run build:browser-executor",
+    "beforeBuildCommand": "npm run build && npm run build:node-runtime",
     "frontendDist": "../dist"
   },
   "app": {
@@ -21,7 +21,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; frame-src 'self' published-board: http://published-board.localhost character-board: http://character-board.localhost https: http://127.0.0.1:* http://localhost:*; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:1420 ws://localhost:1420;"
+      "csp": "default-src 'self'; frame-src 'self' published-board: http://published-board.localhost character-board: http://character-board.localhost https: http://127.0.0.1:* http://localhost:*; img-src 'self' data: https: asset: http://asset.localhost; media-src 'self' blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:1420 ws://localhost:1420 asset: http://asset.localhost;",
+      "assetProtocol": {"enable": true, "scope": []}
     }
   },
   "bundle": {
@@ -38,14 +39,13 @@
     "resources": {
       "../dist": "dist",
       "resources/web-availability": "web-availability",
-      "resources/codex-shared": "codex-shared",
       "resources/hosted-relay": "hosted-relay",
       "resources/mcp-dns": "mcp-dns",
       "../tools/claude-code-plugin": "claude-code-plugin",
       "../tools/agbrio-control": "app-control",
       "../tools/resource-monitor": "resource-monitor",
       "../tools/pi-adapter": "pi-adapter",
-      "resources/browser-executor-lite": "browser-executor"
+      "resources/node-runtime": "node-runtime"
     },
     "externalBin": [
       "binaries/browser-executor-node"
@@ -70,9 +70,9 @@
   "plugins": {
     "updater": {
       "windows": {
-        "installMode": "passive"
+        "installMode": "quiet"
       },
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzRkMyNERGQUExREYwQTYKUldTbThCMnEzeVQ4SThQc0JNWW5FZFFrWkNCeTlPWHpLTkVYTm5LSlBWOFNpckRRRmVhTVZTdUkK"
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVCODUxRDhDM0VFMjk4M0QKUldROW1PSStqQjJGNjNDdXU2bHhOSGZkdE9nN00xYVJMeUZiQ2dpcDhRWTFHVlVFSEM5L3k2bzMK"
     }
   }
 }

@@ -22,7 +22,7 @@ function queueAck($,state,r){
  const active=state.taskNoticeAcking??=new Set();if(active.has(r.id)||active.size>=2)return;active.add(r.id);
  void ack($,state,r).then(()=>edit($,state,list=>{const i=list.findIndex(v=>v.id===r.id&&v.status==='DELIVERED'&&v.messageId===r.messageId);if(i>=0)list.splice(i,1);})).catch(()=>{state.taskNoticeAckError='AGBRIO_NOTICE_ACK_PENDING';}).finally(()=>active.delete(r.id));
 }
-function validNotice(n){return n&&typeof n.id==='string'&&/^[a-f0-9]{64}$/.test(n.id)&&typeof n.text==='string'&&n.text.length<=8192&&/^Agbrio (?:Codex|Pi|Claude Code) task notice \(metadata only\)\n/.test(n.text)&&n.text.includes('noticeId: '+n.id+'\n');}
+function validNotice(n){return n&&typeof n.id==='string'&&/^[a-f0-9]{64}$/.test(n.id)&&typeof n.text==='string'&&n.text.length<=8192&&/^Agbrio (?:Codex|Pi|Claude Code|Antigravity) task notice \(metadata only\)\n/.test(n.text)&&n.text.includes('noticeId: '+n.id+'\n');}
 async function claim($,state,r){
  const active=state.taskNoticeClaiming??=new Map();if(active.has(r.id))return active.get(r.id);
  const pending=post($,state,claimBody(r)).finally(()=>active.delete(r.id));active.set(r.id,pending);return pending;

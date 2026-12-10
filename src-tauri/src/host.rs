@@ -3,10 +3,7 @@
 //! observations are presentation DTOs; service clones share the same resources.
 #[cfg(debug_assertions)]
 use crate::HostLifecycleObservation;
-use crate::{
-    mobile_http, ConversationHistory, ConversationHistoryDiagnostics, ConversationHistoryMessage,
-    HostEnvironmentStatus, Provider, RouterCore,
-};
+use crate::{mobile_http, HostEnvironmentStatus, RouterCore};
 use std::sync::{Arc, Mutex};
 
 /// Resident service resources. A hidden dashboard has no bearing on Core,
@@ -18,6 +15,7 @@ pub(crate) struct HostRuntime {
     pub(crate) web:Arc<crate::web_availability::Watchdog>,
     shared_stop:Arc<std::sync::atomic::AtomicBool>,
     shared_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+    patrol_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     setup_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     events_worker:Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
     pub(crate) hosted_child:Arc<Mutex<Option<std::process::Child>>>,
@@ -44,7 +42,7 @@ mod tests {
     #[test]
     fn failed_local_listener_recovers_using_the_same_host_store_and_identity() {
         let directory=tempfile::tempdir().unwrap();std::fs::write(directory.path().join("index.html"),"recovery-shell").unwrap();
-        let core=RouterCore{chatgpt:Arc::default(),store:Arc::new(RouterStore::open_at(directory.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::default()};
+        let core=RouterCore{store:Arc::new(RouterStore::open_at(directory.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Session::default())),};
         let host=HostRuntime::default();let mut config=mobile_http::MobileHttpConfig::controlled_host_acceptance(directory.path().into());config.port=0;
         host.ensure_mobile(core.clone(),config.clone());let first=host.mobile.lock().unwrap().as_ref().unwrap().address;
         let client=reqwest::blocking::Client::new();let verify=|address|client.get(format!("http://{address}/v1/mobile/auth/session")).header("host","router.local.test").send().unwrap();
@@ -60,10 +58,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("index.html"), "headless-host-fixture").unwrap();
         let core = RouterCore {
-            chatgpt: Arc::default(),
+            
             store: Arc::new(RouterStore::open_at(directory.path().join("router.db")).unwrap()),
             session: Arc::new(Mutex::new(Session::default())),
-            completed_chatgpt_responses: Arc::new(Mutex::new(HashMap::new())),
         };
         let host = HostRuntime::default();
         let clone = host.clone();
@@ -113,6 +110,7 @@ impl Default for HostRuntime {
             ),
             instance:Arc::new(uuid::Uuid::new_v4().to_string()),
             web:Default::default(),
+            patrol_worker:Default::default(),
             shared_stop:Default::default(),shared_worker:Default::default(),setup_worker:Default::default(),events_worker:Default::default(),
             exact_host_operation: Default::default(),
             mobile: Default::default(),mobile_config:Default::default(),mobile_probe:Default::default(),
@@ -126,14 +124,31 @@ impl Default for HostRuntime {
     }
 }
 
+fn sleep_stop(stop: &std::sync::atomic::AtomicBool, secs: u64) -> bool {
+    let steps = secs.saturating_mul(2).max(1);
+    for _ in 0..steps {
+        if stop.load(std::sync::atomic::Ordering::Acquire) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    stop.load(std::sync::atomic::Ordering::Acquire)
+}
+
 impl HostRuntime {
+    pub(crate) fn start_patrol(&self,core:RouterCore){
+        let Ok(mut worker)=self.patrol_worker.lock()else{return;};if worker.is_some(){return;}
+        let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){crate::patrol::tick(&core);if sleep_stop(&stop, 5){return;}}}));
+    }
+
     pub(crate) fn start_shared_reconnection(&self,core:RouterCore,sink:Arc<dyn router_core::events::EventSink>){
         let Ok(mut worker)=self.shared_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();*worker=Some(std::thread::spawn(move||{
-            let mut delay=5;while !stop.load(std::sync::atomic::Ordering::Acquire){
-                for _ in 0..delay*10{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}
+            let mut delay: u64=5;while !stop.load(std::sync::atomic::Ordering::Acquire){
+                if sleep_stop(&stop, delay){return;}
                 crate::local_safety::maintain(&core);
-                if !crate::shared_codex::enabled(){delay=5;continue;}
+                #[cfg(windows)]crate::codex_light::retirement::advance();
+                if !crate::codex_light::enabled(){delay=5;continue;}
                 let disconnected=core.session.lock().is_ok_and(|s|!s.connecting&&!s.codex_adapter_borrowed&&s.adapter.as_ref().is_none_or(|a|a.is_closed()));
                 if disconnected{crate::host_application::connect_codex_for_resident_host(sink.clone(),&core);delay=(delay*2).min(60);}else{delay=5;}
             }
@@ -142,81 +157,35 @@ impl HostRuntime {
     pub(crate) fn start_event_delivery(&self,core:RouterCore){
         let Ok(mut worker)=self.events_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();let runtime=self.runtime.clone();
-        *worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){runtime.block_on(async{tokio::join!(crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core));});for _ in 0..10{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}}}));
+        *worker=Some(std::thread::spawn(move||{while !stop.load(std::sync::atomic::Ordering::Acquire){runtime.block_on(async{tokio::join!(crate::assistant_events::dispatch_one(&core),crate::assistant_events::dispatch_one(&core));});if sleep_stop(&stop, 2){return;}}}));
     }
     fn start_setup_requests(&self,core:RouterCore){
         let Ok(mut worker)=self.setup_worker.lock()else{return;};if worker.is_some(){return;}
         let stop=self.shared_stop.clone();let host=self.clone();*worker=Some(std::thread::spawn(move||{
-            while !stop.load(std::sync::atomic::Ordering::Acquire){crate::mobile_connection::process_setup_request(&core,&host);crate::hosted_relay::ensure(&host);crate::attachment_cache::maintain(&core);crate::local_safety::maintain(&core);for _ in 0..20{if stop.load(std::sync::atomic::Ordering::Acquire){return;}std::thread::sleep(std::time::Duration::from_millis(100));}}
+            let journal_interval=std::time::Duration::from_secs(24*60*60);
+            let cache_interval=std::time::Duration::from_secs(60);
+            let mut journal_maintenance=std::time::Instant::now()-journal_interval;
+            let mut cache_maintenance=std::time::Instant::now()-cache_interval;
+            while !stop.load(std::sync::atomic::Ordering::Acquire){
+                crate::mobile_connection::process_setup_request(&core,&host);crate::hosted_relay::ensure(&host);
+                if cache_maintenance.elapsed()>=cache_interval{
+                    cache_maintenance=std::time::Instant::now();
+                    crate::attachment_cache::maintain(&core);
+                }
+                if journal_maintenance.elapsed()>=journal_interval{
+                    journal_maintenance=std::time::Instant::now();
+                    if let Err(error)=core.store.maintain_claude_event_journal(){eprintln!("Claude journal maintenance failed: {error}");}
+                }
+                if sleep_stop(&stop, 2){return;}
+            }
         }));
     }
-    /// Explicit human intent only. AUTH_REQUIRED opens native human-only
-    /// Chromium; no automation connection or latch clearance occurs.
-    pub(crate) fn open_chatgpt_browser_setup(&self, core: &RouterCore) -> Result<(), String> {
-        let result = core.chatgpt.open_for_authentication()?;
-        if result["status"] == "OPEN" {
-            if result["focus"] == "ATTENTION" {
-                return Err("SECURITY_BROWSER_FOCUS_BLOCKED".into());
-            }
-            Ok(())
-        } else {
-            Err(result["code"].as_str().or(result["status"].as_str()).unwrap_or("UNAVAILABLE").into())
-        }
-    }
 
-    /// Reads one exact, terminal ChatGPT reply through the persistent
-    /// Playwright carrier. The direct provider contract intentionally exposes
-    /// no complete transcript, so this returns an explicit terminal-only
-    /// projection rather than inferring a browser-session history.
-    pub(crate) fn read_active_chatgpt_history(
-        &self,
-        core: &RouterCore,
-        workstream_id: &str,
-    ) -> Result<ConversationHistory, String> {
-        let endpoint = core
-            .store
-            .active_endpoint_for_workstream(workstream_id, Provider::Chatgpt)?
-            .ok_or("No ACTIVE ChatGPT Endpoint")?;
-        let latest = core.chatgpt.observe_exact(&endpoint.external_id)?;
-        let messages = std::iter::once(latest)
-            .map(|reply| ConversationHistoryMessage {
-                id: reply.message_id,
-                role: "assistant".into(),
-                text: reply.text,
-                blocks: Vec::new(),
-                code_blocks: Vec::new(),
-                resources: Vec::new(),
-            })
-            .collect::<Vec<_>>();
-        Ok(ConversationHistory {
-            id: endpoint.external_id,
-            title: endpoint.label,
-            branch_scope: "EXACT_CONVERSATION_LATEST_TERMINAL".into(),
-            completeness: "TERMINAL_ONLY".into(),
-            diagnostics: ConversationHistoryDiagnostics {
-                beginning_reached: false,
-                end_reached: true,
-                beginning_steps: 0,
-                end_steps: 0,
-                initial_dom_message_count: messages.len() as u32,
-                scroll_target: "playwright-exact-conversation".into(),
-                viewport_height: 0,
-                scrollable_height: 0,
-                end_last_scroll_top: 0,
-                end_last_scrollable_height: 0,
-                end_stalled_steps: 0,
-                scroll_restored: true,
-            },
-            messages,
-        })
-    }
 
-    pub(crate) fn environment_status(&self, core: &RouterCore) -> HostEnvironmentStatus {
+    pub(crate) fn environment_status(&self) -> HostEnvironmentStatus {
         HostEnvironmentStatus {
             host: "ONLINE".into(),
             mobile: self.mobile_status(),
-            browser_runtime: "OFFICIAL_NON_BRANDED_CHROMIUM".into(),
-            chatgpt_browser_mode: core.chatgpt.status().into(),
         }
     }
 
@@ -270,6 +239,7 @@ impl HostRuntime {
 
     pub(crate) fn shutdown(&self, core: &RouterCore) {
         self.shared_stop.store(true,std::sync::atomic::Ordering::Release);
+        if let Ok(mut worker)=self.patrol_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}
         if let Ok(mut worker)=self.shared_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}
         if let Ok(mut worker)=self.setup_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}
         if let Ok(mut worker)=self.events_worker.lock(){if let Some(worker)=worker.take(){let _=worker.join();}}

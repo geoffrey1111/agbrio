@@ -466,6 +466,17 @@ fn xml(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
+/// Uses only Agbrio's existing OS notification identity. Never sends a chat.
+#[cfg(windows)]
+pub(crate) fn show_patrol(title:&str,body:&str,identity:&str)->Result<(),String>{
+ use windows::{core::HSTRING,Data::Xml::Dom::XmlDocument,UI::Notifications::{ToastNotification,ToastNotificationManager}};
+ if !matches!(windows_status().as_str(),"ENABLED"|"NOT_INITIALIZED"){return Err("WINDOWS_NOTIFICATIONS_DISABLED".into())}
+ let content=format!("<toast activationType=\"protocol\" launch=\"ai-work-router://notifications\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",xml(title),xml(body));
+ let result=(||->windows::core::Result<()>{let doc=XmlDocument::new()?;doc.LoadXml(&HSTRING::from(content))?;let toast=ToastNotification::CreateToastNotification(&doc)?;use sha2::{Digest,Sha256};toast.SetTag(&HSTRING::from(format!("{:x}",Sha256::digest(identity.as_bytes()))[..16].to_string()))?;toast.SetGroup(&HSTRING::from("patrol"))?;ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?.Show(&toast)})();
+ result.map_err(|_|"WINDOWS_NOTIFICATION_REJECTED".into())
+}
+#[cfg(not(windows))]
+pub(crate) fn show_patrol(_: &str,_: &str,_: &str)->Result<(),String>{Err("WINDOWS_NOTIFICATIONS_UNSUPPORTED".into())}
 #[cfg(windows)]
 fn show_windows(event: Option<&WatchEvent>) -> Result<(), String> {
     show_windows_inner(event, false)

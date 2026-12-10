@@ -16,7 +16,7 @@ const state:WatchChatState={watch:pi,provider:"PI",inputReady:true,host:"工作�
  piTask:{taskId:"task",executionEpoch:"e",loaded:true,canRestore:false,state:"RUNNING",settings:{provider:"anthropic",model:"claude-opus-5-5",thinking:"high"},selectionSource:"EXPLICIT",parent:{provider:"CLAUDE_CODE",externalId:"10000000-0000-4000-8000-000000000001",cwd:"D:/fixture/card"}}};
 const chat:WatchChatApi={state:async()=>state,command:(async(input:{action:string})=>{if(input.action==="HISTORY")return{messages:[],nextCursor:null};throw Error("FIXTURE_NO_WRITES");}) as WatchChatApi["command"]};
 const watchApi:NotificationApi={cachedWatches:()=>[pi],watches:async()=>[pi],threads:async()=>({complete:true,threads:[]}) as never,connect:async()=>undefined,enable:async()=>undefined,pause:async()=>undefined,feed:async()=>({events:[],nextCursor:0,hasMore:false}),event:async()=>{throw Error("none");},webUrl:async()=>null,chat};
-const base:UnifiedWorkbenchProps={items:[{id:"bridge-a",name:"战斗 Bridge",lifecycle:"ACTIVE"}],draft:{value:""},onDraftChange:()=>{},onSelectWorkstream:()=>{},watchApi};
+const base:UnifiedWorkbenchProps={items:[{id:"bridge-a",name:"战斗 Bridge",lifecycle:"ACTIVE"}],onSelectWorkstream:()=>{},watchApi};
 
 it("keeps the conversation list beside the open conversation on wide desktops",async()=>{
  render(<UnifiedWorkbench {...base} surface="BRIDGES"/>);
@@ -38,6 +38,19 @@ it("keeps the single-column flow on phones",()=>{
  render(<UnifiedWorkbench {...base} surface="BRIDGES"/>);
  expect(document.querySelector(".v7-list-pane")).toBeNull();
  expect(document.querySelector(".r2-workspace>.r2-header")).toBeTruthy();
+});
+
+it("returns from a to-do conversation to the same to-do page",async()=>{
+ const failed:CodexWatch={...pi,threadId:"fixture-failed",label:"交付检查",snapshot:{...pi.snapshot,state:"FAILED"}};
+ const localApi:NotificationApi={...watchApi,cachedWatches:()=>[failed],watches:async()=>[failed],chat:{...chat,state:async()=>({...state,watch:failed,provider:"CODEX",piTask:undefined})}};
+ const navigate=vi.fn();
+ render(<UnifiedWorkbench {...base} watchApi={localApi} surface="NOTIFICATIONS" onSurfaceChange={navigate}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"查看：交付检查"}));
+ expect(await screen.findByRole("heading",{name:"交付检查"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"查看：交付检查"})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"‹ 待办"}));
+ expect(screen.getByRole("button",{name:"查看：交付检查"})).toBeVisible();
+ expect(navigate).not.toHaveBeenCalled();
 });
 
 it("shows model unknown on rows whose runtime is not projected yet",()=>{

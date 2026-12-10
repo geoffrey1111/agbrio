@@ -11,7 +11,7 @@ it('uses message and explicit shown times, never a fresh poll timestamp',()=>{
  expect(isQuietWatch({...old,taskTree:{nodes:[{updatedAt:now-10}],running:0,attention:0} as never},now)).toBe(false);
 });
 it('keeps execution, decisions, failures and unavailable reads in view',()=>{
- for(const state of ['RUNNING','ACTION_REQUIRED','FAILED'])expect(isQuietWatch({...old,snapshot:{...old.snapshot,state}},now)).toBe(false);
+ for(const state of ['RUNNING','THINKING','ACTION_REQUIRED','FAILED'])expect(isQuietWatch({...old,snapshot:{...old.snapshot,state}},now)).toBe(false);
  expect(isQuietWatch({...old,errorCode:'READ_UNAVAILABLE'},now)).toBe(false);
  expect(isQuietWatch({...old,taskTree:{running:1,attention:0} as never},now)).toBe(false);
  expect(isQuietWatch({...old,taskTree:{running:0,attention:1} as never},now)).toBe(false);

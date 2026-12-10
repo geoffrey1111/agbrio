@@ -1,0 +1,44 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param([switch]$ValidateOnly,[ValidateRange(0,86400)][int]$WaitForIdleSeconds=0,[switch]$LegacyIdleWindowConfirmed,[switch]$Force=$true)
+$ErrorActionPreference='Stop'
+$version='@@VERSION@@'
+$installer='@@INSTALLER@@'
+$installerHash='@@INSTALLER_HASH@@'
+$nativeHash='@@NATIVE_HASH@@'
+$helperHash='@@HELPER_HASH@@'
+$layoutHash='@@LAYOUT_HASH@@'
+$helper=Join-Path $PSScriptRoot 'update-local-@@SHORT_VERSION@@.ps1'
+$layout=Join-Path $PSScriptRoot 'storage-layout-@@SHORT_VERSION@@.ps1'
+$controlHelper=Join-Path $PSScriptRoot 'control-update-@@SHORT_VERSION@@.ps1'
+if((Get-FileHash -LiteralPath $controlHelper).Hash -ine '@@CONTROL_HASH@@'){throw 'Pinned owner CLI changed'}
+$exportScript=Join-Path $PSScriptRoot 'Export-RunningConversations-@@SHORT_VERSION@@.ps1'
+$activeReader=Join-Path $PSScriptRoot 'read-update-active-@@SHORT_VERSION@@.mjs'
+$node='@@NODE_PATH@@'
+try{if((Get-FileHash -LiteralPath $exportScript).Hash -ine '@@EXPORT_SCRIPT_HASH@@' -or (Get-FileHash -LiteralPath $activeReader).Hash -ine '@@ACTIVE_READER_HASH@@' -or (Get-FileHash -LiteralPath $node).Hash -ine '@@NODE_HASH@@'){throw 'changed'}}catch{$exportScript='';Write-Warning 'Optional running exporter unavailable or changed; it will not execute. Installation can continue.'}
+$exe='@@EXECUTABLE@@'
+$control=Join-Path (Split-Path -Parent $exe) 'app-control/control.ps1'
+if((Get-FileHash -LiteralPath $helper).Hash -ine $helperHash -or (Get-FileHash -LiteralPath $layout).Hash -ine $layoutHash){throw 'Pinned maintenance helper changed'}
+if(!$ValidateOnly){
+ $ancestorId=$PID;$seen=[Collections.Generic.HashSet[int]]::new()
+ while($ancestorId -gt 0 -and $seen.Add($ancestorId)){
+  $ancestor=Get-CimInstance Win32_Process -Filter "ProcessId=$ancestorId"
+  if(!$ancestor){break}
+  if($ancestor.Name -ieq 'ai-work-router.exe'){throw 'Run this command in an independent PowerShell window; an Agbrio child cannot safely stop its own Host.'}
+  $ancestorId=[int]$ancestor.ParentProcessId
+ }
+}
+ $arguments=@{ExportScript=$exportScript;ActiveReader=$activeReader;NodeExecutable=$node;Installer=$installer;InstallerSha256=$installerHash;Version=$version;NativeSha256=$nativeHash;Executable=$exe;StorageLayoutScript=$layout;ValidateOnly=$ValidateOnly;ControlScript=$controlHelper;WaitForIdleSeconds=$WaitForIdleSeconds;LegacyIdleWindowConfirmed=$LegacyIdleWindowConfirmed;Force=$Force}
+ $originalHash=(Get-FileHash -LiteralPath $exe).Hash
+ if(!$ValidateOnly -and $originalHash -ieq $nativeHash){
+  $lines=& $controlHelper -Command Status -Executable $exe
+  if($LASTEXITCODE -ne 0){throw 'INSTALLED_HOST_READINESS_UNCONFIRMED; no Start or reinstall'}
+  $existing=($lines -join "`n")|ConvertFrom-Json
+  $image=if($existing.pid){Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$existing.pid)}else{$null}
+  if($existing.state -cne 'RUNNING' -or $existing.appVersion -cne $version -or !$image -or $image.ExecutablePath -ine $exe){throw 'INSTALLED_HOST_READINESS_UNCONFIRMED; installed bytes match, only Status was checked'}
+  [pscustomobject]@{state='VERIFIED_EXISTING_NO_START';version=$version;pid=$existing.pid;taskContinuationVerified=$false}|ConvertTo-Json;return
+ }
+ if(!$ValidateOnly){Write-Host 'Updating the existing D-drive installation. Keep this independent window open until readiness is confirmed.'}
+ $global:LASTEXITCODE=0
+ & $helper @arguments
+ if($LASTEXITCODE -ne 0){throw "Update helper exit $LASTEXITCODE"}

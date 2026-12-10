@@ -6,12 +6,8 @@ import type {WatchChatApi,ChatHistory,ChatMessage,ClaudeTaskTree,ClaudeOwnerRequ
 import {t} from '../../i18n';
 import './claudeTaskStatus.css';
 const labels:Record<string,string>={RUNNING:'正在执行',WAITING_DECISION:'等待确认',WAITING_REPLY:'等待你的选择',FAILED:'执行失败',INTERRUPTED:'已中断',TURN_ENDED:'本轮已结束',IDLE:'空闲',UNKNOWN:'状态待确认',LIMITED:'状态待确认',ARCHIVED:'已归档'};
-export function claudeTaskSummary(tree:ClaudeTaskTree){
- if(tree.attention)return t('子对话有 {0} 项需要处理',tree.attention);
- if(tree.running)return t('子对话执行中 · {0} 项',tree.running);
- if(tree.unknown||tree.limited)return t('子对话状态尚未全部确认');
- return tree.nodes.length?t('子对话本轮均已结束'):null;
-}
+import {claudeTaskSummary} from './claudeTaskSummary';
+export {claudeTaskSummary} from './claudeTaskSummary';
 /** Native relationships only. Opening this disclosure never controls a task. */
 type Props={tree:ClaudeTaskTree;api?:WatchChatApi;threadId?:string;generation?:number;notificationsEnabled?:boolean;onNotificationsChanged?:()=>Promise<void>;expanded?:boolean;onOpenChild?:(node:ClaudeTaskTree["nodes"][number])=>void};
 export function ClaudeChildReader({node,api,threadId,generation,standalone=false}:{node:ClaudeTaskTree['nodes'][number];standalone?:boolean}&Props){
@@ -20,7 +16,7 @@ export function ClaudeChildReader({node,api,threadId,generation,standalone=false
  useEffect(()=>{if(open)void load();},[open,node.state,node.updatedAt,generation]);
  useEffect(()=>{if(!open)return;const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void load();},5000);return()=>clearInterval(timer);},[open,api,threadId,generation,node.sessionId]);
  async function load(older=false){if(!api||!threadId||busy)return;setBusy(true);setError(false);try{const page=await api.command<ChatHistory>({action:'CHILD_HISTORY',threadId,generation,childId:node.sessionId,cursor:older?cursor:null});const rows=chronologicalHistoryPage(page.messages);setHistory(old=>older?mergeHistory(rows,old):mergeHistory(old,rows));if(!older){setRequests(page.ownerRequests??[]);setCursor(page.nextCursor);}else setCursor(page.nextCursor);setLoaded(true);}catch{setError(true)}finally{setBusy(false)}}
- const content=<>{api&&threadId&&generation!==undefined&&<ClaudeDecisionCards requests={requests} api={api} threadId={threadId} generation={generation} childId={node.sessionId} refresh={()=>load()}/>}{error?<p role="alert">{t('暂时无法读取子对话。')} <button type="button" onClick={()=>void load()}>{t('重试')}</button></p>:busy&&!loaded?<p role="status">{t('正在加载…')}</p>:loaded&&<div className="claude-child-messages">{cursor&&<button type="button" disabled={busy} onClick={()=>void load(true)}>{t('加载更早消息')}</button>}{history.map(m=>m.kind==='COLLABORATION'?<details key={m.id} className="v4-chat-collaboration"><summary>{t('内部协作记录')}</summary><MarkdownMessage text={m.text}/></details>:<article key={m.id} className={m.role==='user'?'claude-child-user':'claude-child-assistant'}><span>{m.role==='user'?t('你'):'Claude Code'}</span><MarkdownMessage text={m.text}/></article>)}{!history.length&&<p>{t('暂时没有可读取的公开消息。')}</p>}</div>}</>;
+ const content=<>{api&&threadId&&generation!==undefined&&<ClaudeDecisionCards requests={requests} api={api} threadId={threadId} generation={generation} childId={node.sessionId} refresh={()=>load()}/>}{error?<p role="alert">{t('暂时无法读取子对话。')} <button type="button" onClick={()=>void load()}>{t('重试')}</button></p>:busy&&!loaded?<p role="status">{t('正在加载…')}</p>:loaded&&<div className="claude-child-messages">{cursor&&<button type="button" disabled={busy} onClick={()=>void load(true)}>{t('加载更早消息')}</button>}{history.map(m=>m.kind==='COLLABORATION'?<details key={m.id} className="v4-chat-collaboration"><summary>{t('内部协作记录')}</summary><MarkdownMessage text={m.text}/></details>:<article key={m.id} className={m.role==='user'?'claude-child-user':'claude-child-assistant'}><span>{m.role==='user'?t('你'):threadId?.startsWith('antigravity:')?'Antigravity':'Claude Code'}</span><MarkdownMessage text={m.text}/></article>)}{!history.length&&<p>{t('暂时没有可读取的公开消息。')}</p>}</div>}</>;
  if(standalone)return <section className="claude-child-reader"><p data-state={node.state}>{t(labels[node.state]??'状态待确认')}</p>{content}</section>;
  return <details className="claude-child-result" onToggle={e=>setOpen(e.currentTarget.open)}><summary><span className="claude-task-title">{node.depth>1?'↳ ':''}{node.title}</span><span data-state={node.state}>{t(labels[node.state]??'状态待确认')}</span></summary>{content}</details>
 

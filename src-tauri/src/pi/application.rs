@@ -255,7 +255,7 @@ pub(crate) fn send(
     if !matches!(mode, "AUTO" | "SEND" | "STEER" | "QUEUE") {
         return Err("PI_SEND_MODE_INVALID".into());
     }
-    let mode = if mode == "QUEUE" { "QUEUE" } else { "AUTO" };
+    let mode = if core.store.is_member_auto_continue(request)? { "SEND" } else if mode == "QUEUE" { "QUEUE" } else { "AUTO" };
     if mode == "QUEUE" && !queue_requested {
         return Err("PI_QUEUE_REQUIRES_EXPLICIT_CHOICE".into());
     }
@@ -310,8 +310,7 @@ mod tests {
         let core = RouterCore {
             store: store.clone(),
             session: Arc::default(),
-            chatgpt: Arc::default(),
-            completed_chatgpt_responses: Arc::default(),
+            
         };
         let parent = uuid::Uuid::new_v4().to_string();
         store
@@ -381,8 +380,7 @@ mod tests {
         let core = RouterCore {
             store: store.clone(),
             session: Arc::default(),
-            chatgpt: Arc::default(),
-            completed_chatgpt_responses: Arc::default(),
+            
         };
         let manager = d.path().join("manager");
         std::fs::create_dir(&manager).unwrap();
@@ -599,6 +597,7 @@ pub(crate) fn stop(
     epoch: &str,
 ) -> Result<Value, String> {
     crate::platform::require_pi_offered()?;
+    core.store.override_member_auto_continue(id,None)?;
     let task = core.store.pi_task(id)?;
     if task.runtime_epoch.as_deref() != Some(epoch) {
         return Err("PI_RUNTIME_CHANGED_REFRESH".into());

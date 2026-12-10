@@ -11,6 +11,9 @@ fn id(v: &Value) -> Result<String, String> {
 pub(crate) fn source_availability(thread:&str,cwd:&str)->Result<(),String>{
  use router_core::codex::source_index::{self,Availability};match source_index::current(thread,cwd){Ok(Some(Availability::Archived))=>Err("WATCH_THREAD_ARCHIVED".into()),Ok(Some(Availability::FileMissing))=>Err("WATCH_SOURCE_FILE_MISSING".into()),Ok(Some(Availability::ProjectChanged))=>Err("WATCH_PROJECT_CHANGED".into()),_=>Ok(())}
 }
+pub(crate) fn refresh_display_label(watch:&mut CodexWatch){
+    if let Some(label)=router_core::codex::source_index::current_display_title(&watch.thread_id,&watch.cwd).and_then(|title|title.for_watch(&watch.label)){watch.label=label;}
+}
 pub(crate) fn inspect(adapter: &mut crate::codex::adapter::CodexAdapter, thread_id: &str) -> Result<(String,String,WatchSnapshot),String> {
     let (label,cwd,snapshot,_,_)=inspect_live(adapter,thread_id)?;Ok((label,cwd,snapshot))
 }
@@ -56,12 +59,9 @@ pub(crate) fn inspect_live(
     let label = thread
         .get("name")
         .and_then(Value::as_str)
-        .or_else(|| thread.get("preview").and_then(Value::as_str))
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("未命名 Codex 对话")
-        .chars()
-        .take(120)
-        .collect::<String>();
+        .and_then(router_core::codex::source_index::single_line_title)
+        .or_else(|| thread["preview"].as_str().and_then(router_core::codex::source_index::single_line_title))
+        .unwrap_or_else(||"未命名 Codex 对话".into());
     adapter.begin_latest_turn_observation(thread_id)?;
     let turns=match adapter.request_with_timeout("thread/turns/list",json!({"threadId":thread_id,"cursor":null,"limit":1,"sortDirection":"desc","itemsView":"notLoaded"}),CODEX_OBSERVER_REQUEST_TIMEOUT){Ok(v)=>v,Err(e) if is_unmaterialized_empty_codex_thread(thread_id,&e)=>json!({"data":[]}),Err(e)=>return Err(e)};
     let rows = turns
@@ -82,7 +82,7 @@ pub(crate) fn inspect_live(
         ));
     };
     adapter.note_live_turn_diagnostic(thread_id,turn,thread.pointer("/status/type").and_then(Value::as_str)==Some("active"));
-    adapter.reconcile_shared_idle_completed(thread_id,&cwd,thread,turn);
+    adapter.reconcile_shared_idle_terminal(thread_id,&cwd,thread,turn);
     let turn_id = id(&turn["id"])?;
     let external_active=thread.pointer("/status/type").and_then(Value::as_str)==Some("active");
     let state = if external_active {"RUNNING"} else {match turn["status"].as_str() {
@@ -91,6 +91,7 @@ pub(crate) fn inspect_live(
         Some("failed") => "FAILED",
         // The external app-server's persisted projection also uses interrupted
         // for a live turn owned by another process. It cannot prove an abort.
+        Some("interrupted") if adapter.terminal_turn_status(thread_id,&turn_id).as_deref()==Some("interrupted") => "INTERRUPTED",
         Some("interrupted") => "INCOMPLETE",
         _ => "UNKNOWN",
     }};
@@ -168,29 +169,33 @@ fn claude_candidate_display(s:&router_core::claude_code::Session,desktop:&[crate
 pub(crate) fn candidates(core:&RouterCore)->Result<ExistingCodexThreadCatalog,String>{
  let claude=crate::claude_code::catalog(core)?;
  let desktop=crate::claude_code_desktop::sessions();let at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+ let antigravity=crate::antigravity::catalog(core);
  let bound:std::collections::HashSet<_>=core.store.bridge_codex_thread_ids()?.into_iter().collect();
- let mut catalog=match crate::role_bridge::catalog(core){Ok(c)=>c,Err(_) if !claude.sessions.is_empty()=>ExistingCodexThreadCatalog{threads:vec![],complete:false},Err(e)=>return Err(e)};
+ let mut catalog=match crate::role_bridge::catalog(core){Ok(c)=>c,Err(_) if !claude.sessions.is_empty()||antigravity.as_ref().is_ok_and(|c|!c.threads.is_empty())=>ExistingCodexThreadCatalog{threads:vec![],complete:false},Err(e)=>return Err(e)};
  catalog.threads.retain(|t|!bound.contains(&t.id));
  for s in claude.sessions {
    let Some((label,recency_at))=claude_candidate_display(&s,&desktop,at)else{continue};
    let key=format!("{}{}",router_core::store::claude_manual::PREFIX,s.session_id);
-   if core.store.codex_chat_context(&key).is_ok_and(|w|w.generation<0){continue;}
+   // A short-lived child pane is not a reason to hide a Desktop-promoted chat.
+   if core.store.codex_chat_context(&key).is_ok_and(|w|w.generation<0)&&!crate::claude_task_tree::lineage_detached(&s.session_id,&s.cwd){continue;}
    catalog.threads.push(ExistingCodexThreadCandidate{id:key,label,preview:Some("Claude Code".into()),updated_at:None,project_provenance:Some(s.cwd),recency_at,project_id:None,project_label:None,project_status:"PROJECTLESS".into()});
  }
  catalog.complete &= claude.complete;
+ if let Ok(native)=antigravity{catalog.complete &=native.complete;catalog.threads.extend(native.threads);}
  Ok(catalog)
 }
 #[cfg(test)]mod alert_candidate_tests{
  use super::*;
  #[test]fn archived_sessions_are_not_selectable_even_with_a_recent_plugin_lease(){
   let s=router_core::claude_code::Session{session_id:"exact".into(),instance_id:"instance".into(),cwd:std::env::temp_dir().to_string_lossy().into_owned(),version:"fixture".into(),state:"RUNNING".into(),turn_id:None,checked_at:900000,lease_until:1000000,title:Some("old".into()),latest_reply:None};
-  let mut d=crate::claude_code_desktop::DesktopSession{session_id:s.session_id.clone(),cwd:s.cwd.clone(),title:Some("current native title".into()),archived:true,last_activity:10000};
+  let mut d=crate::claude_code_desktop::DesktopSession{local_id:None,session_id:s.session_id.clone(),cwd:s.cwd.clone(),title:Some("current native title".into()),archived:true,last_activity:10000};
   assert!(claude_candidate_display(&s,&[d.clone()],900000).is_none());d.archived=false;
   assert_eq!(claude_candidate_display(&s,&[d],900000),Some(("current native title".into(),Some(10))));
   assert_eq!(claude_candidate_display(&s,&[],900000),Some(("old".into(),None)));
  }
 }
 pub(crate) fn enable(core: &RouterCore, thread_id: &str) -> Result<(), String> {
+    if thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::enable(core,thread_id);}
     if thread_id.starts_with(router_core::store::claude_manual::PREFIX){return crate::claude_chat::enable(core,thread_id);}
     let mut s = core
         .session
@@ -211,8 +216,8 @@ pub(crate) fn poll(
     watch: &CodexWatch,
     epoch: u64,
 ) -> Result<bool, String> {
-    if watch.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||watch.thread_id.starts_with("pi:"){return Ok(false);}
-    let outcome = (|| {
+    if watch.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||watch.thread_id.starts_with("pi:")||watch.thread_id.starts_with(crate::antigravity::PREFIX){return Ok(false);}
+     let outcome = (|| {
         source_availability(&watch.thread_id,&watch.cwd)?;
         let mut s = session.lock().map_err(|_| "Router session unavailable")?;
         if s.codex_observer_epoch != epoch {
@@ -224,7 +229,7 @@ pub(crate) fn poll(
             .as_mut()
             .filter(|a| !a.is_closed())
             .ok_or("Codex backend disconnected")?;
-        let (label, cwd, mut snapshot) = inspect(a, &watch.thread_id)?;
+        let (_, cwd, mut snapshot) = inspect(a, &watch.thread_id)?;
         let owned=a.active_turn_id(&watch.thread_id);
         if let Some(request)=s.pending_codex_requests.values().find(|r|r.thread_id==watch.thread_id&&!r.responded&&owned.as_deref()==Some(&r.turn_id)){
             if let Some(public)=mobile_codex_request_projection(request){snapshot.state="ACTION_REQUIRED".into();snapshot.turn_id=Some(request.turn_id.clone());snapshot.item_id=Some(request.action_id.clone());snapshot.text=if public.kind=="USER_INPUT"{"Codex 需要你的回答。请打开原对话查看当前请求。".into()}else{"Codex 需要你确认执行请求。请打开原对话查看详情。".into()};}
@@ -232,7 +237,6 @@ pub(crate) fn poll(
         if cwd != watch.cwd {
             return Err("WATCH_PROJECT_CHANGED".into());
         }
-        store.refresh_codex_watch_label(&watch.thread_id,watch.generation,&cwd,&label)?;
         if let Some(a)=s.adapter.as_ref(){crate::conversation_message_time::codex(store,a,&watch.thread_id,&cwd);}
         store.record_codex_watch(&watch.thread_id, watch.generation, &snapshot)
     })();
@@ -275,11 +279,11 @@ mod tests {
         let messages=public_messages(&rows,"t").unwrap();assert_eq!(messages.len(),2);assert_eq!(messages[0]["text"],"first");assert_eq!(messages[1]["text"],"second");assert!(public_messages(&rows,"other").is_err());
     }
     #[test]
-    #[ignore="explicit read-only existing shared transport, no provider turn or lifecycle mutation"]
-    fn real_shared_live_read_only(){
+    #[ignore="explicit read-only named transport, no provider turn or lifecycle mutation"]
+    fn real_live_read_only(){
         use std::sync::Arc;
         let target=std::env::var("AIWR_READ_ONLY_WATCH_THREAD").expect("exact authorized watched thread");
-        let command=crate::shared_codex::transport_command().unwrap().expect("existing healthy shared gateway only");
+        let command=crate::codex_light::live_gate_transport_command();
         let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();adapter.initialize().unwrap();
         let (_,_,snapshot,messages,activity)=inspect_live(&mut adapter,&target).unwrap();
         let page=adapter.read_public_chat_page(&target,None).unwrap();
@@ -317,9 +321,8 @@ mod tests {
         reader.initialize().unwrap();
         let core = RouterCore {
             store: store.clone(),
-            chatgpt: Arc::default(),
+            
             session: Arc::new(Mutex::new(Session::default())),
-            completed_chatgpt_responses: Arc::default(),
         };
         core.session.lock().unwrap().adapter = Some(reader);
         enable(&core, target).unwrap();

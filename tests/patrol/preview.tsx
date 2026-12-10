@@ -1,0 +1,11 @@
+import {createRoot} from 'react-dom/client';
+import {PatrolSettings,type PatrolView,type PatrolApi} from '../../src/features/workbench/PatrolSettings';
+import type {ManagementSnapshot} from '../../src/features/workbench/managementZoneApi';
+import '../../src/styles/agbrio-v7.css';
+const z=(id:string,name:string,provider='CODEX')=>({id,name,managerId:id,manager:{threadId:id,label:`${name}（11-30 接班）`,provider,cwd:'D:/fictional',generation:1,state:'IDLE',checkedAt:Date.now(),available:true,watchEnabled:true},revision:1,members:[],updatedAt:0});
+const zones={zones:[z('engineering','工程子管理区'),z('effects','特效制作与接入'),z('main','游戏开发总管理','CLAUDE_CODE')],candidates:[],legacyAssignments:[]} as ManagementSnapshot;
+let view:PatrolView={revision:1,enabled:true,actualState:'ON',resolvedRootThreadId:'engineering',config:{rootThreadId:'engineering',rootZoneId:'engineering',zoneIds:['engineering','effects'],intervalMinutes:30,quietMinutes:10},state:{lastCheckAt:Date.now()-120000},nextCheckAt:Date.now()+1680000,recentChecks:[{at:Date.now()-120000,decision:'不动'}],alerts:[]};
+if(new URLSearchParams(location.search).has('paused'))view={...view,actualState:'PAUSED',pauseReason:'PATROL_HANDOVER_EXISTING_WAKE',state:{...view.state,wake:{id:'fictional-unknown-original-receipt',status:'UNKNOWN'}}};
+if(new URLSearchParams(location.search).has('blocked'))view={...view,blockers:[{threadId:'fictional-member',label:'执行线 A',kind:'QUESTION',identity:'fixture-question-exact',summary:'请选择采用哪一项方案'}],undeliveredQuestions:[{noticeId:'fixture-notice',threadId:'fictional-root',receiverId:'claude_code:fictional',requestId:'fixture-manager-question',summary:'需要总管理作出选择',status:'BACKLOG'}]};
+const api:PatrolApi={zones:async()=>zones,read:async()=>view,save:async input=>view={...view,revision:view.revision+1,enabled:input.enabled,actualState:input.enabled?(view.pauseReason?'PAUSED':'ON'):'OFF',config:input.config??view.config}};
+createRoot(document.getElementById('root')!).render(<main style={{padding:'clamp(16px,4vw,40px)',maxWidth:850,margin:'auto',color:'var(--v7-ink)',background:'var(--v7-surface)'}}><h1>自动巡检</h1><PatrolSettings api={api}/></main>);

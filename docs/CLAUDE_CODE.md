@@ -1,9 +1,48 @@
+## Claude QUEUE late native receipts (2026-11-25 source fix)
+
+Explicit QUEUE can journal an independent intent while an earlier Claude offer
+is SENDING. This does not dispatch it: only one physical offer is outstanding,
+and FIFO, active authorization, native approval and exact generation checks
+remain enforced. UNKNOWN still rejects new admission and blocks later offers.
+
+An offer without an independently stored native row after 30 seconds becomes
+UNKNOWN; this timeout does not prove loss or failure. A late authenticated
+session.append receipt for the original request may settle UNKNOWN to SENT.
+Read agbrio_action_receipt with the original actionId and action payloadHash;
+use current delivery plus nativeMessageId, not the initial result.QUEUED copy.
+Never re-execute/ACK around uncertainty or copy the message into a new ID.
+After the original receipt is confirmed, a later FAILED/NOT_SENT action remains
+terminal; its sender may separately review a genuinely needed new request.
+No Host restart or manual database editing is needed for late receipt recovery.
+# Review-board status through MCP (Windows rc.161)
+
+Use `agbrio_list_boards`, then `agbrio_read_board({boardId})` for REVIEW approvals.
+Optional `group`, inclusive `since` and exclusive `until` filters accept group
+ID/text and RFC3339 or date-only bounds (Asia/Singapore). Read every `nextCursor`
+with the same filters; restart on revision change. `rows` retains item decisions,
+verbatim comments/newlines and timestamps, including archived status. This grants
+no approval or dispatch authority. Old connector schemas can omit filters and
+read all pages. The running Host must be updated before this path is available.
+
+# Reviewed assistant messages (2026-11-20)
+
+The owner now permits Codex and Claude assistants to communicate with an existing Claude session through reviewed INSTANCE `SEND_CHAT` actions. This supersedes earlier blanket MCP-write restrictions below only for this native-plugin text path. Reuse existing management areas and grants; this development does not configure clients or dispatch real work.
+
+Read `agbrio_read_chat` for exact identity, generation, history and `sendContext`. Prepare/review/execute `SEND_CHAT` as usual. AUTO/SEND requires a fresh input plugin and confirmed idle; busy sessions require explicit `mode=QUEUE,queueRequested=true`, which waits for idle. Native approval requests block delivery. Claude STEER, creation, permission answering, model/effort changes and assistant attachments remain unsupported.
+
+A distinct durable assistant-origin record binds the reviewed action hash and grant to the native command. Authority is rechecked before its one physical offer. `agbrio_action_receipt.delivery` reports current delivery, and `nativeMessageId` identifies the independently stored native row. APPLIED with QUEUED only records acceptance. UNKNOWN is never resent automatically. Native permission/model settings and the generic provider adapter's `WRITES_ENABLED=false` remain unchanged.
+
 
 ## 2026-10-27 — Claude full connection in one guide
 The Claude assistant guide keeps MCP read/dispatch and native notification/owner-phone-reply setup in one desktop page. Its native button invokes only the existing explicit desktop Connect Claude action; route selection/copy/phone/MCP cannot invoke configuration. No new remote admin endpoint. Cold setup verifies the packaged minimum plugin version against the actual installed manifest, performs one supported official user-scope update if older, verifies readback and enablement, and repairs missing non-secret hostUrl while retaining configured credentials. It never copies an existing secret or rotates it just to fill a missing address. A healthy live publisher is still reused without administrative commands. Prepared, authenticated loaded, notification tool availability and an exact WAITING registration are different gates; none establishes DELIVERED without a stored native notice row. No waits inferred from past conversation or whole-app access; no test waits/prompts on live owner sessions.
 ## 2026-10-24 plugin0.1.10 and guidance-first original replies
 
 The Codex command now documents reviewed CREATE_CHAT and AUTO follow-ups. It adds no new native Claude hooks or Claude MCP write/create capability. Current owner replies do not silently queue while busy/offline; Queue is explicit. Claude Bridge sends require idle/ready. Native decision/permission and UNKNOWN/no-replay protections remain. Refresh MCP discovery after updating Host to see CREATE_CHAT/current action input. The native prompt.submit contract waits for idle; this release does not simulate guidance with abort/asUser/hidden peer messages.
+
+## Local Claude plugin authorization
+On Windows, Settings → AI Assistant → Claude Code shows the last local plugin authorization's expiration. Choose 30, 90, 180, 365 (default), or 730 days. The saved duration applies to new credentials, including explicit reconnection after expiration. It does not change an already-issued credential or the separate assistant MCP grant.
+
+Only Claude task notices less than 10 minutes old may be pushed automatically. Older unclaimed notices are marked BACKLOG, including old questions. The manager can inspect them in `agbrio_read_app` → `management.zones[].notificationBacklog`; nothing is sent for reading the backlog. Results stay in the original conversations. Delivery with uncertain native receipts is never retried as a new notice.
 
 ## Codex result reminders
 
@@ -49,6 +88,18 @@ Agbrio0.1.34 is published and installed; official enabled user plugin0.1.3 is up
 Owner approved local adjustment: show the native conversation title first, directory/status second, and exact session ID in expandable identity details. Never route by display name; duplicate titles stay distinct by native UUID/root. Missing titles are explicitly unnamed. Preserve positions during the current picker visit and support arrow/Home/End keys. Desktop and PWA share this presentation.
 
 The current Mods API does not expose a documented title getter. ClaudeCodeAdapter's Desktop leaf projects only the native session-file metadata prefix (cliSessionId, cwd, title), and only after exact registered UUID + canonical root validation. It stops before transcript/configuration/approval fields, rejects unknown prefix layouts, skips links/ambiguous names, limits discovery and caches titles for60s. Never imports private chat bodies or creates registrations from files. This is a narrowly approved display-metadata exception to older no-private-file wording; the native event stream remains the sole reply/status source.
+
+Since Windows rc.162, metadata key order may place title before identity; both must
+still appear before the payload boundary. If desktop title metadata is unavailable,
+the catalog and observed-chat display may read a bounded native transcript fallback
+for an already known exact UUID/root: native custom title first, then the first
+public user prompt's first line (80 characters). Only head/tail 128 KiB windows and
+lines up to 16 KiB are inspected; prompt fallback comes only from the head. Meta,
+tool, sidechain and local-command content is excluded. Cached display titles track
+file length/modification time. This display fallback creates no registrations,
+provider calls, model activity or transcript/store writes and is never routing
+authority. Missing or unverifiable sources stay unnamed. Desktop titles win in
+list projections; existing archive/lease filters remain in force.
 
 Desktop's explicit Connect Claude Code action discovers the bundled supported native engine and uses only official plugin administrative CLI commands. No session launch/resume, prompt, model call, force reload or interruption. Reuse a proven live publisher before any administrative command. Otherwise inspect both installed and SDK-inline configuration identities; complete saved config returns WAITING_SESSION without rotating credentials. First configuration uses stdin only, no secret argv/file/clipboard/IPC response. A refused/partial attempt revokes only its newly minted credential, retains original tasks and does not claim connected. Different Host configuration is not overwritten. Only a real fresh callback is CONNECTED. Mobile and MCP have no administrative connect surface; manual setup is hidden under connection management.
 
@@ -298,6 +349,18 @@ claude plugin update agbrio-bridge@agbrio-observation --scope user
 
 Then use Claude Code’s official `/reload-plugins` when the conversation is idle. Never stop a running task merely to update a plugin. The CLI cache version does not prove an already-open session adopted it.
 
+Plugin 0.1.26 keeps observation delivery independent of a queued native prompt's
+completion. The bounded queue (64 content events / 4 MB, plus one coalesced
+heartbeat) reports `AGBRIO_ADAPTER_QUEUE_FULL` and `droppedEvents` instead of
+permanently stopping the publisher. Already admitted event identities remain
+queued and retry on subsequent activity; excess new observation events are
+rejected visibly. This does not discard Host task notices or resend prompts.
+For an affected 0.1.25 session, update the plugin using the official command
+above, then reload in the original session and verify `/agbrio-status` reports
+0.1.26 and advancing delivery counters. Verify a fresh Host session lease;
+installation alone is not recovery. Host BACKLOG notices remain available for
+read-only review, and UNKNOWN native attempts are never automatically replayed.
+
 
 ## 持续接收 Codex 任务提醒
 
@@ -309,3 +372,17 @@ MCP连接可读写获授权的Codex对话，但不等于Claude原生通知组件
 ## 资源告警过期保护
 
 插件0.1.17对自身持久资源记录做2分钟采样期限校验，包括原生提示真正进入处理前的门。过期只回报失效，不重发；未知的历史发送保留原回执边界。该门不阻止用户直接输入、手机用户回复或Codex任务通知。更新插件缓存后，还需在原会话空闲执行 `/reload-plugins`；查看真实心跳版本，不以安装包/缓存版本代替已加载证明。已在线连接可能被复用，点击连接不等于升级了插件缓存；使用Claude插件管理的更新操作或官方 `claude plugin update agbrio-bridge@agbrio-observation --scope user`。
+
+## 2026-11-26 owner default: queue all new Claude messages
+Desktop/PWA replies and new reviewed MCP/CLI SEND_CHAT intents use QUEUE automatically, including idle targets. read_chat.sendContext advertises mode QUEUE and queueRequested true. Legacy caller AUTO/SEND is normalized before the review/hash is created. Existing receipts and approved payloads are immutable; no uncertain request is resubmitted. The Host offers one native prompt only when the original conversation allows it; it never aborts/steers an active Claude turn. Native approvals, quota failure and UNKNOWN remain fences. Bridge/native task notices retain their existing guarded between-turn paths; no business replay or live installation is performed.
+
+## 原生管理会话离线与待送达提示
+
+Claude 通知接收依赖原管理会话中运行的插件和有效心跳租约，独立于 MCP 授权。
+未打开原会话时，Desktop 可能没有该会话的活动插件；Host 无法把持久排队等同于
+原生送达，更不能证明模型开始处理。管理区显示接收在线状态、等待送达和 UNKNOWN
+数量。接收离线且完成通知积压至少一分钟时，Host 会发一次本地桌面提醒；无需开启
+巡检，不调用 Claude API，不自行打开/聚焦原生窗口。操作系统可能屏蔽桌面提醒，
+管理区状态仍可查看。恢复方式是在 Claude Desktop 打开原管理对话，核对插件心跳。
+Host 保留原通知身份；UNKNOWN 不因重连、提示或刷新自动重发。此提示和告警不代表
+Claude Desktop 的后台会话保活问题已解决。

@@ -71,6 +71,11 @@ pub(crate) fn authorize_root(value: &str) -> Result<String, String> {
             }
         }
     }
+    for protected in crate::storage_layout::protected_roots() {
+        if canonical.starts_with(&protected) || protected.starts_with(&canonical) {
+            return Err("PI_SCOPE_PROTECTED_DIRECTORY".into());
+        }
+    }
     if canonical.components().any(|c| {
         c.as_os_str().to_str().is_some_and(|s| {
             matches!(
@@ -123,5 +128,31 @@ mod tests {
             assert!(admitted_directory(&plain(root.path()), &plain(&link)).is_err());
         }
         assert!(canonical_directory(&format!("{}/../escape", plain(root.path()))).is_err());
+    }
+}
+
+#[cfg(all(test,windows))]
+mod relocation_tests {
+    #[test]
+    #[ignore = "isolated native storage and admission checks; no Pi process or UAC"]
+    fn physical_storage_remains_private_without_weakening_link_guards() {
+        assert_eq!(std::env::var("AGBRIO_STORAGE_ACCEPTANCE").as_deref(),Ok("1"));
+        crate::storage_layout::prepare().unwrap();
+        let actual=crate::storage_layout::app_root().unwrap();
+        let native=actual.join("data/pi-elevation");std::fs::create_dir_all(&native).unwrap();
+        assert_eq!(super::canonical_directory(&native.to_string_lossy()).unwrap(),native);
+        let old=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("AIWorkRouter/data/pi-elevation");
+        assert_eq!(super::canonical_directory(&old.to_string_lossy()).unwrap_err(),"PI_DIRECTORY_LINK_DENIED");
+        assert_eq!(crate::storage_layout::physical_owned_path(&old).unwrap(),native);
+        let store=crate::RouterStore::open_at(old.parent().unwrap().join("fixture-router.db")).unwrap();
+        assert_eq!(store.pi_storage_root().unwrap(),actual.join("data/pi-executor"));
+        let home=actual.parent().unwrap();
+        for path in [home.to_path_buf(),home.join("WebView"),home.join("updates")] {
+            std::fs::create_dir_all(&path).unwrap();
+            assert_eq!(super::authorize_root(&path.to_string_lossy()).unwrap_err(),"PI_SCOPE_PROTECTED_DIRECTORY");
+        }
+        let project=home.parent().unwrap().join("business-fixture");std::fs::create_dir_all(&project).unwrap();
+        assert!(super::authorize_root(&project.to_string_lossy()).is_ok());
+        println!("PI_STORAGE_RELOCATION_PASS physical_native_path=true legacy_links_still_denied=true credential_roots_protected=true business_scope_unchanged=true");
     }
 }

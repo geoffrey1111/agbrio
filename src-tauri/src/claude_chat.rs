@@ -1,4 +1,5 @@
-//! Authenticated owner UI surface; deliberately absent from OAuth/MCP actions.
+//! Claude input surface. Owner messages and reviewed assistant messages share
+//! native safeguards but keep distinct durable provenance.
 use crate::host_application::RouterCore;
 use router_core::store::{claude_manual::{native_id,PREFIX},codex_watch::WatchSnapshot,watch_reply::WatchReply};
 use serde_json::{json,Value};
@@ -18,9 +19,18 @@ pub(crate) struct WatchView {
 /// Directory projection; a child's activity is not a parent sending state.
 pub(crate) fn list(core:&RouterCore)->Result<Vec<WatchView>,String>{
     let mut watches=core.store.codex_watches()?;
+    let desktop=if watches.iter().any(|w|w.thread_id.starts_with(PREFIX)){crate::claude_code_desktop::sessions()}else{Vec::new()};
     if crate::platform::pi_offered(){for task in core.store.pi_tasks()?{if let Ok(watch)=crate::pi::presentation::watch(&task){if !core.store.is_codex_watch_removed(&watch.thread_id)?&&!watches.iter().any(|w|w.thread_id==watch.thread_id){watches.push(watch);}}}}
     watches.retain(|w|crate::platform::pi_offered()||!w.thread_id.starts_with("pi:"));
     Ok(watches.into_iter().map(|mut watch|{
+        crate::codex_watch::refresh_display_label(&mut watch);
+        if watch.thread_id.starts_with(crate::antigravity::PREFIX) {
+            watch.runtime=crate::antigravity::observed_runtime(&core.store,&watch.thread_id);
+            let last_message_at=core.store.managed_message_at(&watch.thread_id).ok().flatten();
+            return WatchView{watch,task_tree:None,last_message_at,pi_parent:None};
+        }
+        let desktop_title=native_id(&watch.thread_id).ok().and_then(|sid|desktop.iter().find(|s|s.session_id==sid&&!s.archived&&(router_core::claude_code::same_root(&s.cwd,&watch.cwd)||router_core::claude_code::spare_root(&watch.cwd)))).and_then(|s|s.title.as_deref());
+        if let Some(title)=desktop_title{watch.label=title.to_owned();}
         let mut tree=None;
         if watch.thread_id.starts_with("pi:"){
             if let Ok(task)=core.store.pi_task(&watch.thread_id){
@@ -33,7 +43,7 @@ pub(crate) fn list(core:&RouterCore)->Result<Vec<WatchView>,String>{
         }
         if watch.enabled {if let Ok(sid)=native_id(&watch.thread_id){
             watch.runtime=crate::native_runtime::claude(sid);if let Some(v)=watch.runtime.clone(){router_core::store::codex_watch::record_runtime(&watch.thread_id,&watch.cwd,v);}
-            if let Ok(s)=crate::claude_code::observed_session(core,sid,Some(&watch.cwd)){watch.snapshot=snapshot(&s);watch.checked_at=s.checked_at;}
+            if let Ok(s)=crate::claude_code::observed_session(core,sid,Some(&watch.cwd)){if let Some(title)=s.title.as_deref().filter(|t|desktop_title.is_none()&&!t.trim().is_empty()){watch.label=title.chars().take(120).collect();}watch.snapshot=snapshot(&s);watch.checked_at=s.checked_at;}
             tree=Some(crate::claude_task_tree::read(core,sid,&watch.cwd));
         }}
         let last_message_at=core.store.conversation_message_at(&watch.thread_id,&watch.cwd).ok().flatten();
@@ -70,9 +80,18 @@ pub(crate) fn state(core:&RouterCore,key:&str)->Result<Value,String>{
     let history_revision={use std::hash::{Hash,Hasher};let mut hash=std::collections::hash_map::DefaultHasher::new();json!(messages).to_string().hash(&mut hash);format!("claude-label-actions-v2:{:x}",hash.finish())};
     let native_ids=core.store.claude_manual_message_ids(key)?;
     let replies=core.store.watch_replies(key)?.into_iter().map(|r|{let native=native_ids.get(&r.id);let mut row=json!(r);if let Some(id)=native{row["nativeMessageId"]=json!(id);}row}).collect::<Vec<_>>();
-    Ok(json!({"runtime":crate::native_runtime::claude(native_id(key)?),"piChildren":crate::pi::presentation::children(core,key,&watch.cwd)?,"watch":watch,"provider":"CLAUDE_CODE","inputReady":ready,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"ownedTurnId":null,"controllableTurnId":null,"externalBusy":matches!(state,"RUNNING"|"WAITING_DECISION"),"replies":replies,"requests":[],"goal":null,"publicMessages":messages,"historyRevision":history_revision,"taskTree":task_tree,"ownerRequests":core.store.claude_owner_requests(key,watch.generation,native_id(key)?)?,"childResultsEnabled":core.store.child_results_enabled(key)?,"activity":if state=="RUNNING"{Some("EXECUTING")}else{None},"checkedAt":session.as_ref().map(|s|s.checked_at).unwrap_or(watch.checked_at)}))
+    let queued=replies.iter().filter(|r|r["status"]=="QUEUED").min_by_key(|r|r["createdAt"].as_i64().unwrap_or(0));
+    let queue_status=queued.map(|r|json!({"oldestReplyId":r["id"],"queuedCount":replies.iter().filter(|r|r["status"]=="QUEUED").count(),"waitingSince":r["createdAt"],"expiresAt":r["createdAt"].as_i64().unwrap_or(0)+30*60*1000,"reason":if replies.iter().any(|r|matches!(r["status"].as_str(),Some("UNKNOWN"|"SENDING"))){"PREVIOUS_WRITE_UNCONFIRMED"}else if matches!(state,"RUNNING"|"WAITING_DECISION"){"NATIVE_TURN_RUNNING"}else{"WAITING_FOR_NATIVE_DELIVERY"},"expiryMinutes":30}));
+    Ok(json!({"runtime":crate::native_runtime::claude(native_id(key)?),"piChildren":crate::pi::presentation::children(core,key,&watch.cwd)?,"watch":watch,"provider":"CLAUDE_CODE","inputReady":ready,"queueStatus":queue_status,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"ownedTurnId":null,"controllableTurnId":null,"externalBusy":matches!(state,"RUNNING"|"WAITING_DECISION"),"replies":replies,"requests":[],"goal":null,"publicMessages":messages,"historyRevision":history_revision,"taskTree":task_tree,"ownerRequests":core.store.claude_owner_requests(key,watch.generation,native_id(key)?)?,"childResultsEnabled":core.store.child_results_enabled(key)?,"activity":if state=="RUNNING"{Some("EXECUTING")}else{None},"checkedAt":session.as_ref().map(|s|s.checked_at).unwrap_or(watch.checked_at)}))
 }
 pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{
+    command_with_assistant(core,c,false)
+}
+pub(crate) fn assistant_send(core:&RouterCore,c:ChatCommand)->Result<Value,String>{
+    if !matches!(&c,ChatCommand::Send{..}){return Err("CLAUDE_ASSISTANT_OPERATION_UNSUPPORTED".into());}
+    command_with_assistant(core,c,true)
+}
+fn command_with_assistant(core:&RouterCore,c:ChatCommand,assistant:bool)->Result<Value,String>{
     let _cache=if matches!(&c,ChatCommand::Send{..}|ChatCommand::Upload{..}){Some(crate::attachment_cache::guard()?)}else{None};
     let encode=|r:WatchReply|serde_json::to_value(r).map_err(|_|"CLAUDE_RESPONSE_INVALID".to_string());
     match c {
@@ -81,6 +100,10 @@ pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{
             let session=crate::claude_code::observed_session(core,native_id(&thread_id)?,Some(&w.cwd))?;
             if generation!=w.generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}
             if !matches!(mode.as_str(),"SEND"|"QUEUE")||options.model.is_some()||options.effort.is_some(){return Err("CLAUDE_REPLY_OPTIONS_UNSUPPORTED".into());}
+            // Owner policy: new manual replies always wait for the current turn.
+            // Existing identities and already reviewed assistant payloads stay immutable.
+            let prior=core.store.watch_reply(&id)?;
+            let (mode,queue_requested)=if !assistant&&!core.store.is_member_auto_continue(&id)?&&prior.as_ref().is_none_or(|r|r.mode=="QUEUE"){("QUEUE".to_string(),true)}else{(mode,queue_requested)};
             let text=crate::watch_chat::claude_attachment_text(&w,&text,&options)?;
             let input=WatchReply{id,thread_id,cwd:w.cwd,generation,source_sequence,expected_turn_id,mode,text,options:serde_json::to_value(options).map_err(|_|"CLAUDE_RESPONSE_INVALID")?,payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
             // A duplicate ID checks the exact payload and returns its old receipt;
@@ -89,9 +112,10 @@ pub(crate) fn command(core:&RouterCore,c:ChatCommand)->Result<Value,String>{
             if input.mode=="QUEUE"&&!queue_requested{return Err("REPLY_EXPLICIT_QUEUE_REQUIRED: 排队需要明确选择，请重新打开对话后重试。".into());}
             if session.state=="WAITING_DECISION"{return Err("CLAUDE_NATIVE_APPROVAL_PENDING".into());}
             if input.mode=="SEND"&&!core.store.claude_manual_ready(&session.session_id,&session.instance_id)?{return Err("CLAUDE_INPUT_PLUGIN_NOT_READY".into());}
-            if input.expected_turn_id!=session.turn_id{return Err("REPLY_TURN_CHANGED_REFRESH".into());}
+            if input.mode!="QUEUE"&&input.expected_turn_id!=session.turn_id{return Err("REPLY_TURN_CHANGED_REFRESH".into());}
             if input.mode=="SEND"&&!matches!(session.state.as_str(),"COMPLETE"|"FAILED"|"INTERRUPTED"|"EMPTY"|"LIMITED"){return Err("REPLY_EXTERNAL_STATE_UNCONFIRMED".into());}
             if input.mode=="QUEUE"&&!matches!(session.state.as_str(),"RUNNING"|"SESSION_START"|"COMPLETE"|"EMPTY"){return Err("REPLY_TURN_CHANGED_REFRESH".into());}
+            if assistant{return encode(core.store.prepare_claude_assistant_reply(&input,&session.instance_id)?);}
             let r=core.store.prepare_watch_reply(&input)?;
             if let Err(error)=core.store.enqueue_claude_manual(&r,&session.instance_id){
                 let code=match error.as_str(){"CLAUDE_TARGET_CHANGED"=>"CLAUDE_TARGET_CHANGED",_=>"CLAUDE_PREWRITE_FAILED"};

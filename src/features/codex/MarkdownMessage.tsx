@@ -1,3 +1,4 @@
+import {isLocalReference as isLocal,localFileHref} from "./localFileReference";
 import {t as uiText,useLanguage} from "../../i18n";
 import ReactMarkdown, {defaultUrlTransform,type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -15,13 +16,12 @@ interface Props {
 function nodeText(node:ReactNode):string{return Children.toArray(node).map(value=>typeof value==='string'||typeof value==='number'?String(value):isValidElement<{children?:ReactNode}>(value)?nodeText(value.props.children):'').join('');}
 function headingId(node:ReactNode){return nodeText(node).trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu,'').replace(/\s/g,'-');}
 function imageSource(source:string){if(/^https:\/\//i.test(source))return source;if(/^data:image\/(png|jpeg|gif|webp);base64,/i.test(source)&&source.length<=12*1024*1024)return source;return null;}
-function isLocal(source:string){return !/^(https?:|mailto:|#)/i.test(source);}
-function MediaImage({source,alt,media}:{source:string;alt:string;media?:MediaResolver}){
+function MediaImage({source,alt,media,openFile}:{source:string;alt:string;media?:MediaResolver;openFile?:(source:string)=>void}){
  useLanguage();
  const openPreview=useContext(MediaPreviewContext);
  const[uri,setUri]=useState<string|null>(()=>imageSource(source));const[failed,setFailed]=useState(false);
  useEffect(()=>{let alive=true;setFailed(false);const direct=imageSource(source);setUri(direct);if(!direct&&media)void media(source).then(file=>{if(!file.mime.startsWith("image/"))throw Error("not an image");if(alive)setUri(`data:${file.mime};base64,${file.data}`);}).catch(()=>{if(alive)setFailed(true);});else if(!direct)setFailed(true);return()=>{alive=false;};},[source,media?.scopeKey??media]);
- return <span className="v5-message-image">{uri&&!failed?<button type="button" aria-label={uiText("查看图片：{0}", alt||uiText("图片"))} onClick={()=>openPreview?.({uri,alt})}><img src={uri} alt={alt||uiText("图片")} loading="lazy" crossOrigin="anonymous" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/></button>:<span>{failed?uiText("图片暂不可用：{0}", alt||source):uiText("图片加载中…")}{failed&&media&&isLocal(source)&&<button type="button" onClick={()=>void media(source,true).then(file=>{if(!file.mime.startsWith("image/"))return download(source,media);setUri(`data:${file.mime};base64,${file.data}`);setFailed(false);}).catch(()=>setFailed(true))}>{uiText("查看本地文件")}</button>}{failed&&/^https:\/\//i.test(source)&&<a href={source} target="_blank" rel="noreferrer noopener">{uiText("打开原图")}</a>}</span>}</span>;
+ return <span className="v5-message-image">{uri&&!failed?<button type="button" aria-label={uiText("查看图片：{0}", alt||uiText("图片"))} onClick={()=>openPreview?.({uri,alt})}><img src={uri} alt={alt||uiText("图片")} loading="lazy" crossOrigin="anonymous" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/></button>:<span>{failed?uiText("图片暂不可用：{0}", alt||source):uiText("图片加载中…")}{failed&&media&&isLocal(source)&&<button type="button" onClick={()=>openFile?openFile(source):void media(source,true).then(file=>{if(!file.mime.startsWith("image/"))return download(source,media);setUri(`data:${file.mime};base64,${file.data}`);setFailed(false);}).catch(()=>setFailed(true))}>{uiText("查看本地文件")}</button>}{failed&&/^https:\/\//i.test(source)&&<a href={source} target="_blank" rel="noreferrer noopener">{uiText("打开原图")}</a>}</span>}</span>;
 }
 function download(source:string,media:MediaResolver){return media(source,true).then(file=>{const bytes=Uint8Array.from(atob(file.data),c=>c.charCodeAt(0));const href=URL.createObjectURL(new Blob([bytes],{type:file.mime}));const a=document.createElement("a");a.href=href;a.download=file.filename;a.click();setTimeout(()=>URL.revokeObjectURL(href),10000);});}
 
@@ -46,11 +46,11 @@ export const MarkdownMessage = memo(function MarkdownMessage({ text,media }: Pro
   const content=useRef<HTMLDivElement>(null);
   const components=useMemo<Components>(()=>({
           ...Object.fromEntries([1,2,3,4,5,6].map(level=>[`h${level}`,({children}:{children?:ReactNode})=>createElement(`h${level}`,{id:headingId(children)},children)])),
-          code:({children,className})=>{const path=nodeText(children);return !className&&!path.includes('\n')&&/^(?:[a-z]:[\\/]|\.{0,2}\/)?[^<>]+\.(?:md|txt|csv|json|png|jpg|jpeg|gif|webp|rs|ts|tsx|js|jsx|py|cs|css|html|yaml|yml|toml|log|xml|sql|pdf|xlsx)(?:#L\d+|:\d+(?::\d+)?)?$/i.test(path)&&media?<code><a href="#" onClick={e=>{e.preventDefault();setPreviewSource(path);}}>{children}</a></code>:<code className={className}>{children}</code>;},
+          code:({children,className})=>{const path=nodeText(children);return !className&&!path.includes('\n')&&/^(?:[a-z]:[\\/]|\.{0,2}\/)?[^<>]+\.(?:md|txt|csv|json|png|jpg|jpeg|gif|webp|rs|ts|tsx|js|jsx|py|cs|css|html|yaml|yml|toml|log|xml|sql|pdf|xlsx|mp4|mov|webm|mp3|wav|m4a|ogg)(?:#L\d+|:\d+(?::\d+)?)?$/i.test(path)&&media?<code><a href={localFileHref(path)} onClick={e=>{e.preventDefault();setPreviewSource(path);}}>{children}</a></code>:<code className={className}>{children}</code>;},
           table:({children})=><div className="r2-table-scroll" role="region" tabIndex={0} aria-label={uiText("表格，可左右滚动")}><table>{children}</table></div>,
           pre:({children})=><CodeBlock>{children}</CodeBlock>,
-          a: ({ href, children }) => href?.startsWith("#")?<a href={href} onClick={e=>{e.preventDefault();let id=href.slice(1);try{id=decodeURIComponent(id);}catch{}Array.from(content.current?.querySelectorAll("[id]")??[]).find(node=>node.id===id)?.scrollIntoView?.({block:"start"});}}>{children}</a>:href&&isLocal(href)?<a href="#" onClick={e=>{e.preventDefault();if(media)setPreviewSource(href);else setFileError(uiText("附件预览暂不可用。"));}}>{children}</a>:<a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
-          img: ({ alt, src }) => <MediaImage source={typeof src==="string"?src:""} alt={alt??""} media={media}/>,
+          a: ({ href, children }) => href?.startsWith("#")?<a href={href} onClick={e=>{e.preventDefault();let id=href.slice(1);try{id=decodeURIComponent(id);}catch{}Array.from(content.current?.querySelectorAll("[id]")??[]).find(node=>node.id===id)?.scrollIntoView?.({block:"start"});}}>{children}</a>:href&&isLocal(href)?<a href={localFileHref(href)} onClick={e=>{e.preventDefault();if(media)setPreviewSource(href);else setFileError(uiText("附件预览暂不可用。"));}}>{children}</a>:<a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
+          img: ({ alt, src }) => <MediaImage source={typeof src==="string"?src:""} alt={alt??""} media={media} openFile={setPreviewSource}/>,
   }),[media?.scopeKey??media]);
   return (
     <MediaPreviewBoundary><div className="markdown-message" ref={content}>

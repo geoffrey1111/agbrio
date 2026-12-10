@@ -3,12 +3,40 @@ use crate::host_application::Session;
 use router_core::claude_code::Event;
 use router_core::store::role_bridge::RoleBindingInput;
 use std::{collections::HashMap,sync::{Arc,Mutex}};
+#[test] fn native_claude_titles_reach_phone_candidates_and_observed_chats_without_provider_writes() {
+ let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};
+ let pair=store.create_claude_connection().unwrap();let sid="10000000-0000-4000-8000-000000000003";
+ ingest(&core,&pair.token,&event(temp.path(),sid,"SESSION_START",1)).unwrap();
+ let projects=temp.path().join("projects");let folder=projects.join("fixture");std::fs::create_dir_all(&folder).unwrap();
+ let path=folder.join(format!("{sid}.jsonl"));let body=serde_json::json!({"sessionId":sid,"cwd":temp.path(),"type":"user","message":{"role":"user","content":"手机监听应显示这个标题"}}).to_string();std::fs::write(&path,&body).unwrap();
+ *crate::claude_transcript::TEST_PROJECTS.lock().unwrap()=Some(projects);
+ *crate::claude_code_desktop::TEST_ROOTS.lock().unwrap()=vec![];
+ assert_eq!(catalog(&core).unwrap().sessions[0].title.as_deref(),Some("手机监听应显示这个标题"));
+ assert_eq!(observed_session(&core,sid,None).unwrap().title.as_deref(),Some("手机监听应显示这个标题"));
+ let candidates=crate::codex_watch::candidates(&core).unwrap();
+ let candidate=candidates.threads.iter().find(|t|t.id==format!("claude_code:{sid}")).unwrap();
+ assert_eq!(candidate.label,"手机监听应显示这个标题");
+ use std::io::Write;let mut out=std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+ writeln!(out,"\n{}",serde_json::json!({"type":"custom-title","sessionId":sid,"customTitle":"重命名即时刷新"})).unwrap();
+ assert_eq!(catalog(&core).unwrap().sessions[0].title.as_deref(),Some("重命名即时刷新"));
+ let key=format!("claude_code:{sid}");crate::claude_chat::enable(&core,&key).unwrap();
+ assert_eq!(crate::claude_chat::list(&core).unwrap()[0].watch.label,"重命名即时刷新");
+ let app=temp.path().join("app");let metadata=app.join("claude-code-sessions/account/org");std::fs::create_dir_all(&metadata).unwrap();
+ std::fs::write(metadata.join("local_fixture.json"),format!("{{\"title\":\"桌面标题优先\",\"cliSessionId\":\"{sid}\",\"cwd\":{}}}",serde_json::to_string(temp.path()).unwrap())).unwrap();
+ *crate::claude_code_desktop::TEST_ROOTS.lock().unwrap()=vec![app];
+ assert_eq!(catalog(&core).unwrap().sessions[0].title.as_deref(),Some("桌面标题优先"));
+ assert_eq!(crate::claude_chat::list(&core).unwrap()[0].watch.label,"桌面标题优先");
+ assert!(core.session.lock().unwrap().adapter.is_none());assert!(store.claude_session(sid).unwrap().title.is_none());
+ *crate::claude_transcript::TEST_PROJECTS.lock().unwrap()=None;
+ *crate::claude_code_desktop::TEST_ROOTS.lock().unwrap()=vec![];
+}
 fn event(root:&std::path::Path,session:&str,kind:&str,sequence:i64)->Event {
  Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:session.into(),instance_id:format!("20000000-0000-4000-8000-{}",&session[24..]),sequence,cwd:root.to_string_lossy().into(),version:"2.1.286".into(),kind:kind.into(),turn_id:None,text:None,completed_at:None}
 }
 #[test]fn codex_wait_http_is_local_metadata_only_and_never_opens_a_provider(){
  let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::default(),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::default(),store:store.clone()};let host=crate::HostRuntime::default();
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};let host=crate::HostRuntime::default();
  *host.test_web_auth.lock().unwrap()=Some(Arc::new(crate::web_auth::WebAuth::open(None).unwrap()));
  let config=crate::mobile_http::MobileHttpConfig{port:0,allowed_host:"127.0.0.1:0".into(),allowed_origin:"http://127.0.0.1:0".into(),access_issuer:String::new(),access_audience:String::new(),access_jwks_url:String::new(),static_dir:temp.path().into()};
  host.ensure_mobile(core.clone(),config);let address=host.mobile_address().unwrap();let pair=store.create_claude_connection().unwrap();let sid="10000000-0000-4000-8000-000000000001";let e=event(temp.path(),sid,"SESSION_START",1);store.ingest_claude_event(&pair.token,&e).unwrap();
@@ -22,7 +50,7 @@ fn event(root:&std::path::Path,session:&str,kind:&str,sequence:i64)->Event {
 }
 #[test]fn manual_claude_chat_uses_current_bridge_generation_and_never_enables_mcp_writes(){
  let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::new(Default::default()),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::new(Mutex::new(HashMap::new())),store:store.clone()};
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};
  let pair=store.create_claude_connection().unwrap();let sid="10000000-0000-4000-8000-000000000001";
  ingest(&core,&pair.token,&event(temp.path(),sid,"SESSION_START",1)).unwrap();
  let project=store.create_project("fictional".into(),None).unwrap();let w=store.create_workstream(&project.id,"fictional".into()).unwrap();
@@ -35,14 +63,17 @@ fn event(root:&std::path::Path,session:&str,kind:&str,sequence:i64)->Event {
  let mut beat=event(temp.path(),sid,"HEARTBEAT",4);beat.turn_id=Some(turn.clone());ingest(&core,&pair.token,&beat).unwrap();store.offer_claude_manual(&pair.token,&beat).unwrap();assert_eq!(crate::claude_chat::state(&core,&key).unwrap()["inputReady"],true);
  let command=|generation|crate::watch_chat::ChatCommand::Send{queue_requested:false,thread_id:key.clone(),id:uuid::Uuid::new_v4().to_string(),generation,source_sequence:None,expected_turn_id:Some(turn.clone()),mode:"SEND".into(),text:"owner supplied actual reply".into(),options:Default::default()};
  assert_eq!(crate::claude_chat::command(&core,command(generation-1)).unwrap_err(),"REPLY_TARGET_CHANGED_REFRESH");
- let r=crate::claude_chat::command(&core,command(generation)).unwrap();assert_eq!(r["status"],"QUEUED");let offered=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(offered.session_id,sid);
+ let r=crate::claude_chat::command(&core,command(generation)).unwrap();assert_eq!(r["status"],"QUEUED");assert_eq!(r["mode"],"QUEUE");
+ let mut retry=command(generation);if let crate::watch_chat::ChatCommand::Send{id,..}=&mut retry{*id=r["id"].as_str().unwrap().to_string();}
+ assert_eq!(crate::claude_chat::command(&core,retry).unwrap(),r);
+ let offered=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert_eq!(offered.session_id,sid);
  assert!(!router_core::claude_code::WRITES_ENABLED);assert_eq!(router_core::claude_code::require_write_capability().unwrap_err(),"CLAUDE_WRITES_DISABLED_BY_OWNER");
  assert!(crate::claude_chat::command(&core,crate::watch_chat::ChatCommand::Stop{thread_id:key,turn_id:turn}).is_err());
 }
 #[test] fn claude_fixture_bridge_read_review_and_send_gate_without_any_provider() {
  let temp=tempfile::tempdir().unwrap();
  let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::new(Default::default()),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::new(Mutex::new(HashMap::new())),store:store.clone()};
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};
  let pair=store.create_claude_connection().unwrap();
  let a="10000000-0000-4000-8000-000000000001";let b="10000000-0000-4000-8000-000000000002";
  for session in [a,b] {ingest(&core,&pair.token,&event(temp.path(),session,"SESSION_START",1)).unwrap();}
@@ -81,7 +112,7 @@ fn event(root:&std::path::Path,session:&str,kind:&str,sequence:i64)->Event {
 #[test] fn every_unarchived_desktop_conversation_is_selectable_before_it_reports() {
  let temp=tempfile::tempdir().unwrap();
  let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::new(Default::default()),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::new(Mutex::new(HashMap::new())),store:store.clone()};
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};
  let pair=store.create_claude_connection().unwrap();
  let live="10000000-0000-4000-8000-000000000001";let quiet="10000000-0000-4000-8000-000000000003";let archived="10000000-0000-4000-8000-000000000004";
  ingest(&core,&pair.token,&event(temp.path(),live,"SESSION_START",1)).unwrap();
@@ -109,7 +140,7 @@ fn event(root:&std::path::Path,session:&str,kind:&str,sequence:i64)->Event {
 #[test] fn owner_relay_into_claude_rides_the_plugin_heartbeat_at_most_once() {
  let temp=tempfile::tempdir().unwrap();let db=temp.path().join("router.db");
  let store=Arc::new(crate::RouterStore::open_at(&db).unwrap());
- let core=RouterCore{chatgpt:Arc::new(Default::default()),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::new(Mutex::new(HashMap::new())),store:store.clone()};
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};
  let pair=store.create_claude_connection().unwrap();
  let a="10000000-0000-4000-8000-000000000001";let b="10000000-0000-4000-8000-000000000002";
  for session in [a,b] {ingest(&core,&pair.token,&event(temp.path(),session,"SESSION_START",1)).unwrap();}
@@ -156,7 +187,7 @@ fn event(root:&std::path::Path,session:&str,kind:&str,sequence:i64)->Event {
 #[test]
 fn native_setup_uses_live_listener_not_deployment_parser_or_working_directory(){
  let temp=tempfile::tempdir().unwrap();
- let core=RouterCore{chatgpt:Arc::default(),session:Arc::default(),completed_chatgpt_responses:Arc::default(),store:Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap())};
+ let core=RouterCore{session:Arc::default(),store:Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap())};
  let host=crate::HostRuntime::default();
  assert!(setup(&core,&host,temp.path()).is_err());assert!(core.store.claude_connections().unwrap().is_empty());
  let plugin=temp.path().join("claude-code-plugin/.claude-plugin");std::fs::create_dir_all(&plugin).unwrap();std::fs::write(plugin.join("plugin.json"),"{}").unwrap();
@@ -226,7 +257,7 @@ impl crate::claude_code_desktop::PluginAdmin for FakePluginAdmin {
  }
 }
 fn connection_fixture(temp:&tempfile::TempDir)->(RouterCore,crate::HostRuntime,std::path::PathBuf,FakePluginAdmin){
- let core=RouterCore{chatgpt:Arc::default(),session:Arc::default(),completed_chatgpt_responses:Arc::default(),store:Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap())};
+ let core=RouterCore{session:Arc::default(),store:Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap())};
  let host=crate::HostRuntime::default();*host.test_web_auth.lock().unwrap()=Some(Arc::new(crate::web_auth::WebAuth::open(None).unwrap()));
  host.ensure_mobile(core.clone(),crate::mobile_http::MobileHttpConfig{port:0,allowed_host:"127.0.0.1:0".into(),allowed_origin:"http://127.0.0.1:0".into(),access_issuer:String::new(),access_audience:String::new(),access_jwks_url:String::new(),static_dir:temp.path().into()});
  let package=temp.path().join("claude-code-plugin/.claude-plugin");let cache=temp.path().join("cache/agbrio-observation/agbrio-bridge/0.1.2/.claude-plugin");
@@ -301,7 +332,7 @@ fn connection_fixture(temp:&tempfile::TempDir)->(RouterCore,crate::HostRuntime,s
 fn owner_reply_before_first_plugin_registration_waits_and_delivers_once(){
  let temp=tempfile::tempdir().unwrap();
  let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::default(),session:Arc::default(),completed_chatgpt_responses:Arc::default(),store:store.clone()};
+ let core=RouterCore{session:Arc::default(),store:store.clone()};
  let pair=store.create_claude_connection().unwrap();
  let sid="10000000-0000-4000-8000-000000000001";let key=format!("claude_code:{sid}");
  let cwd=temp.path().to_string_lossy().to_string();let turn="claude_turn:original";
@@ -328,7 +359,7 @@ fn owner_reply_before_first_plugin_registration_waits_and_delivers_once(){
 }
 #[test] fn opening_an_unwatched_session_projects_the_native_turn_without_rewriting_store(){
  let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::default(),session:Arc::default(),completed_chatgpt_responses:Arc::default(),store:store.clone()};
+ let core=RouterCore{session:Arc::default(),store:store.clone()};
  let sid="10000000-0000-4000-8000-0000000000c1";let cwd=temp.path().to_string_lossy().to_string();
  let pair=store.create_claude_connection().unwrap();ingest(&core,&pair.token,&event(temp.path(),sid,"SESSION_START",1)).unwrap();
  store.apply_claude_transcript(sid,&cwd,"COMPLETE",Some("claude_turn:old"),None).unwrap();
@@ -364,7 +395,7 @@ fn owner_reply_before_first_plugin_registration_waits_and_delivers_once(){
 }
 #[test] fn a_bridge_receives_a_claude_reply_from_the_transcript_even_without_plugin_turn_events(){
  let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
- let core=RouterCore{chatgpt:Arc::new(Default::default()),session:Arc::new(Mutex::new(Session::default())),completed_chatgpt_responses:Arc::new(Mutex::new(HashMap::new())),store:store.clone()};
+ let core=RouterCore{session:Arc::new(Mutex::new(Session::default())),store:store.clone()};
  let pair=store.create_claude_connection().unwrap();
  let a="10000000-0000-4000-8000-0000000000a1";let b="10000000-0000-4000-8000-0000000000b1";
  for s in [a,b]{ingest(&core,&pair.token,&event(temp.path(),s,"SESSION_START",1)).unwrap();}
@@ -402,7 +433,7 @@ fn owner_reply_before_first_plugin_registration_waits_and_delivers_once(){
 }
 
 #[test]fn owner_phone_image_upload_uses_existing_claude_manual_receipt_once(){
- let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());let core=RouterCore{store:store.clone(),chatgpt:Arc::default(),session:Arc::default(),completed_chatgpt_responses:Arc::default()};let pair=store.create_claude_connection().unwrap();let sid="10000000-0000-4000-8000-000000000001";let key=format!("claude_code:{sid}");let start=event(temp.path(),sid,"SESSION_START",1);ingest(&core,&pair.token,&start).unwrap();let turn="claude_turn:photo";store.apply_claude_transcript(sid,&start.cwd,"COMPLETE",Some(turn),None).unwrap();crate::claude_chat::enable(&core,&key).unwrap();let beat=event(temp.path(),sid,"HEARTBEAT",2);ingest(&core,&pair.token,&beat).unwrap();store.offer_claude_manual(&pair.token,&beat).unwrap();
+ let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());let core=RouterCore{store:store.clone(),session:Arc::default(),};let pair=store.create_claude_connection().unwrap();let sid="10000000-0000-4000-8000-000000000001";let key=format!("claude_code:{sid}");let start=event(temp.path(),sid,"SESSION_START",1);ingest(&core,&pair.token,&start).unwrap();let turn="claude_turn:photo";store.apply_claude_transcript(sid,&start.cwd,"COMPLETE",Some(turn),None).unwrap();crate::claude_chat::enable(&core,&key).unwrap();let beat=event(temp.path(),sid,"HEARTBEAT",2);ingest(&core,&pair.token,&beat).unwrap();store.offer_claude_manual(&pair.token,&beat).unwrap();
  use base64ct::{Base64,Encoding};let mut png=std::io::Cursor::new(Vec::new());image::DynamicImage::new_rgb8(2,2).write_to(&mut png,image::ImageFormat::Png).unwrap();let uploaded=crate::claude_chat::command(&core,crate::watch_chat::ChatCommand::Upload{thread_id:key.clone(),name:"phone.png".into(),data:Base64::encode_string(png.get_ref())}).unwrap();let generation=store.codex_chat_context(&key).unwrap().generation;let id=uuid::Uuid::new_v4().to_string();let send=||crate::watch_chat::ChatCommand::Send{queue_requested:false,thread_id:key.clone(),id:id.clone(),generation,source_sequence:None,expected_turn_id:Some(turn.into()),mode:"SEND".into(),text:"请检查这张图".into(),options:crate::watch_chat::ReplyOptions{attachments:vec![uploaded["id"].as_str().unwrap().into()],..Default::default()}};
  let r=crate::claude_chat::command(&core,send()).unwrap();assert_eq!(r["status"],"QUEUED");assert_eq!(crate::claude_chat::command(&core,send()).unwrap(),r);let native=store.offer_claude_manual(&pair.token,&beat).unwrap().unwrap();assert!(native.text.contains("attachment.png"));assert!(native.text.starts_with("请检查这张图"));assert!(store.offer_claude_manual(&pair.token,&beat).unwrap().is_none());let receipt=router_core::store::claude_manual::ManualReceipt{request_id:id.clone(),session_id:sid.into(),instance_id:start.instance_id,cwd:start.cwd,status:"SENT".into(),message_id:Some(uuid::Uuid::new_v4().to_string()),text_sha256:native.text_sha256};store.accept_claude_manual_receipt(&pair.token,&receipt).unwrap();assert_eq!(store.watch_reply(&id).unwrap().unwrap().status,"SENT");assert_eq!(store.watch_replies(&key).unwrap().len(),1);
 }
@@ -412,4 +443,63 @@ fn owner_reply_before_first_plugin_registration_waits_and_delivers_once(){
  let package=temp.path().join("claude-code-plugin/.claude-plugin/plugin.json");let mut manifest:serde_json::Value=serde_json::from_slice(&std::fs::read(&package).unwrap()).unwrap();manifest["version"]=serde_json::json!("0.1.3");std::fs::write(package,manifest.to_string()).unwrap();admin.update_version=Some("0.1.3".into());
  let sid=uuid::Uuid::new_v4().to_string();let pair=core.store.create_claude_connection().unwrap();ingest(&core,&pair.token,&event(temp.path(),&sid,"SESSION_START",1)).unwrap();record_plugin_version(&sid,"0.1.2");
  assert_eq!(connect_admin(&core,&host,temp.path(),&admin,&cache).unwrap().phase,"WAITING_SESSION");assert!(admin.calls.lock().unwrap().iter().any(|args|args.get(1).map(String::as_str)==Some("update")));host.shutdown(&core);
+}
+
+#[test]
+fn explicit_connection_renews_expired_same_host_and_preserves_existing_managed_subscription(){
+ let temp=tempfile::tempdir().unwrap();let(core,host,cache,admin)=connection_fixture(&temp);
+ let old=core.store.create_claude_connection().unwrap();
+ let origin=format!("http://{}",host.mobile_address().unwrap());
+ for id in ["agbrio-bridge@agbrio-observation","agbrio-bridge@inline"] {
+  admin.configured.lock().unwrap().insert(id.into(),(origin.clone(),old.token.clone()));
+ }
+ let sid=uuid::Uuid::new_v4().to_string();let mut publisher=event(temp.path(),&sid,"SESSION_START",1);
+ ingest(&core,&old.token,&publisher).unwrap();
+ let source=uuid::Uuid::new_v4().to_string();
+ core.store.enable_codex_watch(&source,"Executor",&publisher.cwd,&router_core::store::codex_watch::WatchSnapshot{
+  state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()
+ }).unwrap();
+ let change=|value|core.store.change_management_zone(&serde_json::from_value(value).unwrap()).unwrap();
+ let area=change(serde_json::json!({"action":"CREATE","requestId":uuid::Uuid::new_v4(),"name":"Fixture","managerId":format!("claude_code:{sid}")}));
+ change(serde_json::json!({"action":"ADD","requestId":uuid::Uuid::new_v4(),"zoneId":area["zoneId"],"revision":1,"threadId":source,"generation":1}));
+ let before=core.store.management_zones().unwrap()["zones"].clone();
+ let original=before[0]["members"][0]["subscriptions"][0]["id"].clone();
+ assert_eq!(core.store.claude_connection_policy().unwrap()["days"],365);
+ assert!(core.store.set_claude_connection_days(9999).is_err());
+ core.store.set_claude_connection_days(730).unwrap();
+ assert_eq!(core.store.claude_connection_policy().unwrap()["latestExpiresAt"],old.expires_at);
+ let db=rusqlite::Connection::open(temp.path().join("router.db")).unwrap();
+ db.execute("UPDATE claude_connections SET expires_at=0 WHERE id=?1",[&old.connection_id]).unwrap();
+ drop(db);
+ let request=|instance:&str|serde_json::from_value(serde_json::json!({
+  "sessionId":sid,"instanceId":instance,"cwd":publisher.cwd,"action":"REGISTER","threadId":source,"generation":1,"followTask":true
+ })).unwrap();
+ assert_eq!(crate::codex_notices::register(&core,&old.token,&request(&publisher.instance_id)).unwrap_err(),"CLAUDE_CONNECTION_UNAUTHORIZED");
+ assert_eq!(connect_admin(&core,&host,temp.path(),&admin,&cache).unwrap().phase,"WAITING_SESSION");
+ let new_token=admin.configured.lock().unwrap()["agbrio-bridge@inline"].1.clone();
+ assert_ne!(new_token,old.token);
+ assert_eq!(core.store.claude_connections().unwrap().len(),2);
+ let remaining=core.store.claude_connections().unwrap()[0].expires_at-crate::local_safety::now();
+ assert!((730*86_400_000-60_000..=730*86_400_000).contains(&remaining));
+ let request_before_reload=request(&publisher.instance_id);
+ assert!(crate::codex_notices::register(&core,&new_token,&request_before_reload).is_err());
+ publisher.event_id=uuid::Uuid::new_v4().to_string();
+ publisher.instance_id=uuid::Uuid::new_v4().to_string();
+ ingest(&core,&new_token,&publisher).unwrap();
+ let result=crate::codex_notices::register(&core,&new_token,&request(&publisher.instance_id)).unwrap();
+ assert_eq!(result["subscription"]["id"],original);
+ assert_eq!(result["alreadyRegistered"],true);
+ let after=core.store.management_zones().unwrap()["zones"].clone();
+ assert_eq!(after[0]["revision"],before[0]["revision"]);
+ assert_eq!(after[0]["members"][0]["subscriptions"],before[0]["members"][0]["subscriptions"]);
+ assert_eq!(connect_admin(&core,&host,temp.path(),&admin,&cache).unwrap().phase,"WAITING_SESSION");
+ assert_eq!(core.store.claude_connections().unwrap().len(),2);
+ host.shutdown(&core);
+}
+
+#[test]fn refresh_bridge_only_preserves_configuration_disabled_state_and_never_installs_or_reloads(){
+ let temp=tempfile::tempdir().unwrap();let(_core,_host,cache,mut admin)=connection_fixture(&temp);
+ let package=temp.path().join("claude-code-plugin/.claude-plugin/plugin.json");let mut manifest:serde_json::Value=serde_json::from_slice(&std::fs::read(&package).unwrap()).unwrap();manifest["version"]=serde_json::json!("0.1.27");std::fs::write(package,manifest.to_string()).unwrap();admin.update_version=Some("0.1.27".into());*admin.enabled.lock().unwrap()=false;
+ let result=refresh_plugin_at(temp.path(),&admin,&cache).unwrap();assert_eq!(result["pluginVersion"],"0.1.27");assert_eq!(result["configurationChanged"],false);assert!(!*admin.enabled.lock().unwrap());assert!(admin.configured.lock().unwrap().is_empty());assert!(admin.calls.lock().unwrap().iter().all(|args|matches!(args.get(1).map(String::as_str),Some("list"|"update"))));
+ *admin.installed.lock().unwrap()=false;assert_eq!(refresh_plugin_at(temp.path(),&admin,&cache).unwrap_err(),"CLAUDE_PLUGIN_USER_INSTALL_REQUIRED");
 }

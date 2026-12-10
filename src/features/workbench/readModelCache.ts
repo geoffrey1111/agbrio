@@ -111,7 +111,10 @@ export class ReadModelCache {
   private async tick() {
     if (!this.background && document.visibilityState === "hidden") return;
     const now = Date.now();
-    const due = [...this.entries.entries()].filter(([, e]) => e.loader && !e.pending && e.due <= now && (e.listeners.size || now - e.touched < 20 * 60 * 1000)).sort((a,b) => Number(b[1].listeners.size>0)-Number(a[1].listeners.size>0)||a[1].due-b[1].due);
+    // Leaving a chat must not keep its full state/history on a five-second
+    // clock for twenty minutes. Visible subscribers retain their live cadence;
+    // inactive conversation caches may stay warm at most twice per minute.
+    const due = [...this.entries.entries()].filter(([key, e]) => e.loader && !e.pending && e.due <= now && (e.listeners.size || now - e.touched < 20 * 60 * 1000) && (e.listeners.size || !/^(chat|history):/.test(key) || e.value === undefined || now-e.at >= 30000)).sort((a,b) => Number(b[1].listeners.size>0)-Number(a[1].listeners.size>0)||a[1].due-b[1].due);
     for (const [key, e] of due) { if (this.running >= (e.listeners.size?6:2)) continue; void this.load(key, e).catch(() => undefined); }
     const inactive = [...this.entries.entries()].filter(([, e]) => !e.listeners.size && !e.pending).sort((a,b) => b[1].touched - a[1].touched);
     const expired = inactive.filter(([,e],index)=>index>=96||(e.at>0&&now-e.at>=MAX_AGE));

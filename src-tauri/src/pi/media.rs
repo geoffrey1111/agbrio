@@ -87,6 +87,7 @@ pub(crate) fn read(
             .as_deref()
             .ok_or("PI_SESSION_FILE_UNCONFIRMED")?,
     );
+    let file=crate::storage_layout::physical_owned_path(&file)?;
     let parent = super::permissions::canonical_directory(&super::session::plain(
         file.parent().ok_or("MEDIA_SOURCE_MISMATCH")?,
     ))?;

@@ -17,22 +17,23 @@ native-board-acceptance = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono = "0.4"
 futures-util = "0.3"
 dom_query = "=0.27.0"
 router-core = { path = "../crates/router-core" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 hmac = "0.12"
 hickory-proto = "=0.26.3"
 time = { version = "0.3", features = ["formatting", "local-offset", "parsing"] }
-tauri = { version = "2", features = ["tray-icon", "image-ico", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-ico", "image-png", "protocol-asset"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "stream"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 axum = { version = "0.8.9", features = ["json"] }
-tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
+tokio = { version = "1", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util", "fs"] }
 tower-http = { version = "0.6", features = ["fs", "compression-gzip"] }
 jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
 web-push-native = "0.5"
@@ -41,13 +42,15 @@ image = { version = "=0.25.10", default-features = false, features = ["png", "jp
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 tauri-plugin-updater = "=2.12.0"
 semver = "1"
+zip = { version = "=4.6.1", default-features = false, features = ["deflate"] }
+quick-xml = "=0.41.0"
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-single-instance = "2.4.4"
 winreg = "0.55"
 windows-core = "0.61.2"
-windows = { version = "0.61.3", features = ["Data_Xml_Dom", "UI_Notifications", "Security_Credentials", "Win32_System_WinRT", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Notifications", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_JobObjects"] }
+windows = { version = "0.61.3", features = ["Data_Xml_Dom", "UI_Notifications", "Security_Credentials", "Win32_System_WinRT", "Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Notifications", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_Ole", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 flate2 = "=1.1.9"
@@ -72,6 +75,6 @@ windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Co
 flate2 = "=1.1.9"
 tar = "=0.4.46"
 plist = "=1.10.0"
-
+router-core = { path = "../crates/router-core", features = ["test-support"] }
 tempfile = "3"
 minisign-verify = "=0.2.5"

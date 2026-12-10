@@ -1,20 +1,10 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
-import {SharedCodexConnection} from './SharedCodexConnection';
 import {PiSettings} from './PiSettings';
 import {DesktopUpdateSettings, type UpdateApi} from './DesktopUpdateSettings';
 import {ResourceMonitorSettings} from './ResourceMonitorSettings';
 
 afterEach(cleanup);
-
-it('unsupported shared Codex exposes neither Windows administrator controls nor a launch action', async () => {
-  const setup = vi.fn();
-  render(<SharedCodexConnection api={{status:async()=>({enabled:false,ready:false,desktopConnected:false,state:'UNSUPPORTED'}),setup}}/>);
-  await screen.findByText('该平台尚未支持');
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  expect(screen.queryByRole('button')).toBeNull();
-  expect(setup).not.toHaveBeenCalled();
-});
 
 it('unsupported Pi is distinct from a missing installation and cannot grant a workspace', async () => {
   const authorize = vi.fn();

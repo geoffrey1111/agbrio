@@ -1,4 +1,5 @@
 import {dismissAttention,replyAttentionKey,decisionAttentionKey} from './attentionDismissals';
+import {readModels} from './readModelCache';
 import * as mediaModule from "../codex/messageMedia";
 import { act,cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,10 +8,84 @@ import type { ChatMessage, WatchChatApi, WatchChatState, WatchReply } from "./wa
 const original={sequence:17,threadId:"exact-original",label:"原对话",cwd:"D:\\project-a",snapshot:{state:"RESULT_READY",turnId:"turn-a",itemId:"item-a",text:"完整原文"},observedAt:1};
 const state:WatchChatState={watch:{...original,enabled:true,generation:2,checkedAt:1,errorCode:null},host:"电脑A",ownedTurnId:null,externalBusy:false,replies:[],requests:[],goal:null};
 const response=(id:string,status:WatchReply["status"]="SENT"):WatchReply=>({id,threadId:original.threadId,sourceSequence:17,expectedTurnId:"turn-a",mode:"SEND",text:"第一条回复",status,turnId:"turn-b",errorCode:null,createdAt:1,options:{attachments:[]}});
+it('continues the stopped original once without an owner-review dialog',async()=>{
+ const stopped={...state,watch:{...state.watch,checkedAt:Date.now(),snapshot:{...state.watch.snapshot,state:'INTERRUPTED'}}};
+ const command=vi.fn(async(input:{action:string,id:string})=>input.action==='HISTORY'?{messages:[],nextCursor:null}:input.action==='OPTIONS'?{models:[]}:response(input.id));
+ const api={state:vi.fn().mockResolvedValue(stopped),history:vi.fn().mockResolvedValue({messages:[],nextCursor:null}),command} as unknown as WatchChatApi;
+ render(<WatchChat original={original} api={api} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'继续'}));
+ await waitFor(()=>expect(command).toHaveBeenCalledWith(expect.objectContaining({action:'SEND',threadId:original.threadId,text:'继续',mode:'SEND'})));
+ expect(command.mock.calls.filter(([input])=>input.action==='SEND')).toHaveLength(1);
+});
+it('continues a completed AGY conversation without Codex context or model overrides',async()=>{
+ const threadId='antigravity:continue-fixture';
+ const watch={...state.watch,threadId,checkedAt:Date.now()};
+ let current:WatchChatState={...state,provider:'ANTIGRAVITY',watch,replies:[]};
+ const command=vi.fn(async(c:Record<string,unknown>)=>{
+  if(c.action==='SEND'){
+   expect(c).toMatchObject({sourceSequence:null,expectedTurnId:null,mode:'SEND',options:{model:null,effort:null}});
+   const r={...response(String(c.id),'SENT'),threadId};current={...current,replies:[r]};return r;
+  }
+  return {messages:[],nextCursor:null};
+ });
+ sessionStorage.setItem(`aiwr-watch-draft:${threadId}`,JSON.stringify({text:'',files:[],model:'stale-model',effort:'high'}));
+ render(<WatchChat original={watch} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByText('完整原文');fireEvent.change(screen.getByRole('textbox'),{target:{value:'continue with this instruction'}});
+ fireEvent.click(screen.getByRole('button',{name:'发送回复'}));
+ await waitFor(()=>expect(command.mock.calls.filter(([c])=>c.action==='SEND')).toHaveLength(1));
+ await waitFor(()=>expect(sessionStorage.getItem(`aiwr-watch-draft:${threadId}:pending`)).toBeNull());
+ fireEvent.change(screen.getByRole('textbox'),{target:{value:'another independent instruction'}});
+ expect(screen.getByRole('button',{name:'发送回复'})).toBeEnabled();
+});
+it('does not place cached commentary after the latest page of the same steered turn',async()=>{
+ const message=(id:string,role:'user'|'assistant',text:string):ChatMessage=>({id,turnId:'turn-a',role,text});
+ const early=message('early','assistant','较早的方案说明'),middle=message('middle','assistant','较早的确认说明'),latest=message('item-a','assistant','完整原文');
+ sessionStorage.setItem(`aiwr-watch-public-v3:${original.threadId}`,JSON.stringify([early,middle,latest].map((m,i)=>({...m,seenAt:i+1}))));
+ const command=vi.fn(async(c:Record<string,unknown>)=>c.cursor?{messages:[early,message('answer','user','先开发能力'),middle],nextCursor:null}:{messages:[message('steer','user','不需要额外权限范围'),latest],nextCursor:'older-in-same-turn'});
+ const view=render(<WatchChat original={original} api={{state:async()=>({...state,publicMessages:[latest]}),command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByText('不需要额外权限范围');
+ const rows=()=>[...view.container.querySelectorAll('.v4-chat-reader>.v4-chat-message-row>.v4-chat-message')].map(e=>e.textContent);
+ expect(rows()).toEqual([expect.stringContaining('不需要额外权限范围'),expect.stringContaining('完整原文')]);
+ fireEvent.click(screen.getByRole('button',{name:'加载更早消息'}));
+ await screen.findByText('较早的方案说明');
+ expect(rows()).toEqual(['较早的方案说明','先开发能力','较早的确认说明','不需要额外权限范围','完整原文'].map(text=>expect.stringContaining(text)));
+});
+it('pastes a screenshot through the attachment upload without sending or replacing the draft',async()=>{
+ const command=vi.fn(async(c:Record<string,unknown>)=>c.action==='UPLOAD'?{id:'pasted-image',name:c.name,size:3}:{messages:[],nextCursor:null});
+ render(<WatchChat original={original} api={{state:async()=>state,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByRole('heading',{name:'原对话'});
+ const input=screen.getByRole('textbox');fireEvent.change(input,{target:{value:'保留我的说明'}});
+ const file=new File(['png'],'screenshot.png',{type:'image/png'});
+ fireEvent.paste(input,{clipboardData:{files:[file],items:[{kind:'file',type:'image/png',getAsFile:()=>file}],getData:()=>''}});
+ await screen.findByRole('button',{name:'移除 screenshot.png'});
+ expect(command.mock.calls.filter(([c])=>c.action==='UPLOAD')).toHaveLength(1);
+ expect(command.mock.calls.find(([c])=>c.action==='UPLOAD')?.[0]).toMatchObject({threadId:original.threadId,name:'screenshot.png',data:'cG5n'});
+ expect(input).toHaveValue('保留我的说明');
+ expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);
+});
+it('preserves ordinary text paste and inserts mixed clipboard text at the current selection',async()=>{
+ const command=vi.fn(async(c:Record<string,unknown>)=>c.action==='UPLOAD'?{id:'mixed-image',name:c.name,size:3}:{messages:[],nextCursor:null});
+ render(<WatchChat original={original} api={{state:async()=>state,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ const input=screen.getByRole('textbox') as HTMLTextAreaElement;
+ expect(fireEvent.paste(input,{clipboardData:{files:[],items:[],getData:()=> 'text'}})).toBe(true);
+ fireEvent.change(input,{target:{value:'甲乙丙'}});input.setSelectionRange(1,2);
+ const image=new File(['png'],'mixed.png',{type:'image/png'});
+ expect(fireEvent.paste(input,{clipboardData:{files:[],items:[{kind:'file',type:'image/png',getAsFile:()=>image}],getData:()=> '说明'}})).toBe(false);
+ await screen.findByRole('button',{name:'移除 mixed.png'});
+ expect(input).toHaveValue('甲说明丙');
+});
 it('uses the latest native title in an already open conversation',async()=>{
  const current={...state,watch:{...state.watch,label:'更新后的原生名称'}};
  render(<WatchChat original={original} api={{state:async()=>current,command:async()=>({messages:[],nextCursor:null}) as never}} onBack={()=>{}}/>);
  expect(await screen.findByRole('heading',{name:'更新后的原生名称'})).toBeVisible();expect(screen.queryByRole('heading',{name:'原对话'})).toBeNull();
+});
+it('keeps the latest positioned reply below older history after opening the reader',async()=>{
+ const live={id:'item-a',turnId:'turn-a',role:'assistant' as const,text:'完整原文',order:100};
+ const messages=[{id:'u-a',turnId:'turn-a',role:'user',text:'最新的问题'},{...live,order:undefined},{id:'older',turnId:'turn-before',role:'assistant',text:'之前的回答'}];
+ const view=render(<WatchChat original={original} api={{state:async()=>({...state,publicMessages:[live]}),command:async()=>({messages,nextCursor:null}) as never}} onBack={()=>{}}/>);
+ await screen.findByText('之前的回答');
+ const rows=[...view.container.querySelectorAll('.v4-chat-reader>.v4-chat-message-row>.v4-chat-message')].map(e=>e.textContent);
+ expect(rows).toEqual([expect.stringContaining('之前的回答'),expect.stringContaining('最新的问题'),expect.stringContaining('完整原文')]);
 });
 it('renders a native Pi image once without a contradictory unavailable attachment preview',async()=>{
  const media=vi.spyOn(mediaModule,'messageMedia').mockImplementation(()=>Object.assign(vi.fn(async()=>({filename:'input.jpg',mime:'image/jpeg',data:''})),{scopeKey:'pi-image-fixture'}));
@@ -66,7 +141,7 @@ it('does not turn pinch zoom into keyboard height and keeps the draft on dismiss
  expect(shell.style.getPropertyValue('--aiwr-chat-height')).toBe('844px');expect(input).toHaveValue('保留草稿');
  expect(shell.dataset.keyboard).toBe('false');
 });
-it('a quiet Claude sender retains the draft and only queues after an explicit choice',async()=>{
+it('a Claude sender defaults to queue without exposing guidance or requiring a mode choice',async()=>{
  const native={...original,threadId:'claude_code:10000000-0000-4000-8000-000000000001'};
  const chat={...state,provider:'CLAUDE_CODE' as const,inputReady:false,watch:{...state.watch,threadId:native.threadId}};
  let queued:WatchReply|undefined;
@@ -77,8 +152,8 @@ it('a quiet Claude sender retains the draft and only queues after an explicit ch
  render(<WatchChat original={native} api={{state:async()=>({...chat,replies:queued?[queued]:[]}),command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
  expect(screen.queryByText(/回复会先排队/)).toBeNull();
  fireEvent.change(screen.getByRole('textbox'),{target:{value:'Owner approved actual reply'}});
- await screen.findByText('发送连接尚未就绪，可选择排队');
- expect(screen.getByRole('button',{name:'调整当前任务'})).toBeDisabled();expect(command.mock.calls.filter(([c])=>c.action==='SEND')).toHaveLength(0);fireEvent.click(screen.getByRole('button',{name:'排队'}));fireEvent.click(screen.getByRole('button',{name:'排队，完成后发送'}));
+ await screen.findByRole('button',{name:'排队，完成后发送'});
+ expect(screen.queryByRole('button',{name:'引导'})).toBeNull();expect(command.mock.calls.filter(([c])=>c.action==='SEND')).toHaveLength(0);fireEvent.click(screen.getByRole('button',{name:'排队，完成后发送'}));
  await screen.findByRole('button',{name:'已排队'});expect(screen.getAllByRole('button',{name:'已排队'})).toHaveLength(1);expect(screen.queryByText(/请先处理这条回复/)).toBeNull();
  expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({threadId:native.threadId,text:'Owner approved actual reply'});
  expect(screen.getByRole('textbox')).toHaveValue('');
@@ -99,9 +174,9 @@ it('Claude uses the exact original session and inherited settings without acknow
  const realMatchMedia=window.matchMedia;const phoneMedia=vi.spyOn(window,'matchMedia').mockImplementation(query=>({...realMatchMedia(query),matches:query.includes('max-width:760px')}));fireEvent.click(screen.getByRole('button',{name:'＋ 附件'}));expect(screen.getByText('最多 4 个附件，每个 10 MB，总计 40 MB。上传后可移除，发送时才交给这个对话。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'照片或截图'}));phoneMedia.mockRestore();
  fireEvent.change(view.container.querySelector('input[type=file]')!,{target:{files:[new File(['png'],'phone.png',{type:'image/png'})]}});await screen.findByRole('button',{name:'移除 phone.png'});
  fireEvent.change(screen.getByRole('textbox'),{target:{value:'Actual requested text'}});
- await waitFor(()=>expect(screen.getByRole('button',{name:'发送回复'})).toBeEnabled());
- fireEvent.click(screen.getByRole('button',{name:'发送回复'}));
- await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({threadId:native.threadId,text:'Actual requested text',mode:'SEND',options:{model:null,effort:null,attachments:['10000000-0000-4000-8000-000000000099']}}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'排队，完成后发送'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button',{name:'排队，完成后发送'}));
+ await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({threadId:native.threadId,text:'Actual requested text',mode:'QUEUE',queueRequested:true,options:{model:null,effort:null,attachments:['10000000-0000-4000-8000-000000000099']}}));
  expect(screen.queryByRole('button',{name:'知道了'})).not.toBeInTheDocument();
  await waitFor(()=>expect(screen.getAllByText('Actual requested text')).toHaveLength(1));
  expect(view.container.querySelector('.v4-chat-attachments')).not.toHaveAttribute('open');expect(view.container.querySelector('.v4-chat-attachments')).toHaveTextContent('D:/fixture/attachment.png');
@@ -294,9 +369,37 @@ it('the persistent child entry opens the exact child conversation and restores t
 
 it('async native Codex questions are interactive in the reader with an exact persistent answer identity',async()=>{
  const card={requestId:'call-original',answerId:'answer-original',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,questions:[{id:'["request_user_input_async","call-original",0]',label:'Choose route',required:true,options:[{label:'A',description:'Bounded'},{label:'B',description:'Broad'}]}]};
- const command=vi.fn(async(input:Record<string,unknown>)=>input.action==='ASYNC_RESPOND'?{accepted:true}:{messages:[],nextCursor:null});
+ const command=vi.fn(async(input:Record<string,unknown>)=>input.action==='ASYNC_RESPOND'?{id:'answer-original',threadId:original.threadId,status:'SENT'}:{messages:[],nextCursor:null});
  const view=render(<WatchChat original={original} api={{state:async()=>({...state,asyncQuestions:[card]}),command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
- const radio=await screen.findByRole('radio',{name:'A Bounded'});expect(radio.closest('.v4-chat-reader')).not.toBeNull();fireEvent.click(radio);fireEvent.click(screen.getByRole('button',{name:'发送'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='ASYNC_RESPOND'&&c.id==='answer-original'&&c.requestId==='call-original')).toBe(true));expect(view.container.querySelector('.v4-chat-dock .v4-question-card')).toBeNull();
+ const radio=await screen.findByRole('radio',{name:'A Bounded'});expect(radio.closest('.v4-chat-reader')).not.toBeNull();fireEvent.click(radio);fireEvent.click(screen.getByRole('button',{name:'发送'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='ASYNC_RESPOND'&&c.id==='answer-original'&&c.requestId==='call-original')).toBe(true));expect(view.container.querySelector('.v4-chat-dock .v4-question-card')).toBeNull();await waitFor(()=>expect(screen.queryByRole('radio',{name:'A Bounded'})).not.toBeInTheDocument());expect(screen.queryByText(/正在核对这次答复/)).not.toBeInTheDocument();expect(screen.queryByRole('button',{name:'回答问题'})).not.toBeInTheDocument();expect(command.mock.calls.filter(([c])=>c.action==='ASYNC_RESPOND')).toHaveLength(1);
+});
+it('reconciles an async answer after a lost response without sending it again',async()=>{
+ const card={requestId:'lost-original',answerId:'lost-answer',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,questions:[{id:'lost-choice',label:'Lost response',required:true,options:[{label:'Keep',description:''}]}]};
+ let accepted=false;
+ const read=vi.fn(async()=>({...state,asyncQuestions:[{...card,responseSent:accepted}]}));
+ const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='ASYNC_RESPOND'){accepted=true;throw Error('HTTP response lost');}return{messages:[],nextCursor:null};});
+ render(<WatchChat original={original} api={{state:read,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('radio',{name:'Keep'}));fireEvent.click(screen.getByRole('button',{name:'发送'}));
+ await waitFor(()=>expect(screen.queryByRole('radio',{name:'Keep'})).not.toBeInTheDocument());
+ expect(command.mock.calls.filter(([c])=>c.action==='ASYNC_RESPOND')).toHaveLength(1);
+ expect(read.mock.calls.length).toBeGreaterThan(1);
+});
+
+it('does not turn an async preflight rejection into pending-delivery feedback and keeps the answer selected',async()=>{
+ const card={requestId:'preflight-original',answerId:'answer-preflight',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,questions:[{id:'question-preflight',label:'Preflight choice',required:true,options:[{label:'Keep',description:''}]}]};
+ const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='ASYNC_RESPOND')throw Error('REPLY_ASYNC_IDLE_USE_SEND_CHAT_NOT_SENT');return{messages:[],nextCursor:null};});
+ render(<WatchChat original={original} api={{state:async()=>({...state,asyncQuestions:[card]}),command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('radio',{name:'Keep'}));fireEvent.click(screen.getByRole('button',{name:'发送'}));
+ await screen.findByText('这次提交未获确认。请查看发送状态；不会自动重发。');expect(screen.queryByText(/正在核对这次答复/)).toBeNull();expect(screen.getByRole('radio',{name:'Keep'})).toBeChecked();expect(command.mock.calls.filter(([c])=>c.action==='ASYNC_RESPOND')).toHaveLength(1);
+});
+it('keeps explicit device dismissal across remount without answering or hiding a revised question',async()=>{
+ readModels.setScope('async-dismiss-lifecycle');
+ const card={requestId:'done-elsewhere',answerId:'answer-done',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,questions:[{id:'q',label:'Completed elsewhere',required:true}]};
+ const command=vi.fn(async(_input:Record<string,unknown>)=>({messages:[],nextCursor:null}));let current=card;const api={state:async()=>({...state,asyncQuestions:[current]}),command:command as WatchChatApi['command']};
+ const first=render(<WatchChat original={original} api={api} onBack={()=>{}}/>);fireEvent.click(await screen.findByRole('button',{name:'在本设备收起'}));expect(screen.queryByLabelText('回答Completed elsewhere')).toBeNull();first.unmount();
+ const second=render(<WatchChat original={original} api={api} onBack={()=>{}}/>);await waitFor(()=>expect(command).toHaveBeenCalled());expect(screen.queryByLabelText('回答Completed elsewhere')).toBeNull();second.unmount();
+ current={...card,revision:2};render(<WatchChat original={original} api={api} onBack={()=>{}}/>);expect(await screen.findByLabelText('回答Completed elsewhere')).toBeVisible();expect(command.mock.calls.every(([c])=>(c as Record<string,unknown>).action==='HISTORY')).toBe(true);
+ readModels.setScope('');
 });
 it('native Claude turn actions send the original selected message and preserve the existing composer draft',async()=>{
  const native={...original,threadId:'claude_code:10000000-0000-4000-8000-000000000001'};
@@ -405,3 +508,80 @@ it('cleans previously hidden feedback instead of reviving a record or leaving se
 it('deletes local feedback immediately even when the metadata sync is temporarily offline',async()=>{const r={...response('offline-delete-feedback','UNKNOWN'),turnId:null,text:'offline feedback must disappear'};const current={...state,replies:[r]};const command=vi.fn(async(c:Record<string,unknown>)=>{if(c.action==='DISCARD_REPLY')throw Error('offline');return {messages:[],nextCursor:null};});render(<WatchChat original={original} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);await screen.findByText(r.text);fireEvent.click(screen.getByRole('button',{name:'送达尚未确认'}));fireEvent.click(screen.getByRole('button',{name:'删除'}));await waitFor(()=>expect(screen.queryByText(r.text)).toBeNull());fireEvent.change(screen.getByRole('textbox'),{target:{value:'new owner draft survives'}});expect(screen.getByRole('button',{name:'发送回复'})).toBeEnabled();expect(screen.queryByRole('button',{name:'查看未确认的发送记录'})).toBeNull();expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);});
 
 it('does not rename the deleted Claude submission shortcut or revive it inside conversation info',async()=>{const threadId='claude_code:22222222-2222-4222-8222-222222222222';const request={id:'old-submission-from-screenshot',sessionId:'22222222-2222-4222-8222-222222222222',kind:'QUESTION' as const,status:'UNKNOWN',revision:1,payload:{questions:[{question:'真实原问题',multiSelect:false,options:[{label:'同意'}]}]}};dismissAttention(decisionAttentionKey(threadId,undefined,request.id,request.revision));const orig={...original,threadId};const current={...state,watch:{...state.watch,threadId},ownerRequests:[request]};const command=vi.fn(async(_c:Record<string,unknown>)=>({messages:[],nextCursor:null}));render(<WatchChat original={orig} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);await screen.findByText('完整原文');expect(screen.queryByRole('button',{name:'查看未确认的发送记录'})).toBeNull();expect(screen.queryByRole('button',{name:'查看待处理的提问'})).toBeNull();expect(screen.queryByText('提交选择')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'对话信息'}));const dialog=await screen.findByRole('dialog',{name:'对话信息'});expect(dialog).not.toHaveTextContent('提交选择');expect(dialog).not.toHaveTextContent('真实原问题');expect(dialog).not.toHaveTextContent('发送记录');expect(command.mock.calls.some(([c])=>['SEND','CLAUDE_DECISION'].includes(String(c.action)))).toBe(false);});
+
+it('AGY renders pending native echo and cached snapshot once and displays the native model',async()=>{
+ const request='agy-request';
+ const key='antigravity:fixture';
+ const user={id:'acp-user:'+request,turnId:'managed:acp-user:'+request,role:'user' as const,text:'only one instruction',order:1,clientId:request};
+ const answer={id:'acp-agent:'+request,turnId:'managed:acp-agent:'+request,role:'assistant' as const,text:'only one progress update',order:2};
+ const watch={...state.watch,threadId:key,checkedAt:Date.now(),snapshot:{state:'RUNNING',turnId:'old-control-turn',itemId:answer.id,text:answer.text}};
+ const s:WatchChatState={...state,provider:'ANTIGRAVITY',progress:{replyId:request,processingObservedAt:Date.now(),phase:'TOOL',publicPlan:[{content:'Native public plan step',status:'in_progress'}],activeTools:2,promptPending:true,transportConnected:true},watch,ownedTurnId:'control-turn',externalBusy:true,publicMessages:[user,answer],historyRevision:'epoch',runtime:{model:'gemini-native',effort:'high',source:'NATIVE'},replies:[{...response(request,'SENDING'),threadId:key,turnId:null,text:user.text}]};
+ sessionStorage.setItem(`aiwr-watch-public-v3:${key}`,JSON.stringify([{...answer,turnId:'old-control-turn',seenAt:1}]));
+ const command=vi.fn(async(_c:Record<string,unknown>)=>({messages:[user,answer],nextCursor:null,order:'OLDEST_FIRST'}));
+ render(<WatchChat original={watch} api={{state:async()=>s,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByText('only one instruction');
+ await waitFor(()=>expect(screen.getAllByText('only one progress update')).toHaveLength(1));
+ expect(screen.getByRole('region',{name:'当前执行计划'})).toHaveTextContent('Native public plan step');
+ expect(screen.getAllByText('only one instruction')).toHaveLength(1);
+ expect(screen.getByText('gemini-native · high')).toBeVisible();
+ expect(screen.getByLabelText('AGY 已开始处理，等待本轮结果')).toBeVisible();
+ expect(screen.getByText('AGY 正在使用工具 · 2 项进行中')).toBeVisible();
+ expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
+});
+
+it('keeps unsent AGY queue messages outside the running native transcript',async()=>{
+ const key='antigravity:queued-fixture';
+ const answer={id:'acp-agent:active',turnId:'managed:acp-agent:active',role:'assistant' as const,text:'ongoing public answer',order:1};
+ const watch={...state.watch,threadId:key,checkedAt:Date.now(),snapshot:{state:'RUNNING',turnId:answer.turnId,itemId:answer.id,text:answer.text}};
+ const queued={...response('next-queue','QUEUED'),threadId:key,turnId:null,mode:'QUEUE' as const,text:'next instruction, not delivered'};
+ const current:WatchChatState={...state,provider:'ANTIGRAVITY',watch,ownedTurnId:'active',externalBusy:true,publicMessages:[answer],replies:[queued]};
+ const command=vi.fn(async(_input:Record<string,unknown>)=>({messages:[answer],nextCursor:null,order:'OLDEST_FIRST'}));
+ const view=render(<WatchChat original={watch} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByLabelText('AGY 待发送队列');
+ expect(screen.getByText(queued.text).closest('details')).toHaveAttribute('aria-label','AGY 待发送队列');
+ expect([...view.container.querySelectorAll('.v4-chat-message')].map(e=>e.textContent)).toEqual([expect.stringContaining(answer.text)]);
+ expect(screen.getByText('这些消息尚未发送；等当前回合结束后依次投递，不会打断当前回复。')).toBeVisible();
+ expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
+});
+
+it('sends a new instruction after a commentary-only completed turn instead of disabling steering',async()=>{
+ const next:WatchChatState={...state,watch:{...state.watch,snapshot:{state:'RESULT_PENDING',turnId:'turn-a',itemId:null,text:''}},latestTurn:{threadId:original.threadId,turnId:'turn-a',status:'completed',errorCode:null,willRetry:false,confirmedTerminal:false}};
+ const command=vi.fn(async(c:Record<string,unknown>)=>c.action==='HISTORY'?{messages:[],nextCursor:null}:response(String(c.id)));
+ render(<WatchChat original={original} api={{state:async()=>next,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await screen.findByText('本轮已结束');fireEvent.change(screen.getByRole('textbox'),{target:{value:'next independent instruction'}});
+ expect(screen.queryByText('当前暂不支持引导，可选择排队')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'发送回复'}));
+ await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({mode:'SEND',queueRequested:false,expectedTurnId:'turn-a'}));
+});
+it('does not treat an older completed diagnostic as the current idle turn',async()=>{
+ const next:WatchChatState={...state,watch:{...state.watch,snapshot:{state:'RESULT_PENDING',turnId:'turn-a',itemId:null,text:''}},latestTurn:{threadId:original.threadId,turnId:'old-turn',status:'completed',errorCode:null,willRetry:false,confirmedTerminal:true}};
+ render(<WatchChat original={original} api={{state:async()=>next,command:vi.fn()}} onBack={()=>{}}/>);
+ await screen.findByText('当前暂不支持引导，可选择排队');
+ fireEvent.change(screen.getByRole('textbox'),{target:{value:'next instruction'}});
+ expect(screen.getByRole('button',{name:'调整当前任务'})).toBeDisabled();
+});
+
+it('AGY live idle does not inherit a stale running header after Host restart',async()=>{
+ const key='antigravity:restarted';
+ const watch={...state.watch,threadId:key,checkedAt:Date.now(),snapshot:{state:'RUNNING',turnId:'old',itemId:null,text:''}};
+ const s:WatchChatState={...state,provider:'ANTIGRAVITY',watch,progress:{activeTools:0,promptPending:false,transportConnected:true},ownedTurnId:null,externalBusy:false,replies:[],publicMessages:[]};
+ const command=vi.fn(async(_c:Record<string,unknown>)=>({messages:[],nextCursor:null,order:'OLDEST_FIRST'}));
+ render(<WatchChat original={watch} api={{state:async()=>s,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ await waitFor(()=>expect(document.querySelector('.v4-chat-live')).toHaveTextContent('状态待确认'));
+ expect(document.querySelector('.v4-chat-live')).not.toHaveTextContent('正在执行');
+ expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
+});
+
+it('explains an interrupted queue and cancels the original without sending',async()=>{
+ const queued={...response('interrupted-head','QUEUED'),mode:'QUEUE' as const,turnId:null,text:'旧队首未发送'};
+ let current:WatchChatState={...state,watch:{...state.watch,snapshot:{...state.watch.snapshot,state:'INTERRUPTED'}},replies:[queued]};
+ const command=vi.fn(async(input:Record<string,unknown>)=>{if(input.action==='HISTORY')return {messages:[],nextCursor:null};if(input.action==='CANCEL'){expect(input.id).toBe(queued.id);current={...current,replies:[]};return {ok:true};}throw Error('Unexpected mutation '+input.action);});
+ render(<WatchChat original={original} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'已排队'}));expect(await screen.findByText('上一轮已停止，尚未发送的排队消息将在空闲时依次投递。')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'取消排队'}));await waitFor(()=>expect(command.mock.calls.some(([c])=>c.action==='CANCEL')).toBe(true));expect(command.mock.calls.some(([c])=>c.action==='SEND')).toBe(false);
+});
+
+it('hides owner-closed async cards without marking them answered',async()=>{
+ const card={requestId:'closed-card',answerId:'closed-answer',revision:1,method:'request_user_input_async',kind:'USER_INPUT',isBlocking:false,responseSent:false,ownerDismissed:true,questions:[{id:'q',label:'Closed optional question',options:[]}]};
+ const api:WatchChatApi={state:async()=>({...state,asyncQuestions:[card]}),command:vi.fn(async()=>({messages:[],nextCursor:null})) as WatchChatApi['command']};
+ render(<WatchChat original={original} api={api} onBack={()=>{}}/>);await act(async()=>{await Promise.resolve()});expect(screen.queryByText('Closed optional question')).toBeNull();expect(api.command).not.toHaveBeenCalledWith(expect.objectContaining({action:'ASYNC_RESPOND'}));
+});

@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Window {
     pub slot: String,
@@ -17,10 +17,10 @@ pub(crate) struct Window {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub used_tokens: Option<u64>,
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Bucket { pub id: String, pub windows: Vec<Window> }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Quota {
     pub status: &'static str,
@@ -88,15 +88,15 @@ mod tests {
         assert_eq!(project(&json!({"rateLimits":{"primary":{"usedPercent":null}}})).status,"UNAVAILABLE");
     }
     #[test]
-    #[ignore = "explicit read-only check against the resident shared Codex; no provider launch"]
+    #[ignore = "explicit read-only check through the named transport; no provider turn"]
     fn resident_adapter_read_only_quota() {
         use std::sync::{Arc,Mutex};
         assert_eq!(std::env::var("AGBRIO_READONLY_QUOTA_ACCEPTANCE").as_deref(),Ok("1"));
-        let command=crate::shared_codex::transport_command().unwrap().expect("Existing resident shared Codex is required");
+        let command=crate::codex_light::live_gate_transport_command();
         let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();
         adapter.initialize().unwrap();
         let directory=tempfile::tempdir().unwrap();
-        let core=RouterCore {store:Arc::new(crate::RouterStore::open_at(directory.path().join("quota-only.db")).unwrap()),chatgpt:Arc::default(),session:Arc::new(Mutex::new(crate::Session{adapter:Some(adapter),..Default::default()})),completed_chatgpt_responses:Arc::default()};
+        let core=RouterCore {store:Arc::new(crate::RouterStore::open_at(directory.path().join("quota-only.db")).unwrap()),session:Arc::new(Mutex::new(crate::Session{adapter:Some(adapter),..Default::default()})),};
         let q=read(&core);assert_eq!(q.status,"AVAILABLE");assert!(!q.buckets.is_empty());
         let counts=core.session.lock().unwrap().adapter.as_ref().unwrap().request_counts();
         assert_eq!(counts.get("account/rateLimits/read"),Some(&1));assert_eq!(counts.get("account/read"),Some(&2));

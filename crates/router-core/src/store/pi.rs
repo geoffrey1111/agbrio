@@ -195,8 +195,10 @@ impl RouterStore {
         let authority:Option<(String,String)>=tx.query_row("SELECT grant_id,json_extract(input_json,'$.threadId') FROM assistant_actions WHERE id=?1 AND operation IN('SEND_CHAT','STOP_CHAT')",[request],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
         if let Some((grant,target))=authority{let g=super::assistant::active(&tx,&grant)?;if g.scope!="INSTANCE"||Some(target.as_str())!=t.native_session_id.as_ref().map(|id|format!("pi:{id}")).as_deref(){return Err("PI_COMMAND_GRANT_CONTEXT_CHANGED".into());}
         let policy:Option<String>=tx.query_row("SELECT policy_json FROM pi_scope_policies WHERE scope_id=?1",[&t.scope_id],|r|r.get(0)).optional().map_err(db_error)?;
-        if let Some(raw)=policy{let policy:super::pi_policy::PiWorkspacePolicy=serde_json::from_str(&raw).map_err(|_|"PI_POLICY_INVALID")?;if !policy.grant_ids.contains(&grant){return Err("PI_SCOPE_NOT_DELEGATED_TO_ASSISTANT".into());}}}
+        if let Some(raw)=policy{let mut policy:super::pi_policy::PiWorkspacePolicy=serde_json::from_str(&raw).map_err(|_|"PI_POLICY_INVALID")?;super::pi_policy::include_active_instance_grants(&tx,&mut policy)?;if !policy.grant_ids.contains(&grant){return Err("PI_SCOPE_NOT_DELEGATED_TO_ASSISTANT".into());}}}
+        super::member_auto_continue::validate(&tx,request)?;
         let changed=tx.execute("UPDATE pi_commands SET status='SENDING',result_json=json_object('nativeMode',?4),updated_at=?5 WHERE task_id=?1 AND request_id=?2 AND payload_hash=?3 AND status='READY'",params![key,request,hash,mode,now()]).map_err(db_error)?;
+        if changed==1{super::member_auto_continue::seal(&tx,request)?;}
         tx.commit().map_err(db_error)?;Ok(changed==1)
     })
     }
@@ -308,10 +310,13 @@ impl RouterStore {
             if !path.is_absolute() {
                 return Err("PI_PERSISTENT_STORAGE_REQUIRED".into());
             }
-            Ok(path
-                .parent()
-                .ok_or("PI_PERSISTENT_STORAGE_REQUIRED")?
-                .join("pi-executor"))
+            // Persistence is an owner-selected, already opened database. Resolve
+            // its physical directory before the native executor's stricter
+            // no-junction checks; do not relax checks on granted projects.
+            let parent=std::fs::canonicalize(path.parent().ok_or("PI_PERSISTENT_STORAGE_REQUIRED")?)
+                .map_err(|_|"PI_PERSISTENT_STORAGE_REQUIRED")?;
+            let value=parent.to_string_lossy();
+            Ok(PathBuf::from(value.strip_prefix(r"\\?\").unwrap_or(&value)).join("pi-executor"))
         })
     }
     pub fn pi_store_public_history(
@@ -402,6 +407,8 @@ impl RouterStore {
    let existing:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND request_id=?2)",params![key,request],|r|r.get(0)).map_err(db_error)?;
    if existing{let receipt=command(&tx,key,request)?;if receipt.generation!=generation||receipt.operation!=operation||receipt.payload_hash!=hash{return Err("PI_COMMAND_INTENT_CHANGED".into());}return Ok((receipt,false));}
    let t=task(&tx,key)?;let scope=scope(&tx,&t.scope_id)?;if t.generation!=generation{return Err("PI_TASK_GENERATION_CHANGED".into());}if !scope.enabled||scope.generation!=t.scope_generation{return Err("PI_SCOPE_CHANGED".into());}
+   if super::member_auto_continue::known(&tx,request)?{super::member_auto_continue::validate(&tx,request)?;if operation!="SEND"||input["text"]!=super::member_auto_continue::INSTRUCTION{return Err("AUTO_CONTINUE_INTENT_CHANGED".into())}}
+   else if matches!(operation,"SEND"|"AUTO"|"STEER"|"QUEUE"|"CANCEL"){if let Some(sid)=&t.native_session_id{super::member_auto_continue::override_pending(&tx,&format!("pi:{sid}"),None,"AUTO_CONTINUE_MANAGER_OVERRIDE")?;}}
    let uncertain:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND status IN('READY','SENDING','UNKNOWN'))",[key],|r|r.get(0)).map_err(db_error)?;if uncertain&&operation!="CANCEL"{return Err("PI_PREVIOUS_COMMAND_UNCONFIRMED".into());}
    if input["images"].as_array().is_some_and(|v|!v.is_empty()){let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND status='ACCEPTED' AND json_array_length(input_json,'$.images')>0)",[key],|r|r.get(0)).map_err(db_error)?;if pending{return Err("PI_IMAGE_INPUT_STILL_PENDING".into());}}
    if operation=="QUEUE"{let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM pi_commands WHERE task_id=?1 AND operation='QUEUE' AND status='ACCEPTED')",[key],|r|r.get(0)).map_err(db_error)?;if pending{return Err("PI_QUEUE_PENDING_CHECK_FIRST".into());}}
@@ -478,6 +485,13 @@ impl RouterStore {
         })
     }
     pub fn pi_notice_tasks(&self)->Result<Vec<Task>,String>{self.with_connection(|c|{let mut q=c.prepare("SELECT id FROM pi_tasks WHERE state IN ('RUNNING','WAITING_DECISION') OR id IN (SELECT id FROM pi_tasks ORDER BY updated_at DESC LIMIT 200) ORDER BY updated_at DESC").map_err(db_error)?;let keys=q.query_map([],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;keys.into_iter().map(|key|task(c,&key)).collect()})}
+    /// Native result time only. Polling, restore and settings edits can move updated_at.
+    pub fn pi_management_activity(&self, native: &str) -> Option<i64> {
+        self.with_connection(|c|c.query_row(
+            "SELECT COALESCE(json_extract(result_json,'$.completedAt'),CAST((julianday(json_extract(result_json,'$.lastAssistant.timestamp'))-2440587.5)*86400000 AS INTEGER)) FROM pi_tasks WHERE native_session_id=?1",
+            [native],|r|r.get::<_,Option<i64>>(0)).map_err(db_error)).ok().flatten()
+    }
+
     pub fn pi_tasks(&self) -> Result<Vec<Task>, String> {
         self.with_connection(|c| {
             let mut q = c
@@ -509,7 +523,7 @@ impl RouterStore {
   let s=scope(&tx,scope_id)?;if !s.enabled||s.generation!=generation{return Err("PI_SCOPE_CHANGED".into());}
   let normalized=|v:&str|{let slash=v.replace('\\',"/");let mut path=PathBuf::new();for part in std::path::Path::new(&slash).components(){match part{std::path::Component::ParentDir=>{path.pop();},std::path::Component::CurDir=>{},other=>path.push(other.as_os_str())}}path.to_string_lossy().replace('\\',"/").trim_end_matches('/').to_ascii_lowercase()};
   let policy:Option<String>=tx.query_row("SELECT policy_json FROM pi_scope_policies WHERE scope_id=?1",[scope_id],|r|r.get(0)).optional().map_err(db_error)?;
-  let roots=if let Some(raw)=policy{let policy:super::pi_policy::PiWorkspacePolicy=serde_json::from_str(&raw).map_err(|_|"PI_POLICY_INVALID")?;if !policy.grant_ids.iter().any(|id|id==grant){return Err("PI_SCOPE_NOT_DELEGATED_TO_ASSISTANT".into());}policy.roots}else{vec![s.root.clone()]};
+  let roots=if let Some(raw)=policy{let mut policy:super::pi_policy::PiWorkspacePolicy=serde_json::from_str(&raw).map_err(|_|"PI_POLICY_INVALID")?;super::pi_policy::include_active_instance_grants(&tx,&mut policy)?;if !policy.grant_ids.iter().any(|id|id==grant){return Err("PI_SCOPE_NOT_DELEGATED_TO_ASSISTANT".into());}policy.roots}else{vec![s.root.clone()]};
   let dir=normalized(directory);if !roots.iter().any(|root|{let root=normalized(root);dir==root||dir.starts_with(&(root+"/"))}){return Err("PI_DIRECTORY_OUT_OF_SCOPE".into());}
   if !matches!(parent.provider.as_str(),"CODEX"|"CLAUDE_CODE")||parent.external_id.is_empty(){return Err("PI_PARENT_INVALID".into());}
   let key=id();let at=now();tx.execute("INSERT INTO pi_tasks(id,create_action_id,creator_grant_id,scope_id,scope_generation,directory,label,parent_provider,parent_external_id,parent_cwd,created_at,updated_at,desired_json) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",params![key,action_id,grant,scope_id,generation,directory,label,parent.provider,parent.external_id,parent.cwd,at,desired]).map_err(db_error)?;let row=task(&tx,&key)?;tx.commit().map_err(db_error)?;Ok(row)

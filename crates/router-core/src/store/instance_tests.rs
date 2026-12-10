@@ -1,7 +1,35 @@
 use super::*;
 use assistant::{BriefRule,InstanceGrantInput,GrantInput};
 use assistant_actions::{ActionInput,ActionApproval};
+use serde_json::json;
 fn rules()->Vec<BriefRule>{vec![BriefRule{id:"routine".into(),text:"Carry out routine approved operations; ask about changes".into()}]}
+fn withdrawal_fixture()->(tempfile::TempDir,RouterStore,assistant::AssistantGrant,assistant_actions::AssistantAction){
+ let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("queue.db")).unwrap();let g=global(&s);
+ s.enable_codex_watch("exact","fixture",&d.path().to_string_lossy(),&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();let generation=s.codex_chat_context("exact").unwrap().generation;
+ let a=s.prepare_assistant_action(&g.id,ActionInput{request_id:"withdrawal-original".into(),operation:"SEND_CHAT".into(),input:json!({"threadId":"exact","generation":generation,"mode":"QUEUE","queueRequested":true,"text":"immutable original message"})}).unwrap();
+ s.claim_assistant_action(&g.id,ActionApproval{action_id:a.id.clone(),expected_hash:a.payload_hash.clone(),rule_id:Some("routine".into()),use_owner_answer:false,assessment:"Isolated original queue".into()}).unwrap();
+ let r=s.prepare_watch_reply(&watch_reply::WatchReply{id:a.id.clone(),thread_id:"exact".into(),cwd:d.path().to_string_lossy().into(),generation,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),text:"immutable original message".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0}).unwrap();s.finish_assistant_action(&a.id,Ok(json!(r))).unwrap();(d,s,g,a)
+}
+#[test]fn sender_queue_withdrawal_requires_original_grant_hash_and_is_durable_idempotent(){
+ let(d,s,g,a)=withdrawal_fixture();let other=global(&s);let before=s.watch_reply(&a.id).unwrap().unwrap();
+ assert!(s.withdraw_assistant_queued_chat(&other.id,&a.id,&a.payload_hash).is_err());assert!(s.withdraw_assistant_queued_chat(&g.id,&a.id,"wrong hash").is_err());
+ assert_eq!(s.watch_reply(&a.id).unwrap().unwrap().status,"QUEUED");let cancelled=s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap();assert_eq!(cancelled["withdrawn"],true);assert_eq!(cancelled["delivery"],"NOT_SENT");assert_eq!(cancelled["reason"],"SENDER_WITHDREW_NOT_SENT");assert_eq!(s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap(),cancelled);
+ let r=s.watch_reply(&a.id).unwrap().unwrap();assert_eq!(r.payload_hash,before.payload_hash);assert_eq!(r.text,before.text);assert!(s.claim_watch_reply(&a.id).is_err());s.require_no_watch_reply_writer("exact").unwrap();
+ drop(s);let s=RouterStore::open_at(d.path().join("queue.db")).unwrap();s.recover_watch_replies().unwrap();assert_eq!(s.watch_reply(&a.id).unwrap().unwrap().status,"CANCELLED");assert!(s.queued_watch_replies().unwrap().is_empty());assert_eq!(s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap(),cancelled);
+}
+#[test]fn queue_claim_winning_withdrawal_race_keeps_sending_unknown_and_sent_immutable(){
+ for status in ["SENDING","UNKNOWN","SENT"]{
+  let(_d,s,g,a)=withdrawal_fixture();s.claim_watch_reply(&a.id).unwrap();
+  if status!="SENDING"{s.finish_watch_reply(&a.id,status,if status=="SENT"{Some("native-turn")}else{None},None).unwrap();}
+  let r=s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap();assert_eq!(r["withdrawn"],false);assert_eq!(r["delivery"],status);assert_eq!(s.watch_reply(&a.id).unwrap().unwrap().status,status);
+  if status=="SENT"{assert_eq!(r["reason"],"ALREADY_SENT");}
+ }
+}
+#[test]fn revoked_sender_cannot_withdraw_and_cancelled_head_does_not_block_next_queue(){
+ let(_d,s,g,a)=withdrawal_fixture();let mut second=s.watch_reply(&a.id).unwrap().unwrap();second.id=uuid::Uuid::new_v4().to_string();second.text="next sender intent".into();s.prepare_watch_reply(&second).unwrap();
+ s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).unwrap();assert_eq!(s.queued_watch_replies().unwrap()[0].id,second.id);s.claim_watch_reply(&second.id).unwrap();
+ s.with_connection(|c|c.execute("UPDATE assistant_grants SET revoked_at=?2 WHERE id=?1",params![g.id,now()]).map_err(db_error)).unwrap();assert!(s.withdraw_assistant_queued_chat(&g.id,&a.id,&a.payload_hash).is_err());
+}
 #[test]fn direct_send_prewrite_rejection_is_terminal_not_sent_but_claimed_delivery_stays_unknown(){
  let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("actions.db")).unwrap();let g=global(&s);
  let prepare=|request:&str|{let a=s.prepare_assistant_action(&g.id,ActionInput{request_id:request.into(),operation:"SEND_CHAT".into(),input:serde_json::json!({"threadId":"target"})}).unwrap();s.claim_assistant_action(&g.id,ActionApproval{action_id:a.id.clone(),expected_hash:a.payload_hash.clone(),rule_id:Some("routine".into()),use_owner_answer:false,assessment:"Explicitly delegated follow-up".into()}).unwrap();a};
@@ -173,4 +201,44 @@ fn reviewed(h:&HandoffHistoryItem)->assistant::ApprovalInput{assistant::Approval
 #[test]fn pi_create_rejection_before_durable_intent_is_not_created_but_checkpoint_stays_unknown(){
  let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("pi-create.db")).unwrap();let g=global(&s);
  for checkpoint in [false,true]{let a=s.prepare_assistant_action(&g.id,ActionInput{request_id:format!("pi-create-{checkpoint}"),operation:"CREATE_CHAT".into(),input:serde_json::json!({"provider":"PI","directory":"fixture"})}).unwrap();s.claim_assistant_action(&g.id,ActionApproval{action_id:a.id.clone(),expected_hash:a.payload_hash.clone(),rule_id:Some("routine".into()),use_owner_answer:false,assessment:"Isolated Pi creation failure proof".into()}).unwrap();if checkpoint{s.checkpoint_assistant_created_chat(&a.id,&serde_json::json!({"taskId":"checkpoint","nativeSessionId":"native-proof"})).unwrap();}s.finish_assistant_action(&a.id,Err("PI_DIRECTORY_OUT_OF_SCOPE".into())).unwrap();let receipt=s.assistant_action(&g.id,&a.id,None).unwrap();if checkpoint{assert_eq!(receipt.status,"UNKNOWN");assert_eq!(receipt.result.unwrap()["nativeSessionId"],"native-proof");}else{assert_eq!(receipt.status,"FAILED");assert_eq!(receipt.result.unwrap()["creation"],"NOT_CREATED");}assert!(s.claim_assistant_action(&g.id,ActionApproval{action_id:a.id,expected_hash:a.payload_hash,rule_id:Some("routine".into()),use_owner_answer:false,assessment:"Do not replay".into()}).is_err());}
+}
+
+#[test]
+fn recovery_binds_original_and_replacement_and_rolls_back_if_grant_revoked(){
+ use super::watch_reply::WatchReply;
+ use serde_json::json;
+ let d=tempfile::tempdir().unwrap();
+ let s=RouterStore::open_at(d.path().join("test.db")).unwrap();
+ let g=global(&s);
+ let thread="native";
+ let cwd=d.path().to_str().unwrap();
+ s.enable_codex_watch(thread,"fixture",cwd,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
+ let generation=s.codex_chat_context(thread).unwrap().generation;
+ let r=WatchReply{id:Uuid::new_v4().to_string(),thread_id:thread.into(),cwd:cwd.into(),generation,source_sequence:None,expected_turn_id:Some("ended".into()),mode:"SEND".into(),text:"original".into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+ s.prepare_watch_reply(&r).unwrap();s.claim_watch_reply(&r.id).unwrap();
+ s.finish_watch_reply(&r.id,"UNKNOWN",None,Some("REPLY_ACK_UNOBSERVED")).unwrap();
+ let original=s.watch_reply(&r.id).unwrap().unwrap();
+ let prepare=|grant:&str,request:&str|{
+  let a=s.prepare_assistant_action(grant,ActionInput{request_id:request.into(),operation:"RECOVER_UNKNOWN_CHAT".into(),input:json!({"threadId":thread,"replyId":original.id,"generation":generation})}).unwrap();
+  s.claim_assistant_action(grant,ActionApproval{action_id:a.id,expected_hash:a.payload_hash,rule_id:None,use_owner_answer:false,assessment:"Same original content".into()}).unwrap()
+ };
+ let first=prepare(&g.id,"revoked");
+ let mut replacement=r.clone();replacement.id=first.id.clone();
+ let proof=json!({"kind":"NATIVE_ROLLOUT_SUFFIX","nativeTurnId":"ended","startOffset":0,"endOffset":100});
+ s.revoke_assistant_grant(&g.id).unwrap();
+ assert!(s.claim_watch_reply_with_recovery(&first.id,Some((&original,&replacement,&proof))).is_err());
+ assert_eq!(s.watch_reply(&original.id).unwrap().unwrap().status,"UNKNOWN");
+ assert!(s.watch_reply(&first.id).unwrap().is_none());
+ let g=global(&s);let second=prepare(&g.id,"allowed");replacement.id=second.id.clone();
+ assert_eq!(second.basis.as_deref(),Some("INSTANCE_RECOVERY_POLICY"));
+ assert_eq!(s.claim_watch_reply_with_recovery(&second.id,Some((&original,&replacement,&proof))).unwrap().status,"SENDING");
+ let checkpoint=s.reply_recovery_checkpoint(&second.id).unwrap();
+ assert_eq!(checkpoint["replyId"],original.id);assert_eq!(checkpoint["replacementId"],second.id);
+ assert_eq!(s.watch_reply(&original.id).unwrap().unwrap().status,"ACKNOWLEDGED");
+ let third=prepare(&g.id,"duplicate");replacement.id=third.id.clone();
+ assert!(s.claim_watch_reply_with_recovery(&third.id,Some((&original,&replacement,&proof))).is_err());
+ assert!(s.watch_reply(&third.id).unwrap().is_none());
+ s.finish_watch_reply(&second.id,"UNKNOWN",None,Some("REPLY_ACK_UNOBSERVED")).unwrap();
+ s.finish_assistant_action(&second.id,Ok(checkpoint)).unwrap();
+ assert_eq!(s.assistant_action(&g.id,&second.id,None).unwrap().status,"UNKNOWN");
 }

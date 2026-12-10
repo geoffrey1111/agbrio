@@ -4,6 +4,62 @@ use serde::Deserialize;
 
 pub const NOTIFICATION_RETENTION_LIMIT: i64 = 20;
 pub const MAX_ACTIVE_WATCHES: i64 = 128;
+pub const FAILURE_BREAKER_THRESHOLD: i64 = 3;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchFailureBreaker {
+    pub thread_id: String,
+    pub consecutive_failures: i64,
+    pub last_failed_turn_id: Option<String>,
+    pub tripped: bool,
+    pub tripped_at: Option<i64>,
+    pub updated_at: i64,
+    pub label: String,
+}
+
+fn update_failure_breaker(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    old: &CodexWatch,
+    snapshot: &WatchSnapshot,
+) -> Result<(), String> {
+    let at = now();
+    if snapshot.state == "RESULT_READY" {
+        tx.execute("DELETE FROM watch_failure_breakers WHERE thread_id=?1", [id])
+            .map_err(db_error)?;
+        return Ok(());
+    }
+    if snapshot.state != "FAILED" {
+        return Ok(());
+    }
+    let current: Option<(i64, Option<String>, Option<i64>)> = tx
+        .query_row(
+            "SELECT consecutive_failures,last_failed_turn_id,tripped_at FROM watch_failure_breakers WHERE thread_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(db_error)?;
+    let (count, last_turn, existing_tripped) = current.unwrap_or((0, None, None));
+    let same_failed_turn = snapshot.turn_id.is_some()
+        && last_turn.as_deref() == snapshot.turn_id.as_deref();
+    if same_failed_turn || (snapshot.turn_id.is_none() && old.snapshot.state == "FAILED") {
+        return Ok(());
+    }
+    let next = count + 1;
+    let tripped_at = if next >= FAILURE_BREAKER_THRESHOLD {
+        existing_tripped.or(Some(at))
+    } else {
+        None
+    };
+    tx.execute(
+        "INSERT INTO watch_failure_breakers(thread_id,consecutive_failures,last_failed_turn_id,tripped_at,updated_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(thread_id) DO UPDATE SET consecutive_failures=excluded.consecutive_failures,last_failed_turn_id=excluded.last_failed_turn_id,tripped_at=excluded.tripped_at,updated_at=excluded.updated_at",
+        params![id, next, snapshot.turn_id, tripped_at, at],
+    )
+    .map_err(db_error)?;
+    Ok(())
+}
 
 pub(super) fn prune_events(tx: &rusqlite::Transaction<'_>) -> Result<usize, String> {
     let cutoff: Option<i64> = tx
@@ -131,7 +187,10 @@ pub(super) fn primary_chat_context(c:&Connection,id:&str)->Result<CodexWatch,Str
   let generation=-(i64::from_str_radix(&hash[..13],16).map_err(|_|"REPLY_CONTEXT_INVALID")?+1);
   return Ok(CodexWatch{runtime:observed_runtime(id,&cwd),thread_id:id.into(),label,cwd,enabled:true,generation,snapshot:WatchSnapshot{state:"UNKNOWN".into(),turn_id:None,item_id:None,text:String::new()},checked_at:0,error_code:None,retry_after:0,send_count:0,shown_at:0,changed_at:0});
  }
- c.query_row("SELECT thread_id,label,cwd,enabled,generation,snapshot_json,checked_at,error_code,retry_after,(SELECT shown_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS shown_at,(SELECT changed_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS changed_at FROM codex_watches WHERE thread_id=?1 AND NOT EXISTS(SELECT 1 FROM watch_removed_items WHERE kind='WATCH' AND id=codex_watches.thread_id)",[id],watch_row).optional().map_err(db_error)?.ok_or("WATCH_NOT_FOUND".into())
+ let watch=c.query_row("SELECT thread_id,label,cwd,enabled,generation,snapshot_json,checked_at,error_code,retry_after,(SELECT shown_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS shown_at,(SELECT changed_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS changed_at FROM codex_watches WHERE thread_id=?1 AND NOT EXISTS(SELECT 1 FROM watch_removed_items WHERE kind='WATCH' AND id=codex_watches.thread_id)",[id],watch_row).optional().map_err(db_error)?;
+ if let Some(w)=watch{return Ok(w)}
+ if provider=="CLAUDE_CODE"{return super::management_zones::manager_chat_context(c,id)}
+ Err("WATCH_NOT_FOUND".into())
 }
 pub(super) fn chat_context(c:&Connection,id:&str)->Result<CodexWatch,String>{match primary_chat_context(c,id){Ok(w)=>Ok(w),Err(e) if e=="WATCH_NOT_FOUND"&&id.starts_with(super::claude_manual::PREFIX)=>super::claude_child_contexts::context(c,id),Err(e)=>Err(e)}}
 
@@ -229,7 +288,9 @@ impl RouterStore {
     }
     pub fn pause_codex_watch(&self, id: &str) -> Result<(), String> {
         self.with_connection(|c| {
-            if c.execute(
+            let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+            super::member_auto_continue::override_pending(&tx,id,None,"AUTO_CONTINUE_WATCH_PAUSED")?;
+            if tx.execute(
                 "UPDATE codex_watches SET enabled=0,generation=generation+1 WHERE thread_id=?1",
                 [id],
             )
@@ -238,7 +299,7 @@ impl RouterStore {
             {
                 return Err("WATCH_NOT_FOUND".into());
             }
-            Ok(())
+            tx.commit().map_err(db_error)
         })
     }
     pub fn registered_codex_watch(&self,id:&str)->Result<CodexWatch,String>{self.with_connection(|c|c.query_row("SELECT thread_id,label,cwd,enabled,generation,snapshot_json,checked_at,error_code,retry_after,(SELECT shown_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS shown_at,(SELECT changed_at FROM watch_visibility v WHERE v.thread_id=codex_watches.thread_id) AS changed_at FROM codex_watches WHERE thread_id=?1",[id],watch_row).optional().map_err(db_error)?.ok_or("WATCH_CONVERSATION_NOT_REGISTERED".into()))}
@@ -246,6 +307,40 @@ impl RouterStore {
         let mut statement=c.prepare("SELECT kind,id,removed_at,(SELECT generation FROM codex_watches WHERE thread_id=watch_removed_items.id) FROM watch_removed_items ORDER BY removed_at DESC LIMIT 100").map_err(db_error)?;
         let out=statement.query_map([],|r|Ok(serde_json::json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"removedAt":r.get::<_,i64>(2)?,"generation":r.get::<_,Option<i64>>(3)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(out)
     })}
+    pub fn archived_codex_watches(&self) -> Result<Vec<Value>, String> {
+        self.with_connection(|c| {
+            let mut stmt = c.prepare(
+                "SELECT w.thread_id, w.label, w.cwd, w.generation, w.checked_at, COALESCE(json_extract(w.snapshot_json,'$.state'),'UNKNOWN'), r.removed_at \
+                 FROM watch_removed_items r \
+                 JOIN codex_watches w ON w.thread_id = r.id \
+                 WHERE r.kind = 'WATCH' \
+                 ORDER BY r.removed_at DESC LIMIT 200",
+            ).map_err(db_error)?;
+            let rows = stmt.query_map([], |r| {
+                let thread_id: String = r.get(0)?;
+                let provider = if thread_id.starts_with("antigravity:") {
+                    "ANTIGRAVITY"
+                } else if thread_id.starts_with("claude_code:") {
+                    "CLAUDE_CODE"
+                } else if thread_id.starts_with("pi:") {
+                    "PI"
+                } else {
+                    "CODEX"
+                };
+                Ok(serde_json::json!({
+                    "threadId": thread_id,
+                    "label": r.get::<_, String>(1)?,
+                    "cwd": r.get::<_, String>(2)?,
+                    "generation": r.get::<_, i64>(3)?,
+                    "checkedAt": r.get::<_, i64>(4)?,
+                    "state": r.get::<_, String>(5)?,
+                    "archivedAt": r.get::<_, i64>(6)?,
+                    "provider": provider,
+                }))
+            }).map_err(db_error)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        })
+    }
     pub fn bridge_codex_thread_ids(&self)->Result<Vec<String>,String>{self.with_connection(|c|{let mut q=c.prepare("SELECT DISTINCT e.external_id FROM endpoints e JOIN workstreams w ON w.id=e.workstream_id WHERE e.provider='CODEX' AND e.status='ACTIVE' AND w.trashed_at IS NULL AND w.archived_at IS NULL").map_err(db_error)?;let rows=q.query_map([],|r|r.get(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)})}
     pub fn codex_chat_context(&self,id:&str)->Result<CodexWatch,String>{self.with_connection(|c|chat_context(c,id))}
     /// A title refresh is display metadata, not a message or a new generation.
@@ -275,7 +370,42 @@ impl RouterStore {
             if changed {tx.execute("INSERT INTO codex_watch_events(thread_id,label,cwd,snapshot_json,observed_at) VALUES(?1,?2,?3,?4,?5)",params![id,old.label,old.cwd,raw,now()]).map_err(db_error)?;}
             tx.execute("UPDATE codex_watches SET snapshot_json=?2,checked_at=?3,error_code=NULL,retry_after=0 WHERE thread_id=?1",params![id,raw,now()]).map_err(db_error)?;
             if changed {tx.execute("INSERT INTO watch_visibility(thread_id,changed_at) VALUES(?1,?2) ON CONFLICT(thread_id) DO UPDATE SET changed_at=excluded.changed_at",params![id,now()]).map_err(db_error)?;prune_events(&tx)?;}
+            if changed {super::chain_autosync::observe(&tx,&old,snapshot)?;}
+            if changed {update_failure_breaker(&tx,id,&old,snapshot)?;}
             tx.commit().map_err(db_error)?;Ok(changed)
+        })
+    }
+    pub fn watch_failure_breaker(&self, id: &str) -> Result<Option<WatchFailureBreaker>, String> {
+        self.with_connection(|c| {
+            c.query_row(
+                "SELECT thread_id,consecutive_failures,last_failed_turn_id,tripped_at,updated_at FROM watch_failure_breakers WHERE thread_id=?1",
+                [id],
+                |r| {
+                    let count: i64 = r.get(1)?;
+                    let tripped = count >= FAILURE_BREAKER_THRESHOLD;
+                    Ok(WatchFailureBreaker {
+                        thread_id: r.get(0)?,
+                        consecutive_failures: count,
+                        last_failed_turn_id: r.get(2)?,
+                        tripped,
+                        tripped_at: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        label: if tripped { "额度/失败".into() } else { String::new() },
+                    })
+                },
+            )
+            .optional()
+            .map_err(db_error)
+        })
+    }
+    pub fn watch_failure_breaker_tripped(&self, id: &str) -> Result<bool, String> {
+        Ok(self.watch_failure_breaker(id)?.is_some_and(|b| b.tripped))
+    }
+    pub fn reset_watch_failure_breaker(&self, id: &str) -> Result<(), String> {
+        self.with_connection(|c| {
+            c.execute("DELETE FROM watch_failure_breakers WHERE thread_id=?1", [id])
+                .map_err(db_error)?;
+            Ok(())
         })
     }
     pub fn codex_watch_unavailable(&self, id: &str, generation: i64) -> Result<(), String> {
@@ -325,6 +455,40 @@ pub(super) fn event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchEvent>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]fn consecutive_failures_trip_breaker_at_three_and_reset_on_manual_or_success(){
+        let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("breaker.db")).unwrap();
+        let thread=uuid::Uuid::new_v4().to_string();
+        let snap=|state:&str,turn:&str|WatchSnapshot{state:state.into(),turn_id:Some(turn.into()),item_id:None,text:String::new()};
+        s.enable_codex_watch(&thread,"quota-test",d.path().to_str().unwrap(),&snap("IDLE","base")).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+        for (i,t) in [(1,"t1"),(2,"t2")]{
+            s.record_codex_watch(&thread,1,&snap("RUNNING",t)).unwrap();
+            s.record_codex_watch(&thread,1,&snap("FAILED",t)).unwrap();
+            let b=s.watch_failure_breaker(&thread).unwrap().unwrap();
+            assert_eq!(b.consecutive_failures,i);
+            assert!(!b.tripped);
+        }
+        // Same failed turn observed again must not double-count.
+        s.record_codex_watch(&thread,1,&snap("FAILED","t2")).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+        // 3rd consecutive distinct turn failure trips the breaker with "额度/失败".
+        s.record_codex_watch(&thread,1,&snap("RUNNING","t3")).unwrap();
+        s.record_codex_watch(&thread,1,&snap("FAILED","t3")).unwrap();
+        let b=s.watch_failure_breaker(&thread).unwrap().unwrap();
+        assert!(b.tripped);assert_eq!(b.consecutive_failures,3);assert_eq!(b.label,"额度/失败");
+        assert!(s.watch_failure_breaker_tripped(&thread).unwrap());
+        // Manual reset clears the breaker.
+        s.reset_watch_failure_breaker(&thread).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+        // Re-trip and verify RESULT_READY also clears it.
+        for t in ["t4","t5","t6"]{
+            s.record_codex_watch(&thread,1,&snap("RUNNING",t)).unwrap();
+            s.record_codex_watch(&thread,1,&snap("FAILED",t)).unwrap();
+        }
+        assert!(s.watch_failure_breaker_tripped(&thread).unwrap());
+        s.record_codex_watch(&thread,1,&snap("RESULT_READY","t7")).unwrap();
+        assert!(!s.watch_failure_breaker_tripped(&thread).unwrap());
+    }
     #[test]fn title_refresh_preserves_identity_cursor_recency_and_original_messages(){
         let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("titles.db")).unwrap();let root=d.path().to_string_lossy().to_string();let snapshot=WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("native-turn".into()),item_id:Some("native-message".into()),text:"original".into()};
         s.enable_codex_watch("source","Old title",&root,&snapshot).unwrap();let old=s.registered_codex_watch("source").unwrap();let feed=s.codex_watch_feed(0).unwrap().events.len();

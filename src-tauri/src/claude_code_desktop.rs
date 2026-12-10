@@ -35,10 +35,11 @@ pub(crate) fn engine_roots() -> Vec<PathBuf> {
     engine_roots_at(data_roots(), local.as_deref())
 }
 
-// Stop parsing at the title, or earlier at any transcript, MCP configuration or
-// approval data. Other prefix values are skipped without being kept. The sentinel
+// Stop at transcript, MCP configuration or approval data. Metadata fields can
+// appear in any order; retain archive/activity fields even after the title.
+// Other prefix values are skipped without being kept. The sentinel
 // returns the captured prefix without requiring the rest of the JSON.
-const PAYLOAD_KEYS: &[&str] = &["remoteMcpServersConfig","enabledMcpTools","messages","transcript","completedTurns","sessionPermissionUpdates","alwaysAllowedReasons","promptAppendSnapshot","spawnSeed","pendingSystemReminder"];
+const PAYLOAD_KEYS: &[&str] = &["remoteMcpServersConfig","enabledMcpTools","messages","transcript","completedTurns","sessionPermissionUpdates","alwaysAllowedReasons","promptAppendSnapshot","spawnSeed"];
 #[derive(Default, Clone)]
 struct Prefix { local_id: Option<String>, id: Option<String>, cwd: Option<String>, title: Option<String>, archived: bool, last_activity: i64 }
 impl<'de> Visitor<'de> for &mut Prefix {
@@ -52,11 +53,12 @@ impl<'de> Visitor<'de> for &mut Prefix {
                 "cwd" => { self.cwd = map.next_value::<Option<String>>()?; }
                 "isArchived" => { self.archived = map.next_value::<Option<bool>>()?.unwrap_or(false); }
                 "lastActivityAt" => { self.last_activity = map.next_value::<Option<i64>>()?.unwrap_or(0); }
+                // Claude can place this reminder ahead of the title. Skip the
+                // value inside the bounded prefix; never retain or expose it.
+                "pendingSystemReminder" => { map.next_value::<de::IgnoredAny>()?; }
                 "title" => {
-                    if self.id.is_none() || self.cwd.is_none() { return Err(de::Error::custom("METADATA_IDENTITY_FIRST")); }
                     let title: Option<String> = map.next_value()?;
                     self.title = title.filter(|v| !v.trim().is_empty() && v.chars().count() <= 512 && !v.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')));
-                    return Err(de::Error::custom("METADATA_COMPLETE"));
                 }
                 k if PAYLOAD_KEYS.contains(&k) => return Err(de::Error::custom("METADATA_PREFIX_ENDED")),
                 _ => { map.next_value::<de::IgnoredAny>()?; }
@@ -71,6 +73,19 @@ fn read_prefix(path: &Path) -> Prefix {
     let mut reader = serde_json::Deserializer::from_reader(BufReader::with_capacity(1024, file.take(64 * 1024)));
     let _ = reader.deserialize_map(&mut prefix);
     prefix
+}
+/// Activation is stricter than display: never pick one of ambiguous copies.
+pub(crate) fn activation_local_id(native: &str, cwd: &str) -> Option<String> {
+    let mut found = None;
+    for (path, archived) in session_files(&session_roots()) {
+        let p = read_prefix(&path);
+        if p.id.as_deref() != Some(native) { continue; }
+        let local = p.local_id?;
+        if p.archived || archived.contains(&local) || !p.cwd.as_deref().is_some_and(|root|router_core::claude_code::same_root(root,cwd)) { return None; }
+        if found.as_ref().is_some_and(|old|old != &local) { return None; }
+        found = Some(local);
+    }
+    found
 }
 fn read_name(path: &Path, wanted: &HashMap<String,String>) -> Option<(String,String)> {
     let prefix = read_prefix(path);
@@ -127,8 +142,8 @@ pub(crate) fn names_at(roots: &[PathBuf], sessions: &[Session]) -> HashMap<Strin
 }
 /// A conversation the Claude desktop app lists, from any account partition.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct DesktopSession { pub session_id: String, pub cwd: String, pub title: Option<String>, pub archived: bool, pub last_activity: i64 }
-fn native_uuid(v: &str) -> bool { v.len() == 36 && uuid::Uuid::parse_str(v).is_ok() }
+pub(crate) struct DesktopSession { pub local_id: Option<String>, pub session_id: String, pub cwd: String, pub title: Option<String>, pub archived: bool, pub last_activity: i64 }
+pub(crate) fn native_uuid(v: &str) -> bool { v.len() == 36 && uuid::Uuid::parse_str(v).is_ok() }
 /// One entry per native session id: the copy with the latest activity wins, so a
 /// stale copy in another partition never hides or resurrects a conversation.
 pub(crate) fn sessions_at(roots: &[PathBuf]) -> Vec<DesktopSession> {
@@ -138,7 +153,7 @@ pub(crate) fn sessions_at(roots: &[PathBuf]) -> Vec<DesktopSession> {
         let (Some(id), Some(cwd)) = (p.id, p.cwd) else { continue; };
         if !native_uuid(&id) || cwd.trim().is_empty() { continue; }
         let archived = p.archived || p.local_id.as_ref().is_some_and(|l| archived_index.contains(l));
-        let next = DesktopSession { session_id: id.clone(), cwd, title: p.title, archived, last_activity: p.last_activity };
+        let next = DesktopSession { local_id: p.local_id, session_id: id.clone(), cwd, title: p.title, archived, last_activity: p.last_activity };
         match by_id.get(&id) { Some(old) if old.last_activity >= next.last_activity => {}, _ => { by_id.insert(id, next); } }
     }
     let mut list: Vec<_> = by_id.into_values().collect();
@@ -147,14 +162,49 @@ pub(crate) fn sessions_at(roots: &[PathBuf]) -> Vec<DesktopSession> {
 }
 #[cfg(test)]
 pub(crate) static TEST_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+fn session_roots() -> Vec<PathBuf> {
+    #[cfg(test)] { TEST_ROOTS.lock().map(|r|r.clone()).unwrap_or_default() }
+    #[cfg(not(test))] { data_roots() }
+}
+
+type SessionCache = Option<(Instant, Vec<DesktopSession>)>;
+static SESSION_CACHE: Mutex<SessionCache> = Mutex::new(None);
+
+pub(crate) fn fresh_sessions() -> Vec<DesktopSession> {
+    load_sessions(true)
+}
+
+pub(crate) fn resolve_local(local:&str)->Result<String,String>{
+    let filename=format!("{local}.json");
+    let mut matched=None::<(String,String,i64,bool)>;
+    for (path,archive) in session_files(&session_roots()) {
+        if path.file_name().and_then(|s|s.to_str())!=Some(filename.as_str()){continue;}
+        let p=read_prefix(&path);
+        if p.local_id.as_deref()!=Some(local){continue;}
+        let (Some(id),Some(cwd))=(p.id,p.cwd)else{continue;};
+        if !native_uuid(&id){continue;}
+        if matched.as_ref().is_some_and(|(old,root,_,_)|old!=&id||!router_core::claude_code::same_root(root,&cwd)){
+            return Err("MANAGEMENT_CONVERSATION_AMBIGUOUS".into());
+        }
+        let archived=p.archived||archive.contains(local);
+        if matched.as_ref().is_none_or(|(_,_,at,_)|p.last_activity>=*at) {
+            let archived=archived||matched.as_ref().is_some_and(|(_,_,at,old)|*at==p.last_activity&&*old);
+            matched=Some((id,cwd,p.last_activity,archived));
+        }
+    }
+    matched.filter(|(_,_,_,archived)|!*archived).map(|(id,_,_,_)|id).ok_or_else(||"MANAGEMENT_CONVERSATION_UNAVAILABLE".into())
+}
+
 pub(crate) fn sessions() -> Vec<DesktopSession> {
-    // Tests never read the real desktop app's files.
-    #[cfg(test)] { return sessions_at(&TEST_ROOTS.lock().map(|r| r.clone()).unwrap_or_default()); }
+    load_sessions(false)
+}
+fn load_sessions(fresh: bool) -> Vec<DesktopSession> {
+    // Tests never read the real desktop app's files or share stale fixtures.
+    #[cfg(test)] { let _ = fresh; return sessions_at(&session_roots()); }
     #[allow(unreachable_code)]
-    static CACHE: OnceLock<Mutex<Option<(Instant, Vec<DesktopSession>)>>> = OnceLock::new();
-    let Ok(mut cache) = CACHE.get_or_init(|| Mutex::new(None)).lock() else { return Vec::new(); };
-    if let Some((at, list)) = cache.as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) { let _ = at; return list.clone(); }
-    let list = sessions_at(&data_roots());
+    let Ok(mut cache) = SESSION_CACHE.lock() else { return sessions_at(&session_roots()); };
+    if let Some((_, list)) = cache.as_ref().filter(|(at, _)| !fresh && at.elapsed() < Duration::from_secs(10)) { return list.clone(); }
+    let list = sessions_at(&session_roots());
     *cache = Some((Instant::now(), list.clone())); list
 }
 struct NameCache { key: Vec<(String,String)>, roots: Vec<PathBuf>, at: Instant, names: HashMap<String,String> }
@@ -288,12 +338,22 @@ mod tests {
         assert!(read_name(&file,&wanted).is_none());
         fs::write(&file,format!("{{\"cliSessionId\":\"unregistered\",\"cwd\":{},\"title\":INVALID}}",serde_json::to_string(&current.cwd).unwrap())).unwrap(); assert!(read_name(&file,&wanted).is_none());
     }
+    #[test] fn title_before_identity_is_kept_but_payload_boundary_still_applies() {
+        let temp=tempfile::tempdir().unwrap();let current=session(temp.path(),"native");
+        let wanted=HashMap::from([("native".into(),current.cwd.clone())]);
+        let file=temp.path().join("local_fixture.json");let cwd=serde_json::to_string(&current.cwd).unwrap();
+        fs::write(&file,format!("{{\"title\":\"标题在前\",\"cliSessionId\":\"native\",\"cwd\":{cwd},\"isArchived\":true,\"lastActivityAt\":42,\"sessionId\":\"local_native\",\"completedTurns\":INVALID")).unwrap();
+        assert_eq!(read_name(&file,&wanted),Some(("native".into(),"标题在前".into())));
+        let prefix=read_prefix(&file);assert!(prefix.archived);assert_eq!(prefix.last_activity,42);assert_eq!(prefix.local_id.as_deref(),Some("local_native"));
+        fs::write(&file,format!("{{\"title\":\"不得越界\",\"messages\":INVALID,\"cliSessionId\":\"native\",\"cwd\":{cwd}}}")).unwrap();
+        assert!(read_name(&file,&wanted).is_none());
+    }
     #[test] fn newer_app_keys_before_title_are_skipped_and_all_partitions_are_listed() {
         let temp = tempfile::tempdir().unwrap(); let project = temp.path().join("project"); fs::create_dir(&project).unwrap();
         let cwd = serde_json::to_string(&project.to_string_lossy()).unwrap();
         let a = "10000000-0000-4000-8000-00000000000a"; let b = "10000000-0000-4000-8000-00000000000b"; let c = "10000000-0000-4000-8000-00000000000c";
         let file = |account: &str, local: &str, body: String| { let d = temp.path().join(format!("claude-code-sessions/{account}/org")); fs::create_dir_all(&d).unwrap(); fs::write(d.join(format!("local_{local}.json")), body).unwrap(); };
-        file("one", "a", format!("{{\"sessionId\":\"local_a\",\"cliSessionId\":\"{a}\",\"cwd\":{cwd},\"gitAnchorsLookupOnly\":true,\"lastActivityAt\":5,\"isArchived\":false,\"title\":\"新标题\",\"enabledMcpTools\":NOT_JSON"));
+        file("one", "a", format!("{{\"sessionId\":\"local_a\",\"cliSessionId\":\"{a}\",\"cwd\":{cwd},\"gitAnchorsLookupOnly\":true,\"pendingSystemReminder\":\"ignored reminder\",\"lastActivityAt\":5,\"isArchived\":false,\"title\":\"新标题\",\"enabledMcpTools\":NOT_JSON"));
         file("two", "b", format!("{{\"sessionId\":\"local_b\",\"cliSessionId\":\"{b}\",\"cwd\":{cwd},\"lastActivityAt\":9,\"isArchived\":false,\"title\":\"另一个账号\"}}"));
         file("two", "c", format!("{{\"sessionId\":\"local_c\",\"cliSessionId\":\"{c}\",\"cwd\":{cwd},\"lastActivityAt\":7,\"isArchived\":false,\"title\":\"已归档\"}}"));
         fs::write(temp.path().join("claude-code-sessions/two/org/archived-sessions.idx"), r#"{"v":1,"archived":["local_c"]}"#).unwrap();

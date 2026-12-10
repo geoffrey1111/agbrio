@@ -6,13 +6,13 @@ import {HostPiAvailability} from './HostPiAvailability';
 import {ConversationHome} from './ConversationHome';
 import type {NotificationApi} from './CodexNotifications';
 afterEach(()=>{cleanup();localStorage.clear();});
-const base:UnifiedWorkbenchProps={items:[],draft:{value:''},onDraftChange:()=>{},onSelectWorkstream:()=>{},surface:'SETTINGS'};
+const base:UnifiedWorkbenchProps={items:[],onSelectWorkstream:()=>{},surface:'SETTINGS'};
 const mac=async()=>({hostName:'Fixture Mac',platform:'macos',features:{pi:false}});
-function overview():OverviewApi{return {shared:vi.fn().mockResolvedValue({state:'UNSUPPORTED'}),pi:vi.fn().mockResolvedValue({installed:false}),devices:vi.fn().mockResolvedValue([]),update:vi.fn().mockResolvedValue({state:'UNSUPPORTED'})};}
+function overview():OverviewApi{return {shared:vi.fn().mockResolvedValue({enabled:false,state:'UNSUPPORTED',ready:false,desktopConnected:false}),pi:vi.fn().mockResolvedValue({installed:false}),devices:vi.fn().mockResolvedValue([]),update:vi.fn().mockResolvedValue({state:'UNSUPPORTED'})};}
 it('Mac desktop omits Pi overview/settings and never reads Pi installation',async()=>{
  const api=overview();render(<UnifiedWorkbench {...base} computerIdentity={mac} overviewApi={api} piSettingsPanel={<div>Pi panel sentinel</div>} codexConnectionPanel={<div>Codex</div>} assistantPanel={<div>Assistant</div>}/>);
  await waitFor(()=>expect(api.shared).toHaveBeenCalled());expect(api.pi).not.toHaveBeenCalled();expect(screen.queryByText(/Pi 管理员后台|Pi panel sentinel/)).toBeNull();
- expect(screen.queryByRole('button',{name:/Pi 子任务/})).toBeNull();expect(screen.getAllByRole('button',{name:/Codex 共享连接/}).length).toBeGreaterThan(0);
+ expect(screen.queryByRole('button',{name:/Pi 子任务/})).toBeNull();expect(screen.getAllByRole('button',{name:/Codex 连接/}).length).toBeGreaterThan(0);
 });
 it('Windows continues to offer Pi regardless of this browser OS',async()=>{
  render(<UnifiedWorkbench {...base} computerIdentity={async()=>({hostName:'Win',platform:'windows',features:{pi:true}})} overviewApi={overview()} piSettingsPanel={<div>Pi panel sentinel</div>}/>);
@@ -20,8 +20,7 @@ it('Windows continues to offer Pi regardless of this browser OS',async()=>{
 });
 it('phone paired to a Mac omits Pi copy using Host capability',async()=>{
  render(<UnifiedWorkbench {...base} computerIdentity={mac} assistantPanel={<div>Assistant</div>}/>);
- await waitFor(()=>expect(screen.getByText('共享 Codex 和应用更新在电脑上设置。')).toBeVisible());
- expect(screen.queryByText(/Pi 子任务/)).toBeNull();
+ await waitFor(()=>expect(screen.queryByText(/Pi 子任务/)).toBeNull());
 });
 it('a Mac directory does not surface a legacy Pi row or remove its Codex neighbor',async()=>{
  const watch=(threadId:string,label:string)=>({sequence:1,threadId,label,cwd:'/fixture',enabled:true,generation:1,checkedAt:1,errorCode:null,snapshot:{state:'RESULT_READY',turnId:null,itemId:null,text:''}});
@@ -30,7 +29,7 @@ it('a Mac directory does not surface a legacy Pi row or remove its Codex neighbo
  expect(await screen.findByText('Keep Codex')).toBeVisible();expect(screen.queryByText('Legacy Pi sentinel')).toBeNull();
 });
 it('Mac add-conversation dialog retains Codex/Claude selection without Pi guidance',async()=>{
- const api={watches:async()=>[],connect:async()=>{},threads:async()=>({threads:[]})} as unknown as NotificationApi;
+ const api={watches:async()=>[],connect:async()=>{},threads:async()=>({threads:[],complete:true})} as unknown as NotificationApi;
  const node=(addRequest:number)=><HostPiAvailability identity={mac}><ConversationHome bridges={[]} activity={{}} activityClock={0} watchApi={api} addRequest={addRequest} onOpenBridge={()=>{}} onOpenWatch={()=>{}}/></HostPiAvailability>;
  const view=render(node(0));view.rerender(node(1));
  fireEvent.click(await screen.findByRole('button',{name:/监听一个对话/}));

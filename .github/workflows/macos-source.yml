@@ -79,35 +79,19 @@ jobs:
           sw_vers
           rustc --version
           node --version
-      - name: Locked frontend and helper dependencies
-        run: |
-          npm ci
-          npm ci --prefix tools/isolated-browser-executor
+      - name: Locked frontend dependencies
+        run: npm ci
       - name: Frontend and platform tests
         run: |
           /bin/sh -n src/features/workbench/claudeManualInstall.macos.sh
           npm test -- --maxWorkers=2
-          node --test scripts/browser-executor-platform.test.mjs
           node --test tools/agbrio-control/control.test.mjs
           node --test tools/shared-codex-macos/lifecycle.test.mjs
           python3 -m unittest discover -s scripts -p test_macos_update_package.py
           node --test scripts/create-macos-update-manifest.test.mjs
-          node --test scripts/claude-usage-statusline.test.mjs
-          node --test tools/isolated-browser-executor/browser-package-macos.test.mjs
           npm run build
-      - name: Stage native Node and helper resources
-        run: npm run build:browser-executor
-      - name: Native macOS profile boundary tests
-        run: node --test tools/isolated-browser-executor/macos-native.test.mjs tools/isolated-browser-executor/native-runtime.test.mjs
-      - name: Isolated TLS listener preflight (CI service only)
-        shell: bash
-        env:
-          AGBRIO_FIXTURE_PRIVILEGED_SERVICE: '1'
-        run: |
-          set -euo pipefail
-          npm ci --prefix tools/hosted-relay-fixture
-          node tools/hosted-relay-fixture/e2e.mjs --service-only | tee "$RUNNER_TEMP/agbrio-hosted-listener.log"
-          grep -Fx 'HOSTED_TEST_SERVICE_PASS' "$RUNNER_TEMP/agbrio-hosted-listener.log"
+      - name: Stage native Node runtime
+        run: npm run build:node-runtime
       - name: Core check and tests
         run: |
           cargo check --manifest-path crates/Cargo.toml --locked --target aarch64-apple-darwin
@@ -122,17 +106,6 @@ jobs:
           set -euo pipefail
           cargo test --manifest-path src-tauri/Cargo.toml --locked --target aarch64-apple-darwin hosted_relay::trial_identity_tests::mac_identity_is_stable_without_exposing_raw_value -- --ignored --exact --test-threads=1 --nocapture | tee "$RUNNER_TEMP/agbrio-trial-identity.log"
           grep -Fx 'MACOS_TRIAL_IDENTITY_NATIVE_PASS' "$RUNNER_TEMP/agbrio-trial-identity.log"
-      - name: Isolated hosted TLS WSS and PWA transport
-        shell: bash
-        env:
-          AGBRIO_FIXTURE_PRIVILEGED_SERVICE: '1'
-          AGBRIO_FIXTURE_NODE: ${{ github.workspace }}/src-tauri/binaries/browser-executor-node-aarch64-apple-darwin
-        run: |
-          set -euo pipefail
-          npx playwright install chromium
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --target aarch64-apple-darwin --lib --no-run --message-format=json > "$RUNNER_TEMP/agbrio-hosted-test-build.jsonl"
-          node tools/hosted-relay-fixture/e2e.mjs --cargo-messages "$RUNNER_TEMP/agbrio-hosted-test-build.jsonl" | tee "$RUNNER_TEMP/agbrio-hosted-e2e.log"
-          grep -Fx 'MACOS_HOSTED_E2E_PASS' "$RUNNER_TEMP/agbrio-hosted-e2e.log"
       - name: Isolated Keychain credential lifecycle
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --target aarch64-apple-darwin platform::macos_keychain::tests::isolated_native_roundtrip_and_unrelated_item_survives -- --ignored --exact --test-threads=1
       - name: Isolated same-volume update transaction

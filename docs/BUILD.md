@@ -2,16 +2,15 @@
 
 Prerequisites: Windows x64, Node 24.16.0, Rust 1.98 stable MSVC toolchain, Python
 3.12+, PowerShell 7, Microsoft C++ build tools/Windows SDK, and WebView2.
-The first native build and pinned Chromium download are substantial. Do not
-copy another user's app-data, credentials or browser profile.
+The first native build is substantial. Do not copy another user's app-data or
+credentials.
 
 ```powershell
 npm ci
-npm ci --prefix tools/isolated-browser-executor
 npm test
 npm run build
 cargo test --manifest-path crates/Cargo.toml --locked
-npm run build:browser-executor
+npm run build:node-runtime
 cargo test --manifest-path src-tauri/Cargo.toml --locked
 python scripts/license-inventory.py
 # Optional: build with your own verified hosted service. Omit for self-host-only.
@@ -21,13 +20,27 @@ npm run build:windows
 
 `build:windows` runs the web build and verified runtime packaging automatically.
 The NSIS installer is under `src-tauri/target/release/bundle/nsis/`. Packaging
-uses a hash-pinned official non-branded Chromium and your Node 24 executable,
-plus retained dependency notices. Codex Desktop, its account/session data and
+uses your Node 24 executable, which the hosted connector runs on, plus retained
+dependency notices. Codex Desktop, its account/session data and
 your tunnel credentials are never bundled.
 
 `npm run dev` is a browser UI surface; `npm run tauri dev` runs native IPC.
 Ignored native provider tests require explicit fixture/account authorization;
 ordinary test suites do not write messages into your existing conversations.
+
+## Deferred local installation
+
+For local updates, prepare and verify the signed installer first, then give the owner a version-pinned PowerShell command to run at their chosen time. Use `tools/agbrio-control/update-local.ps1 -Installer <absolute-package> -InstallerSha256 <verified-sha256> -Version <exact-version> -NativeSha256 <bundled-native-sha256> -Executable <installed-ai-work-router.exe>`. A retained wrapper can pin these arguments for a single short command. `-ValidateOnly` checks the package and paths without quitting or installing.
+
+The current owner-run wrapper is a direct updater: it verifies package/native
+bytes, closes only the verified installed Host, installs in place and issues one
+Start followed by read-only readiness reconciliation. Explicit `-Force` skips
+idle/UNKNOWN admission and may close that exact Host if graceful exit refuses.
+It does not back up profiles, checkpoint, replay or automatically resume tasks.
+A Host restart can interrupt running Codex/AGY turns. Preserve the verified package
+and prior signed installer; preparation does not authorize an installation or a
+public release. See WINDOWS_LOCAL_UPDATE.md for the current owner decision.
+
 
 ## Validation labels
 

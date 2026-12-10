@@ -33,6 +33,12 @@ pub(crate) fn catalog(core:&RouterCore)->Result<router_core::store::claude_code:
         if catalog.sessions.iter().any(|s|s.session_id==d.session_id){continue;}
         catalog.sessions.push(Session{session_id:d.session_id.clone(),instance_id:String::new(),cwd:d.cwd.clone(),version:String::new(),state:"DESKTOP".into(),turn_id:None,checked_at:d.last_activity,lease_until:0,title:d.title.clone(),latest_reply:None});
     }
+    for session in &mut catalog.sessions {
+        if session.title.as_ref().is_none_or(|title|title.trim().is_empty()) {
+            session.title=desktop.iter().find(|d|d.session_id==session.session_id&&!d.archived&&router_core::claude_code::same_root(&d.cwd,&session.cwd)).and_then(|d|d.title.clone())
+                .or_else(||crate::claude_titles::title(&session.session_id,&session.cwd));
+        }
+    }
     Ok(catalog)
 }
 /// Exact native identity for binding or watching: a live registered session, or an
@@ -69,6 +75,32 @@ pub(crate) fn connect(core:&RouterCore,host:&crate::HostRuntime,resources:&std::
     let executable=crate::claude_code_desktop::engine_at(&crate::claude_code_desktop::engine_roots())?;
     let profile=router_core::platform::user_home().map_err(|_|"CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?;
     connect_admin(core,host,resources,&crate::claude_code_desktop::OfficialCli{executable},&profile.join(".claude/plugins/cache"))
+}
+/// Update an already installed bridge only. No install, enable, configuration,
+/// token rotation, prompt or reload of a live conversation is permitted here.
+pub(crate) fn refresh_plugin_only(resources:&std::path::Path)->Result<serde_json::Value,String>{
+    let executable=crate::claude_code_desktop::engine_at(&crate::claude_code_desktop::engine_roots())?;
+    let admin=crate::claude_code_desktop::OfficialCli{executable};
+    let root=std::path::PathBuf::from(std::env::var_os("USERPROFILE").ok_or("CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?).join(".claude/plugins/cache");
+    refresh_plugin_at(resources,&admin,&root)
+}
+fn refresh_plugin_at(resources:&std::path::Path,admin:&dyn crate::claude_code_desktop::PluginAdmin,cache_root:&std::path::Path)->Result<serde_json::Value,String>{
+    let manifest:serde_json::Value=std::fs::read(resources.join("claude-code-plugin/.claude-plugin/plugin.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).ok_or("CLAUDE_OBSERVATION_PLUGIN_NOT_PACKAGED")?;
+    if manifest["name"]!="agbrio-bridge"{return Err("CLAUDE_OBSERVATION_PLUGIN_NOT_PACKAGED".into())}
+    let required=manifest["version"].as_str().and_then(|v|semver::Version::parse(v).ok()).ok_or("CLAUDE_PLUGIN_VERSION_UNCONFIRMED")?;
+    let id="agbrio-bridge@agbrio-observation";let cache=std::fs::canonicalize(cache_root).map_err(|_|"CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?;
+    let args=|v:&[&str]|v.iter().map(|v|v.to_string()).collect::<Vec<_>>();
+    for attempt in 0..2{
+        let list=admin.run(&args(&["plugin","list","--json"]),None)?;
+        let installed=list.as_array().and_then(|rows|rows.iter().find(|r|r["id"]==id&&r["scope"]=="user")).ok_or("CLAUDE_PLUGIN_USER_INSTALL_REQUIRED")?;
+        let path=installed["installPath"].as_str().and_then(|p|std::fs::canonicalize(p).ok()).filter(|p|p.starts_with(&cache)).ok_or("CLAUDE_PLUGIN_CACHE_UNAVAILABLE")?;
+        let current:serde_json::Value=std::fs::read(path.join(".claude-plugin/plugin.json")).ok().and_then(|v|serde_json::from_slice(&v).ok()).ok_or("CLAUDE_PLUGIN_VERSION_UNCONFIRMED")?;
+        if current["name"]!="agbrio-bridge"{return Err("CLAUDE_PLUGIN_VERSION_UNCONFIRMED".into())}
+        let version=current["version"].as_str().and_then(|v|semver::Version::parse(v).ok()).ok_or("CLAUDE_PLUGIN_VERSION_UNCONFIRMED")?;
+        if version>=required{return Ok(serde_json::json!({"state":"INSTALLED","pluginVersion":version.to_string(),"reloadExistingSessions":true,"configurationChanged":false,"liveSessionsInterrupted":false}))}
+        if attempt==0{admin.run(&args(&["plugin","update",id,"--scope","user","--json"]),None)?;}
+    }
+    Err("CLAUDE_PLUGIN_UPDATE_UNCONFIRMED".into())
 }
 fn connect_admin(core:&RouterCore,host:&crate::HostRuntime,resources:&std::path::Path,admin:&dyn crate::claude_code_desktop::PluginAdmin,cache_root:&std::path::Path)->Result<ConnectionResult,String>{
     // The public entry already reuses a proven compatible publisher. A live
@@ -117,17 +149,20 @@ fn connect_admin(core:&RouterCore,host:&crate::HostRuntime,resources:&std::path:
     let identities=[id,"agbrio-bridge@inline"];
     // Claude 2.1.299+: --plugin-dir shadows the installed identity, so only the inline one uses it.
     let scoped=|identity:&str,rest:&[&str]|{let mut v=if identity==id{vec![]}else{vec!["--plugin-dir".to_string(),path.to_string()]};v.extend(["plugin","configure",identity].iter().chain(rest).map(|s|s.to_string()));v};
-    let mut missing_token=false;let mut missing_hosts=Vec::new();
+    let mut missing_token=false;let mut missing_hosts=Vec::new();let mut same_host=false;
     for identity in identities {
         let config=admin.run(&scoped(identity,&["--json"]),None)?;
         if config["pluginId"]!=identity||!config["configured"].is_array()||!config["unconfigured"].is_array(){return Err("CLAUDE_PLUGIN_ADMIN_INVALID_RESULT".into());}
-        if let Some(existing)=config["inputs"]["hostUrl"].as_str().filter(|s|!s.is_empty()) {if existing!=origin {return Err("CLAUDE_PLUGIN_DIFFERENT_HOST".into());}}
+        if let Some(existing)=config["inputs"]["hostUrl"].as_str().filter(|s|!s.is_empty()) {if existing!=origin {return Err("CLAUDE_PLUGIN_DIFFERENT_HOST".into());}same_host=true;}
         missing_token|=!config["configured"].as_array().unwrap().iter().any(|v|v=="token");
         if !config["configured"].as_array().unwrap().iter().any(|v|v=="hostUrl")||config["inputs"]["hostUrl"].as_str().is_none_or(str::is_empty){missing_hosts.push(identity);}
     }
     // Existing saved credentials remain in their native secure store. Never
-    // export them, rotate them on repeat connection, or claim a live publisher.
-    if !missing_token {
+    // export them, rotate a valid credential, or claim a live publisher.
+    // Only an explicit desktop owner action, with a matching local host and an
+    // expired authorization, can replace an otherwise configured credential.
+    let renew_expired=same_host&&core.store.claude_connection_needs_renewal()?;
+    if !missing_token&&!renew_expired {
         // Repair only the missing non-secret address; never export/copy/rotate
         // a saved native credential merely because hostUrl was absent.
         for identity in missing_hosts {
@@ -172,6 +207,11 @@ pub(crate) fn observed_session(core:&RouterCore,external:&str,cwd:Option<&str>)-
         session.latest_reply=status.reply.map(|text|router_core::claude_code::CompleteReply{turn_id:status.turn,text,completed_at:status.completed_at.max(1)});
     }
     if core.store.claude_owner_request_pending(external,&session.cwd).unwrap_or(false){session.state="WAITING_DECISION".into();}
+    if session.title.as_ref().is_none_or(|title|title.trim().is_empty()) {
+        // List projections already merge desktop titles. Avoid scanning every
+        // desktop partition again for each observed chat's status poll.
+        session.title=crate::claude_titles::title(external,&session.cwd);
+    }
     Ok(session)
 }
 /// The session's own transcript owns state, turn and reply once it exists.

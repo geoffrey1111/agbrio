@@ -8,52 +8,48 @@ Open the Windows app and follow the first-run guide. Choose Codex, Claude Code, 
 
 Use the [latest Windows release](https://github.com/geoffrey1111/agbrio/releases/latest). The installer provides the app and generic board viewer without your private project content or accounts.
 
-1. Use Windows x64 with your own official Windows Store Codex Desktop. Complete official installation/login first if needed. Agbrio does not bundle Desktop or provide an account/quota.
+1. Use Windows x64 with your own official Microsoft Store Codex Desktop. Complete official installation/login first if needed. Agbrio does not bundle Desktop or provide an account/quota. The light connection only trusts the Store build and fails closed on any other.
 2. Download the installer from the selected release. Compare `Get-FileHash -Algorithm SHA256 -LiteralPath 'full installer path'` with its `SHA256SUMS.txt`; stop on mismatch.
-3. Save work. Quit Agbrio through its tray menu before updating; do not run two instances. If switching Codex modes, finish tasks and exit Desktop normally at that point. Never force-stop a working task.
+3. Save work. Quit Agbrio through its tray menu before updating; do not run two instances.
 4. Install while retaining data, login, Bridges, drafts and pairing. Personally review Windows confirmations. The updater `.sig` is not a Windows Authenticode signature and does not promise no SmartScreen warning.
-5. Open Agbrio and check Settings/About. The app installs **Codex (Agbrio shared)** and **Codex (return to normal)** in the Start Menu.
+5. Open Agbrio and check Settings/About.
 
 Closing the Agbrio window normally leaves the Host in the tray; quitting there stops it. Remote access needs the computer awake and online. Settings → Language offers English, 简体中文, 繁體中文 or system default. Desktop and phone retain their own choice; messages are not translated. Japanese/Korean currently have README introductions only.
 
-## 2. Why ordinary Codex used to open first
+Windows checks for updates shortly after startup and about every four hours. Settings shows a dot when a new version is available. Signed updates download in the background; choose **Settings → Version and updates** to install, or turn on automatic installation. With automatic installation enabled, close the dashboard and leave Agbrio in the tray. Agbrio backs up its data and restarts only after it can confirm task activity is idle. If it cannot verify the signature or confirm that it is safe to restart, it leaves the current app running.
 
-Official Codex Desktop is your existing application. Agbrio Host provides local Bridge/API/mobile service. Shared Codex starts the official Desktop against the checked shared backend so Desktop and Router can continue the same work.
+## 2. How Agbrio connects to Codex
 
-Older discovery used a running native backend. Preparation and switching were separate: an ordinary Desktop already owns its backend, which cannot safely be replaced underneath active work. It had to exit before shared startup.
+Official Codex Desktop is your existing application. Agbrio Host provides local Bridge/API/mobile service. On Windows the Host connects by itself: open Codex as you normally do, from any entry. There is nothing to prepare, no quit-and-reopen, no special shortcut and no resident background process. Settings → Codex shows the actual state.
 
-**rc.57 discovers and verifies the registered official installation while Desktop is closed. After official installation/login, an ordinary-open → prepare → close loop is no longer required on each use.** This is an alpha compatibility integration, not an official OpenAI remote-control feature or an ordinary MCP connection. Interface changes may make it fail closed.
+This is an alpha compatibility integration, not an official OpenAI remote-control feature or an ordinary MCP connection. Interface changes may make it fail closed. [How the connection works and what it cannot do](CODEX_LIGHT_CONNECTION.md): changing a Goal from Agbrio, administrator launch and tasks continuing after Desktop quits are not available.
 
-Prepared backend, connected Desktop, paired phone and authorized assistant are four different checks.
+Connected Codex, paired phone and authorized assistant are three different checks.
 
-## 3. First shared startup (rc.57)
+## 3. Upgrading from a version with the shared connection
 
-### Independent Start Menu route
+Earlier versions used a resident shared backend and Start Menu entries for it. The upgrade removes those entries. If that backend is still running, Agbrio stops it once:
 
-1. Ensure official installation/login is ready.
-2. If ordinary Desktop is running, save work, let tasks finish and exit the whole app normally. Closing one window may leave a background instance. Do not kill all Node processes.
-3. Open **Codex (Agbrio shared)**. It checks the install, native tools and existing owner before starting the official app. The Agbrio window need not be open first.
-4. Run Agbrio Host for Bridge/mobile/assistant access. In Settings → Codex, verify **Desktop connected to shared connection** (`Desktop 已接入共享连接`).
+- If nothing is using it, Agbrio stops it by itself.
+- If a task or a Codex window is using it, Agbrio asks first, and says how many tasks would be interrupted. Interrupted tasks are not resent. Quit and reopen any Codex window that was using it. If you choose later, Agbrio cannot reach Codex until the backend stops, and the same action stays in Settings → Codex.
+- An administrator backend also asks for Windows consent. If you decline, or the stop fails, the code is shown in Settings → Codex and Agbrio tries again the next time it opens.
 
-### Agbrio settings route
+Only processes the backend verifies as its own are stopped, never by name, and Codex Desktop itself is not one of them. Never kill all Node processes to speed this up.
 
-With ordinary Desktop exited, choose Settings → Codex → **Prepare shared connection** (`准备共享连接`), then **Open shared Codex** (`打开共享 Codex`). **Shared connection prepared** (`共享连接已准备好`) only means backend-ready; wait for actual Desktop-connected status.
+Once it has stopped, Agbrio removes `%LOCALAPPDATA%\AIWorkRouter\codex-shared`, the downloaded browser and the caches inside old browser profiles. Those profiles stay, so sign-ins are kept: cookies, saved passwords and local storage are not touched.
 
-Active-task, still-running Desktop, unknown identity or native-tool errors are stop/diagnose conditions. Keep the exact code and stage; do not click repeatedly or terminate unrelated work. See [FAQ](FAQ.md).
+### Bridges bound to ChatGPT
 
-## 4. Daily startup, reboot, official updates and fallback
+The ChatGPT browser feature was removed, along with the Router browser and its Chromium download. A Bridge with a ChatGPT end keeps its saved replies but reads and sends nothing there; rebind that end to Codex or Claude Code. Nothing is deleted, so its old data and any downloaded browser files stay under `%LOCALAPPDATA%\AIWorkRouter`. Connecting ChatGPT as an assistant through MCP is a different feature and still works.
+
+## 4. Daily startup, reboot and official updates
 
 | Situation | Action |
 | --- | --- |
-| Use shared mode again | Open **Codex (Agbrio shared)** directly. No ordinary-first loop or Agbrio-window prerequisite. Host must still run for Bridge/mobile. |
-| Reboot | Sign into the same Windows user and use the shared entry. Do not recreate all Bridges or pairing. Automatic startup is not guaranteed. |
-| Open official/taskbar icon | Official startup remains unchanged; it is not rebound to shared mode. Pin/use the shared entry separately. |
-| Ordinary Desktop already open | Finish work and exit normally before switching. No competing writer around active work. |
-| Official Codex update | Update through official channels. Idle shared startup rediscovers/checks components. No active-backend hot-swap or guarantee for every future version. |
-| Shared runtime update pending | Finish work, exit shared Desktop, disable, then prepare/open again. Retain failures rather than looping. |
-| Return to ordinary Codex | Save work, exit shared Desktop, use **Codex (return to normal)** or **Disable shared connection**. After confirmed disable, use your original official entry. |
-
-The independent return entry does not need the Agbrio window. Unreachable-owner recovery requires explicit local confirmation, default No, and may interrupt unfinished shared work. Only proven instance/process creation/ancestry identities are eligible; uncertainty is retained and reported. Never kill all Node, erase the profile, replay uncertain sends or fill a missing helper with an arbitrary downloaded executable.
+| Daily use | Open Codex your usual way. The Host must run for Bridge/mobile. |
+| Reboot | Sign into the same Windows user. Do not recreate Bridges or pairing. Automatic startup is not guaranteed. |
+| Official Codex update | Update through official channels. If the new version's private interface differs, sends to threads Codex holds stop rather than guess; reads continue. No guarantee for every future version. |
+| A chat "opens in another app" | A task started from your phone is running on it. It opens once that task ends. |
 
 ## 5. Create a Bridge and send one handoff
 
@@ -65,7 +61,7 @@ The independent return entry does not need the Agbrio window. Unreachable-owner 
 6. `SENT` confirms that handoff's delivery, not completion of the target task. Follow execution and the next complete reply.
 7. Timeout or `UNKNOWN` is not proof of non-delivery. Read the same request receipt and exact target history before another action. Do not create another request to hide uncertainty or resend on duplicate notifications.
 
-Selected Codex files are copied to the target project's `.aiwr/incoming/<handoff-id>/`, with paths/SHA-256 in the message. This is not a ChatGPT upload or proof that every model received a visual image input. Check supported content in the preview.
+Selected Codex files are copied to the target project's `.aiwr/incoming/<handoff-id>/`, with paths/SHA-256 in the message. This is not proof that every model received a visual image input. Check supported content in the preview.
 
 Deleting a Bridge removes local association, not native chats. A deleted Bridge still claiming a chat is a bug to report, not a reason to edit the database.
 
@@ -73,14 +69,14 @@ Deleting a Bridge removes local association, not native chats. A deleted Bridge 
 
 Monitoring follows a single native chat without a two-ended Bridge. Pause does not delete it; paused entries sort below active entries, with order stable during a visit. Notifications link to exact chats; historic notifications and dots are not delivery receipts.
 
-For supported Codex question cards, choose or supplement an answer after checking the role/request. Unsupported approvals/actions stay in the native app. Goal status synchronizes the native objective and accounting; Goal, turn, pending decision and send states differ. Pause/resume only supported states of the same Goal, never recreate or enlarge its budget. [Goal controls](GOAL_RECOVERY.md).
+For supported Codex question cards, choose or supplement an answer after checking the role/request. Unsupported approvals/actions stay in the native app. Goal status synchronizes the native objective and accounting; Goal, turn, pending decision and send states differ. On Windows, change a Goal in Codex itself; the light connection does not write Goals. [Goal controls](GOAL_RECOVERY.md).
 
 An **AI assistant handled** transition label does not replace the independent receipt. An executing target can still show its previous complete reply; do not treat it as new work.
 
 ## 7. Add a phone (optional)
 
-1. Keep Windows, Agbrio Host and required shared/provider connections awake and online. PWA installation does not move the backend to the phone.
-2. Settings → Devices: select your own HTTPS/Cloudflare/Tailscale entrance or an optional separately supplied hosted code. Self-deployment requires no code.
+1. Keep Windows, Agbrio Host and required provider connections awake and online. PWA installation does not move the backend to the phone.
+2. Settings → Devices: select the free author-hosted connection (no activation code or trial expiry), or your own HTTPS/Cloudflare/Tailscale entrance.
 3. Use **Copy deployment instruction** for the provider/actual port. Verify HTTPS reaches this exact Host before saving; never expose unauthenticated chat access or share credentials.
 4. Open the displayed mobile URL, generate a desktop pairing code and enter it there. Do not use someone else's installation/code.
 5. On iPhone, add to Home Screen from Safari and allow notifications when supported. Other devices follow their own installation/notification controls. Pairing does not grant push permission automatically.
@@ -109,10 +105,35 @@ Authenticated owner text replies require plugin 0.1.3 actually advertising manua
 
 ## 10. Updates, recovery and support
 
+Optional owner automation: [Host-local Codex idle patrol](PATROL.md) documents
+`PatrolEnable`, `PatrolStatus` and `PatrolDisable`, private configuration and
+receipt-safe recovery. It is disabled until explicitly configured; it never
+messages Claude or calls Claude APIs.
+
 - **Windows:** check app updates or use the latest release page. Keep data; 0.1.34 is historical.
 - **Phone interface:** use About's interface-update control. Web-shell updates do not update Windows Host. Do not clear pairing/drafts to update.
-- **Shared recovery:** use section 4's guarded return/disable flow; no all-Node kills, profile copy, certificate change or uncertain-send replay.
-- **Provider security challenge:** stop automated navigation/refresh/submit. The owner clears it; no cookie copying, identity rotation or retry loop.
 - **Feedback:** include Agbrio/Codex/Windows versions, entry, connection type, failing step, exact error/time and active-work status. Redact private text, username paths, full callback URLs, tokens, codes and keys. [Report a bug](https://github.com/geoffrey1111/agbrio/issues/new?template=bug_report.yml).
 
 Bounded Windows/package/native/live-connection checks do not certify every history, Desktop Code Mode, future update, crash case or physical-phone experience. macOS is not an accepted release target. [FAQ](FAQ.md) · [Release evidence](RELEASE_0.1.35-rc.57.md) · [Build](BUILD.md).
+
+## Windows storage (owner policy, 2026-12-02)
+
+Agbrio defaults to `D:/apps/AgbrioData/<Windows user SID>` for its own data,
+WebView, caches, logs, updates and temporary files. `AGBRIO_STORAGE_ROOT` may
+explicitly choose another absolute non-system-drive directory. The normal
+Windows/provider AppData and native account homes are not globally changed.
+PowerShell 7 is required for first-launch storage preparation and local updates.
+Existing C profile paths become exact compatibility junctions to verified D
+contents, keeping existing plugin, attachment and receipt paths valid without
+changing their identities. Junctions retain only filesystem redirection metadata
+on C; their file payload lives on D. Fresh default program installation is
+`D:/apps/Agbrio`; registered or explicitly chosen install directories are kept.
+
+For an existing real C profile, use the independently launched pinned updater.
+It estimates backup plus migration capacity before stopping the exact Host,
+backs up on D, waits for its WebView to exit, verifies the complete copied tree,
+then switches legacy paths. Original trees move into the user's `_trash`;
+installation temporary files use D. A partial destination or unexpected link
+stops migration rather than overwriting an original. Starting the new binary
+against an unmigrated real C profile fails closed. Normal startup checks only
+the links; it does not re-enumerate or copy profile contents.

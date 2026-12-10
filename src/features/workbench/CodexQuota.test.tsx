@@ -37,3 +37,35 @@ it('explains unavailable Claude percentages instead of presenting token counts a
  render(<CodexQuota provider="Claude Code" api={{read:async()=>({status:'AVAILABLE',reason:'LOCAL_ESTIMATE',observedAt:1,buckets:[{id:'claude',windows:[{slot:'primary',usedPercent:0,remainingPercent:0,usedTokens:1000,windowDurationMins:300,resetsAt:null}]}]})}}/>);
  await screen.findByText('等待 Claude 更新额度');fireEvent.click(screen.getByRole('button',{name:'查看 Claude Code 额度'}));expect(screen.getByText(/尚未读到 Claude 的最新额度/)).toBeVisible();expect(screen.queryByRole('meter')).toBeNull();
 });
+
+it('shows AGY model group quotas and preserves the last reading on a native refresh failure',async()=>{
+ const data:CodexQuotaSnapshot={status:'AVAILABLE',reason:'NATIVE_CLI',observedAt:1791540000000,buckets:[{id:'Gemini Models',windows:[{slot:'primary',usedPercent:25,remainingPercent:75,windowDurationMins:300,resetsAt:null},{slot:'secondary',usedPercent:13,remainingPercent:87,windowDurationMins:10080,resetsAt:1791543600}]},{id:'Claude and GPT models',windows:[{slot:'primary',usedPercent:0,remainingPercent:100,windowDurationMins:300,resetsAt:null}]}]};
+ const read=vi.fn().mockResolvedValueOnce(data).mockResolvedValue({status:'UNAVAILABLE',reason:'CLI_USAGE_UNAVAILABLE',observedAt:2,buckets:[]});
+ render(<CodexQuota provider="Antigravity" api={{read}}/>);
+ await screen.findByText('5 小时剩余 75%');fireEvent.click(screen.getByRole('button',{name:'查看 Antigravity 额度'}));
+ expect(screen.getByText('Gemini Models')).toBeVisible();expect(screen.getByText('Claude and GPT models')).toBeVisible();expect(screen.getAllByRole('meter')).toHaveLength(3);
+ fireEvent.click(screen.getByRole('button',{name:'刷新额度'}));await screen.findByText('以下为上次读取结果，可手动刷新。');expect(screen.getAllByRole('meter')[0]).toHaveAttribute('aria-valuenow','75');
+});
+it('does not infer expired AGY login from a failed quota read',async()=>{
+ render(<CodexQuota provider="Antigravity" api={{read:async()=>({status:'UNAVAILABLE',reason:'CLI_USAGE_UNAVAILABLE',observedAt:1,buckets:[]})}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'查看 Antigravity 额度'}));await screen.findByText('点击刷新读取本机 AGY 额度。自动检查只读缓存；查询失败不代表登录失效。');expect(screen.queryByRole('meter')).toBeNull();
+});
+
+it('distinguishes disabled AGY quota integration from expired login and prevents futile refreshes',async()=>{
+ const read=vi.fn().mockResolvedValue({status:'UNAVAILABLE',reason:'NATIVE_USAGE_PROBE_DISABLED',observedAt:1,buckets:[]});
+ render(<CodexQuota provider="Antigravity" api={{read}}/>);
+ await screen.findByText('暂未支持');fireEvent.click(screen.getByRole('button',{name:'查看 Antigravity 额度'}));
+ expect(screen.getByText('当前版本暂不支持读取 Antigravity 额度。无需重新登录，刷新也无法恢复。')).toBeVisible();
+ expect(screen.queryByText(/请确认电脑上的 agy CLI/)).toBeNull();expect(screen.queryByRole('meter')).toBeNull();
+ expect(screen.getByRole('button',{name:'刷新额度'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'刷新额度'}));expect(read).toHaveBeenCalledOnce();
+});
+
+it('uses cache reads on opening and reserves AGY engine refresh for the explicit button',async()=>{
+ const read=vi.fn().mockResolvedValue({status:'UNAVAILABLE',reason:'NOT_REFRESHED',observedAt:1,buckets:[]});
+ const refresh=vi.fn().mockResolvedValue({...native,reason:'NATIVE_CLI'});
+ render(<CodexQuota provider="Antigravity" api={{read,refresh}}/>);
+ await screen.findByText('暂不可读取');fireEvent.click(screen.getByRole('button',{name:'查看 Antigravity 额度'}));
+ expect(refresh).not.toHaveBeenCalled();expect(read).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole('button',{name:'刷新额度'}));await screen.findByRole('meter');
+ expect(refresh).toHaveBeenCalledOnce();expect(read).toHaveBeenCalledOnce();
+});

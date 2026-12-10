@@ -113,3 +113,5 @@
   .agbrio-file-body > .markdown-message h2 { font-size: 20px; }
   .agbrio-file-body > .markdown-message h3 { font-size: 18px; }
 }
+
+.agbrio-file-preview>header>a{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;box-sizing:border-box;color:inherit;border-radius:8px;touch-action:manipulation}.agbrio-file-preview a:focus-visible{outline:2px solid var(--r2-accent,#b44e28);outline-offset:2px}.agbrio-file-body>.agbrio-file-image{max-width:100%;height:auto}.agbrio-file-body video{display:block;width:100%;max-height:75dvh;background:#111}.agbrio-file-body audio{width:100%}.agbrio-file-body a{overflow-wrap:anywhere}

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$')][string]$Version,[string]$NotesFile='',[ValidateSet('lzma','zlib')][string]$Compression='lzma',[string]$HostedControlOrigin=$env:AGBRIO_HOSTED_CONTROL_ORIGIN,[switch]$SelfHostedOnly,[string]$SigningCredentialsDirectory='',[switch]$BundleOnly,[ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedExecutableSha256,[string]$FrontendSnapshotDirectory='')
+param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$')][string]$Version,[string]$NotesFile='',[ValidateSet('lzma','zlib')][string]$Compression='lzma',[string]$HostedControlOrigin=$env:AGBRIO_HOSTED_CONTROL_ORIGIN,[switch]$SelfHostedOnly,[string]$SigningCredentialsDirectory='',[switch]$BundleOnly,[ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedExecutableSha256,[string]$FrontendSnapshotDirectory='',[string]$AgyMcpProxyExecutable='')
 $ErrorActionPreference='Stop'
 function Get-SnapshotFrontendDirectory([string]$RepoRoot,[string]$Snapshot) {
  $relative=[IO.Path]::GetRelativePath((Join-Path $RepoRoot 'src-tauri'),$Snapshot).Replace('\','/')
@@ -10,7 +10,7 @@ $baseVersion=[version]($Version.Split('-')[0])
 if($baseVersion -lt [version]'0.1.1'){throw 'The first signed update must use version 0.1.1 or higher; installed 0.1.0 clients cannot update to a 0.1.0 prerelease'}
 if($SelfHostedOnly -and $HostedControlOrigin){throw 'Choose a hosted origin or explicit SelfHostedOnly, not both'}
 if(!$SelfHostedOnly){
- if(!$HostedControlOrigin){throw 'Set HostedControlOrigin for a hosted-code publisher build, or explicitly choose SelfHostedOnly; never silently remove hosted activation'}
+ if(!$HostedControlOrigin){throw 'Set HostedControlOrigin for a free-hosted publisher build, or explicitly choose SelfHostedOnly; never silently remove hosted connectivity'}
  $publisherOrigin=$null
  if(![Uri]::TryCreate($HostedControlOrigin,[UriKind]::Absolute,[ref]$publisherOrigin) -or $publisherOrigin.Scheme -ne 'https' -or !$publisherOrigin.IsDefaultPort -or $publisherOrigin.UserInfo -or $publisherOrigin.AbsolutePath -ne '/' -or $publisherOrigin.Query -or $publisherOrigin.Fragment){throw 'HostedControlOrigin must be an HTTPS origin without credentials, path or query'}
  $HostedControlOrigin=$publisherOrigin.GetLeftPart([UriPartial]::Authority)
@@ -51,6 +51,11 @@ try{
   $runtimeRoot=(Join-Path $repoRoot 'runtime')+[IO.Path]::DirectorySeparatorChar
   if(!$snapshot.StartsWith($runtimeRoot,[StringComparison]::OrdinalIgnoreCase) -or !(Test-Path -LiteralPath (Join-Path $snapshot 'index.html'))){throw 'Frontend snapshot must be a verified task-owned runtime directory'}
   $resources=@{'../dist'=$null};$resources[$snapshot.Replace('\','/')]='dist'
+  if($AgyMcpProxyExecutable){
+   $proxy=(Resolve-Path -LiteralPath $AgyMcpProxyExecutable).Path
+   if(!(Test-Path -LiteralPath $proxy -PathType Leaf) -or [IO.Path]::GetFileName($proxy) -cne 'agy-mcp-proxy.exe'){throw 'Expected the verified independent AGY proxy executable'}
+   $resources[$proxy.Replace('\','/')]='agy-mcp-proxy.exe'
+  }
   $configuration.bundle.resources=$resources
   # A drive-absolute Windows path can deserialize as FrontendDist::Url and
   # launch file:///D:/... instead of embedding portable application assets.
@@ -62,12 +67,14 @@ try{
  try{
   if($BundleOnly){& npm run tauri -- bundle --bundles nsis --config $overlay}else{& npm run build:windows -- --config $overlay}
   if($LASTEXITCODE -ne 0){throw 'Signed build failed; nothing was published'}
-  if($BundleOnly){
-   $nativeProof=& (Join-Path $PSScriptRoot 'verify-bundle-native.ps1') -Executable $existingExecutable -ExpectedSha256 $ExpectedExecutableSha256
-   $nativeProof|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $releaseRoot 'native-bundle-proof.json') -Encoding utf8
-  }
   $installer=Join-Path $buildTarget ('release/bundle/nsis/Agbrio_'+$Version+'_x64-setup.exe')
   if(!(Test-Path -LiteralPath ($installer+'.sig'))){throw 'No updater signature was generated; do not publish as an in-app update'}
+  if($BundleOnly){
+   # Tauri can patch only its temporary NSIS payload, leaving the build EXE UNK.
+   # Hash the actual installer payload rather than assuming the build EXE changed.
+   & (Join-Path $PSScriptRoot 'verify-nsis-native.ps1') -Installer $installer -ExpectedSha256 $ExpectedExecutableSha256 -ProofDirectory (Join-Path $releaseRoot 'native-proof') |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $releaseRoot 'native-bundle-proof.json') -Encoding utf8
+  }
   Copy-Item -LiteralPath $installer,($installer+'.sig') -Destination $releaseRoot
   $arguments=@('scripts/create-update-manifest.mjs','--version',$Version,'--installer',(Join-Path $releaseRoot (Split-Path $installer -Leaf)),'--output',(Join-Path $releaseRoot 'latest.json'))
   if($NotesFile){$arguments+=@('--notes',$NotesFile)}

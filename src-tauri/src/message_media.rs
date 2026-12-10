@@ -1,17 +1,24 @@
+#[path="local_file_reference.rs"]
+mod reference_path;
+use reference_path::local_reference;
 use crate::host_application::RouterCore;
 use base64ct::{Base64,Encoding};
 use serde::{Deserialize,Serialize};
 use std::path::Path;
-#[derive(Deserialize)]#[serde(tag="kind",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase")]
+#[derive(Clone,Deserialize)]#[serde(tag="kind",rename_all="SCREAMING_SNAKE_CASE",rename_all_fields="camelCase")]
 pub(crate) enum MediaScope{Watch{thread_id:String,sequence:Option<i64>,turn_id:Option<String>,item_id:Option<String>},Role{workstream_id:String,role:String,observation_id:String}}
-#[derive(Deserialize)]#[serde(rename_all="camelCase")]
+#[derive(Clone,Deserialize)]#[serde(rename_all="camelCase")]
 pub(crate) struct MediaInput{pub scope:MediaScope,pub source:String,#[serde(default)]pub user_requested:bool,#[serde(default)]pub document_sources:Vec<String>}
 #[derive(Serialize)]#[serde(rename_all="camelCase")]
 pub(crate) struct MediaFile{pub filename:String,pub mime:String,pub data:String}
-fn referenced(text:&str,source:&str)->bool{[format!("]({source})"),format!("](<{source}>)"),format!("`{source}`")].iter().any(|v|text.contains(v))||text.lines().any(|l|l.trim()==source)}
+fn referenced(text:&str,source:&str)->bool{[format!("]({source})"),format!("](<{source}>)"),format!("`{source}`")].iter().any(|v|text.contains(v))||text.lines().any(|l|{let l=l.trim();l==source||["文件路径：","文件路径:","Path: "].iter().any(|p|l.strip_prefix(p).is_some_and(|v|v.trim()==source))})}
 pub(crate) fn read(core:&RouterCore,input:MediaInput)->Result<MediaFile,String>{
  if let MediaScope::Watch{thread_id,turn_id,item_id,..}=&input.scope{if thread_id.starts_with("pi:"){if !input.document_sources.is_empty(){return Err("PI_MEDIA_REQUIRES_EXACT_NATIVE_IMAGE".into());}return crate::pi::media::read(core,thread_id,turn_id.as_deref(),item_id.as_deref(),&input.source);}}
- let (root,text)=match input.scope{
+ let (root,text)=source_context(core,&input)?;
+ read_documents(root,text,&input.document_sources,&input.source,input.user_requested)
+}
+pub(crate) fn source_context(core:&RouterCore,input:&MediaInput)->Result<(String,String),String>{
+ Ok(match input.scope.clone(){
   MediaScope::Watch{thread_id,sequence,turn_id,item_id}=>{
    let w=core.store.codex_watches()?.into_iter().find(|w|w.thread_id==thread_id).ok_or("MEDIA_SOURCE_MISMATCH")?;
    if let Some(sequence)=sequence{match core.store.codex_watch_event(sequence){Ok(e)=>{if e.thread_id!=thread_id{return Err("MEDIA_SOURCE_MISMATCH".into());}(e.cwd,e.snapshot.text)},Err(e) if e=="WATCH_EVENT_NOT_FOUND"=>public_original(core,&w,&turn_id,&item_id)?,Err(e)=>return Err(e)}}
@@ -19,10 +26,12 @@ pub(crate) fn read(core:&RouterCore,input:MediaInput)->Result<MediaFile,String>{
    else{(w.cwd,w.snapshot.text)}
   },
   MediaScope::Role{workstream_id,role,observation_id}=>{let state=crate::role_bridge::state(core,&workstream_id)?;let side=match role.as_str(){"DECISION"=>state.bindings.decision,"EXECUTION"=>state.bindings.execution,_=>None}.ok_or("MEDIA_SOURCE_MISMATCH")?;let reply=state.replies.iter().find(|r|r.id==observation_id&&r.endpoint_id==side.endpoint.id).ok_or("MEDIA_SOURCE_MISMATCH")?;(side.cwd.ok_or("MEDIA_ROOT_UNAVAILABLE")?,reply.text.clone())}
- };
- read_documents(root,text,&input.document_sources,&input.source,input.user_requested)
+ })
 }
-fn read_documents(mut root:String,mut text:String,documents:&[String],source:&str,user_requested:bool)->Result<MediaFile,String>{
+fn read_documents(root:String,text:String,documents:&[String],source:&str,user_requested:bool)->Result<MediaFile,String>{
+ let path=resolve_documents(root,text,documents,source,user_requested)?;read_bytes(&path)
+}
+fn resolve_documents(mut root:String,mut text:String,documents:&[String],source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  if documents.len()>8{return Err("MEDIA_SOURCE_MISMATCH".into());}
  for document in documents{
  let file=read_file(&root,&text,document,true)?;
@@ -35,10 +44,18 @@ fn read_documents(mut root:String,mut text:String,documents:&[String],source:&st
  if let Some(local)=root.strip_prefix(r"\\?\"){if !local.starts_with("UNC"){root=local.to_owned();}}
  text=content;
  }
- read_file(&root,&text,&source,user_requested)
+ resolve_reference(&root,&text,source,user_requested)
 }
 fn public_original(core:&RouterCore,w:&router_core::store::codex_watch::CodexWatch,turn:&Option<String>,item:&Option<String>)->Result<(String,String),String>{
  let turn=turn.as_deref().ok_or("MEDIA_SOURCE_MISMATCH")?;let item=item.as_deref().ok_or("MEDIA_SOURCE_MISMATCH")?;
+ if w.thread_id.starts_with("antigravity:") {
+  let mut before=None;
+  for _ in 0..32 {let page=core.store.managed_public_history(&w.thread_id,before)?;
+   if let Some(m)=page["messages"].as_array().and_then(|a|a.iter().find(|m|m["turnId"]==turn&&m["id"]==item)){return Ok((w.cwd.clone(),m["text"].as_str().ok_or("MEDIA_SOURCE_MISMATCH")?.to_owned()));}
+   let next=page["nextCursor"].as_str().and_then(|s|s.strip_prefix("managed:")).and_then(|v|v.parse::<i64>().ok());if next.is_none()||next==before{break;}before=next;
+  }return Err("MEDIA_SOURCE_EXPIRED".into());
+ }
+
  if let Ok(sid)=router_core::store::claude_manual::native_id(&w.thread_id){
  let path=crate::claude_transcript::projects_root().and_then(|r|crate::claude_transcript::find(&r,sid)).ok_or("MEDIA_SOURCE_EXPIRED")?;
  return native_transcript(core,w,&path,turn,item);
@@ -68,14 +85,9 @@ fn decode_reference(source:&str)->String{
  fn hex(v:u8)->Option<u8>{match v{b'0'..=b'9'=>Some(v-b'0'),b'a'..=b'f'=>Some(v-b'a'+10),b'A'..=b'F'=>Some(v-b'A'+10),_=>None}}
  let mut out=Vec::new();let bytes=source.as_bytes();let mut i=0;while i<bytes.len(){if bytes[i]==b'%'&&i+2<bytes.len(){if let(Some(a),Some(b))=(hex(bytes[i+1]),hex(bytes[i+2])){out.push(a*16+b);i+=3;continue;}}out.push(bytes[i]);i+=1;}String::from_utf8(out).unwrap_or_else(|_|source.into())
 }
-fn local_reference(decoded:&str)->&str{
- let raw=decoded;
- fn strip(v:&str)->Option<&str>{v.rsplit_once(':').filter(|(_,n)|!n.is_empty()&&n.chars().all(|c|c.is_ascii_digit())).map(|(p,_)|p)}
- // Strip at most two numeric suffixes, never the drive separator.
- let first=strip(raw).unwrap_or(raw);strip(first).unwrap_or(first)
-}
 fn reference_path(source:&str)->Result<std::path::PathBuf,String>{
  let source=local_reference(source.split('#').next().unwrap_or(source));
+ fn local_drive(s:&str)->&str{match s.strip_prefix(r"\\?\"){Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)&&rest.as_bytes().get(1)==Some(&b':')&&rest.as_bytes().get(2).is_some_and(|b|matches!(*b,b'/'|b'\\'))=>rest,_=>s}}
  let path=if source.get(..5).is_some_and(|s|s.eq_ignore_ascii_case("file:")){
   // The URL parser normalizes file://localhost into an empty host. Preserve
   // the explicit no-authority rule before that normalization occurs.
@@ -87,7 +99,7 @@ fn reference_path(source:&str)->Result<std::path::PathBuf,String>{
   // source-authorized filesystem alias. URL decoding occurs exactly once.
   if url.host_str().is_some()||url.query().is_some(){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
   url.to_file_path().map_err(|_|"MEDIA_NONLOCAL_REFERENCE")?
- }else{std::path::PathBuf::from(decode_reference(source))};
+ }else{std::path::PathBuf::from(local_drive(&decode_reference(source)))};
  let text=path.to_string_lossy();
  if text.starts_with("\\\\")||text.starts_with("//")||text.contains('\0'){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
  Ok(path)
@@ -130,19 +142,107 @@ mod file_url_tests {
  }
 }
 fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaFile,String>{
+ read_bytes(&resolve_reference(root,text,source,user_requested)?)
+}
+fn resolve_relative_in_root(root:&Path,text:&str,raw:&Path)->Option<std::path::PathBuf>{
+ if raw.is_absolute()||raw.components().any(|c|matches!(c,std::path::Component::ParentDir|std::path::Component::Prefix(_)|std::path::Component::RootDir)){return None;}
+ let mut parts=text.split('`');let _=parts.next();
+ while let Some(seg)=parts.next(){
+  let _=parts.next();
+  let trimmed=seg.trim();
+  if trimmed.is_empty()||trimmed.len()>512{continue;}
+  let dir_raw=Path::new(trimmed);
+  if dir_raw.components().any(|c|matches!(c,std::path::Component::ParentDir)){continue;}
+  let candidate=if dir_raw.is_absolute(){dir_raw.join(raw)}else{root.join(dir_raw).join(raw)};
+  if let Ok(canon)=std::fs::canonicalize(&candidate){if canon.is_file()&&canon.starts_with(root){return Some(canon);}}
+ }
+ const SKIP:&[&str]=&[".git","node_modules","target","library","temp","obj","bin","dist","build",".next",".turbo"];
+ let mut queue=std::collections::VecDeque::from([(root.to_path_buf(),0usize)]);
+ let mut visited=0usize;
+ let mut matches=Vec::new();
+ while let Some((dir,depth))=queue.pop_front(){
+  if depth>5||visited>=2000{break;}
+  let Ok(entries)=std::fs::read_dir(&dir)else{continue;};
+  for entry in entries.flatten(){
+   visited+=1;if visited>2000{break;}
+   let Ok(ft)=entry.file_type()else{continue;};
+   if ft.is_symlink(){continue;}
+   let p=entry.path();
+   if ft.is_dir(){
+    let name=entry.file_name().to_string_lossy().to_ascii_lowercase();
+    if depth<5&&!SKIP.contains(&name.as_str()){queue.push_back((p,depth+1));}
+   }else if ft.is_file()&&p.ends_with(raw){
+    if let Ok(canon)=std::fs::canonicalize(&p){if canon.is_file()&&canon.starts_with(root){matches.push(canon);}}
+   }
+  }
+ }
+ if matches.len()==1{return matches.pop();}
+ if matches.len()>1{
+  let norm_text=text.replace('\\',"/");
+  let hinted:Vec<_>=matches.into_iter().filter(|p|p.parent().and_then(|d|d.strip_prefix(root).ok()).map(|rel|rel.to_string_lossy().replace('\\',"/")).is_some_and(|rel|!rel.is_empty()&&norm_text.contains(&rel))).collect();
+  if hinted.len()==1{return hinted.into_iter().next();}
+ }
+ None
+}
+pub(crate) fn resolve_reference(root:&str,text:&str,source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  let decoded=decode_reference(source);
  if source.len()>4096||(!referenced(text,source)&&!referenced(text,&decoded)){return Err("MEDIA_SOURCE_MISMATCH".into());}
+ fn local_drive(s:&str)->&str{match s.strip_prefix(r"\\?\"){Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)&&rest.as_bytes().get(1)==Some(&b':')&&rest.as_bytes().get(2).is_some_and(|b|matches!(*b,b'/'|b'\\'))=>rest,_=>s}}
  let raw=reference_path(source)?;
+ let root=local_drive(root);
  if root.starts_with("\\\\")||root.starts_with("//"){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
  let root=std::fs::canonicalize(root).map_err(|_|"MEDIA_ROOT_UNAVAILABLE")?;
- let path=std::fs::canonicalize(if raw.is_absolute(){raw}else{root.join(raw)}).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
+ let path=std::fs::canonicalize(if raw.is_absolute(){raw.clone()}else{root.join(&raw)}).or_else(|_|resolve_relative_in_root(&root,text,&raw).ok_or(())).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  // A source-declared raster is previewable even when its original cwd differs.
- if !path.is_file()||(!path.starts_with(&root)&&!user_requested&&!matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"gif"|"webp")){return Err("MEDIA_OUTSIDE_PROJECT".into());}
+ if (!path.is_file()&&!(path.is_dir()&&user_requested))||(!path.starts_with(&root)&&!user_requested&&!matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"gif"|"webp")){return Err("MEDIA_OUTSIDE_PROJECT".into());}
+ Ok(path)
+}
+fn read_bytes(path:&Path)->Result<MediaFile,String>{
+ let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  let meta=std::fs::metadata(&path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;if meta.len()>8*1024*1024{return Err("MEDIA_TOO_LARGE".into());}
  let bytes=std::fs::read(&path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;if bytes.len()>8*1024*1024{return Err("MEDIA_TOO_LARGE".into());}
  let mime=match ext.as_str(){"png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n")=>"image/png","jpg"|"jpeg" if bytes.starts_with(&[255,216,255])=>"image/jpeg","gif" if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a")=>"image/gif","webp" if bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP")=>"image/webp","pdf"=>"application/pdf","md"|"txt"|"csv"|"json"|"rs"|"ts"|"tsx"|"js"|"jsx"|"py"|"cs"|"css"|"html"|"yaml"|"yml"|"toml"|"log"|"xml"|"sql"|"zip"|"docx"|"xlsx"|"svg"=>"application/octet-stream",_=>return Err("MEDIA_TYPE_UNAVAILABLE".into())};
  Ok(MediaFile{filename:path.file_name().unwrap().to_string_lossy().into(),mime:mime.into(),data:Base64::encode_string(&bytes)})
+}
+
+#[derive(Serialize)]#[serde(rename_all="camelCase")]
+pub(crate) struct FileInfo{pub filename:String,pub mime:String,pub size:u64,pub kind:String}
+pub(crate) fn resolve(core:&RouterCore,input:&MediaInput)->Result<std::path::PathBuf,String>{
+ if matches!(&input.scope,MediaScope::Watch{thread_id,..} if thread_id.starts_with("pi:")){return Err("PI_MEDIA_REQUIRES_EXACT_NATIVE_IMAGE".into());}
+ let(root,text)=source_context(core,input)?;resolve_documents(root,text,&input.document_sources,&input.source,input.user_requested)
+}
+pub(crate) fn info(path:&Path)->Result<FileInfo,String>{
+ use std::io::Read;
+ let meta=std::fs::metadata(path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
+ let filename=path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+ if meta.is_dir(){return Ok(FileInfo{filename,mime:String::new(),size:0,kind:"DIRECTORY".into()});}
+ let mut head=[0;16];let n=std::fs::File::open(path).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?.read(&mut head).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;let bytes=&head[..n];
+ let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
+ let mime=match ext.as_str(){"png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n")=>"image/png","jpg"|"jpeg" if bytes.starts_with(&[255,216,255])=>"image/jpeg","gif" if bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a")=>"image/gif","webp" if bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP")=>"image/webp","mp4"|"m4v"=>"video/mp4","mov"=>"video/quicktime","webm"=>"video/webm","mp3"=>"audio/mpeg","wav"=>"audio/wav","m4a"=>"audio/mp4","ogg"=>"audio/ogg","pdf"=>"application/pdf","md"|"txt"|"csv"|"json"|"rs"|"ts"|"tsx"|"js"|"jsx"|"py"|"cs"|"css"|"html"|"yaml"|"yml"|"toml"|"log"|"xml"|"sql"|"zip"|"docx"|"xlsx"|"svg"=>"application/octet-stream",_=>return Err("MEDIA_TYPE_UNAVAILABLE".into())};
+ Ok(FileInfo{filename,mime:mime.into(),size:meta.len(),kind:"FILE".into()})
+}
+pub(crate) fn inspect(core:&RouterCore,input:&MediaInput)->Result<FileInfo,String>{info(&resolve(core,input)?)}
+/// Desktop-only URL admission. The native protocol starts with an empty scope;
+/// allow exactly the file resolved from this owner-clicked original message.
+pub(crate) fn inspect_desktop(core:&RouterCore,input:&MediaInput,allow:impl FnOnce(&Path)->Result<(),String>)->Result<serde_json::Value,String>{
+ if !input.user_requested{return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
+ let path=resolve(core,input)?;let info=info(&path)?;
+ let mut result=serde_json::to_value(&info).map_err(|_|"MEDIA_ENCODING_FAILED")?;
+ if info.kind=="FILE"{
+  allow(&path)?;
+  let raw=path.to_string_lossy();let local=raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+  result["localPath"]=serde_json::json!(local);
+ }
+ Ok(result)
+}
+pub(crate) fn open_directory(core:&RouterCore,input:&MediaInput,containing:bool)->Result<(),String>{
+ if !input.user_requested{return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
+ let path=resolve(core,input)?;
+ let path=if containing&&path.is_file(){path.parent().ok_or("MEDIA_FILE_UNAVAILABLE")?.to_owned()}else{path};
+ if !path.is_dir(){return Err("MEDIA_NOT_DIRECTORY".into());}
+ #[cfg(windows)]{let local=path.to_string_lossy();let local=local.strip_prefix(r"\\?\").unwrap_or(&local);std::process::Command::new("explorer.exe").arg(local).spawn().map_err(|_|"MEDIA_EXPLORER_UNAVAILABLE")?;Ok(())}
+ #[cfg(not(windows))]{Err("MEDIA_EXPLORER_UNAVAILABLE".into())}
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn only_exact_referenced_project_media_is_returned(){let d=tempfile::tempdir().unwrap();let root=d.path().to_str().unwrap();std::fs::write(d.path().join("image.png"),b"\x89PNG\r\n\x1a\npublic fixture").unwrap();assert!(read_file(root,"![图](image.png)","image.png",false).is_ok());assert!(read_file(root,"![图](other.png)","image.png",false).is_err());let outside=tempfile::tempdir().unwrap();let path=outside.path().join("secret.png");std::fs::write(&path,b"\x89PNG\r\n\x1a\n").unwrap();let raw=path.to_string_lossy();assert!(read_file(root,&format!("![图]({raw})"),&raw,false).is_ok());assert!(read_file(root,&format!("![图]({raw})"),&raw,true).is_ok());assert!(read_file(root,"unrelated text",&raw,true).is_err());let doc=outside.path().join("report.txt");std::fs::write(&doc,b"public document").unwrap();let r=doc.to_string_lossy();assert!(read_file(root,&format!("[文件]({r})"),&r,false).is_err());assert!(read_file(root,&format!("[文件]({r})"),&r,true).is_ok());std::fs::write(d.path().join("bad.png"),b"not an image").unwrap();assert!(read_file(root,"![图](bad.png)","bad.png",false).is_err());}}
 
@@ -229,7 +329,7 @@ mod native_root_tests {
  fn shell_directory_changes_do_not_rebind_native_media_identity(){
   let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().into_owned();let sid="10000000-0000-4000-8000-000000000001";
   let store=Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap());
-  let core=RouterCore{chatgpt:Arc::default(),session:Arc::new(Mutex::new(crate::host_application::Session::default())),completed_chatgpt_responses:Arc::default(),store:store.clone()};
+  let core=RouterCore{session:Arc::new(Mutex::new(crate::host_application::Session::default())),store:store.clone()};
   let pair=store.create_claude_connection().unwrap();
   let event=router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.into(),instance_id:"20000000-0000-4000-8000-000000000001".into(),sequence:1,cwd:root.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None};
   store.ingest_claude_event(&pair.token,&event).unwrap();
@@ -251,7 +351,7 @@ mod native_media_http_tests {
  #[ignore="isolated authenticated native HISTORY -> media HTTP; run alone, no provider"]
  fn changed_shell_directory_survives_authenticated_native_history_to_media(){
   let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().into_owned();let sid="10000000-0000-4000-8000-000000000001";
-  let store=Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap());let core=RouterCore{chatgpt:Arc::default(),session:Arc::new(Mutex::new(crate::host_application::Session::default())),completed_chatgpt_responses:Arc::default(),store:store.clone()};
+  let store=Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap());let core=RouterCore{session:Arc::new(Mutex::new(crate::host_application::Session::default())),store:store.clone()};
   let pair=store.create_claude_connection().unwrap();let e=router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.into(),instance_id:"20000000-0000-4000-8000-000000000001".into(),sequence:1,cwd:root.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None};store.ingest_claude_event(&pair.token,&e).unwrap();
   let thread=format!("claude_code:{sid}");store.enable_codex_watch(&thread,"fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
   let projects=d.path().join("projects");let project=projects.join("registered-project");std::fs::create_dir_all(&project).unwrap();let file=d.path().join("图 #1.gif");let bytes=b"GIF89a original animation";std::fs::write(&file,bytes).unwrap();
@@ -273,3 +373,53 @@ mod native_media_http_tests {
  assert_eq!(read_file(d.path().to_str().unwrap(),&format!("![图](<{source}>)"),source,false).unwrap().filename,"图 #1.gif");
  std::fs::write(d.path().join("code.ts"),"const value=1;").unwrap();assert!(read_file(d.path().to_str().unwrap(),"[code](code.ts#L12)","code.ts#L12",true).is_ok());
 }}
+
+#[cfg(test)]mod file_delivery_tests{
+ use super::*;
+ #[test]fn declared_directories_require_owner_click_and_do_not_read_contents(){let d=tempfile::tempdir().unwrap();std::fs::create_dir(d.path().join("docs")).unwrap();let root=d.path().to_str().unwrap();assert!(resolve_reference(root,"[docs](docs)","docs",false).is_err());let path=resolve_reference(root,"[docs](docs)","docs",true).unwrap();assert_eq!(info(&path).unwrap().kind,"DIRECTORY");assert!(resolve_reference(root,"no link","docs",true).is_err());}
+ #[test]fn older_agy_public_files_resolve_by_exact_native_item_without_codex_adapter(){
+  let d=tempfile::tempdir().unwrap();let store=std::sync::Arc::new(router_core::store::RouterStore::open_at(d.path().join("router.db")).unwrap());let core=RouterCore{store:store.clone(),session:std::sync::Arc::default()};let key="antigravity:fixture";let root=d.path().to_string_lossy().into_owned();std::fs::write(d.path().join("report.txt"),"public report").unwrap();
+  store.enable_codex_watch(key,"fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();store.register_managed_conversation(&router_core::store::managed_conversations::ManagedConversation{thread_id:key.into(),native_id:"fixture".into(),provider:"ANTIGRAVITY".into(),cwd:root,epoch:"fixture".into(),configuration:serde_json::json!({})}).unwrap();store.managed_append_text(key,"fixture","old-public","assistant","[report](report.txt)").unwrap();let page=store.managed_public_history(key,None).unwrap();let m=&page["messages"][0];let w=store.codex_chat_context(key).unwrap();let(turn,item)=(Some(m["turnId"].as_str().unwrap().to_owned()),Some(m["id"].as_str().unwrap().to_owned()));assert_eq!(public_original(&core,&w,&turn,&item).unwrap().1,"[report](report.txt)");assert!(public_original(&core,&w,&Some("wrong".into()),&item).is_err());
+ }
+}
+
+#[cfg(test)]mod desktop_stream_tests{
+ use super::*;use std::sync::{Arc,Mutex};
+ #[test]fn desktop_stream_admits_only_the_owner_clicked_exact_message_file(){
+ let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().to_string();let path=d.path().join("large clip.mp4");let file=std::fs::File::create(&path).unwrap();file.set_len(32*1024*1024).unwrap();
+ let core=RouterCore{store:Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap()),session:Arc::new(Mutex::new(Default::default()))};
+ let id=uuid::Uuid::new_v4().to_string();core.store.enable_codex_watch(&id,"fixture",&root,&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:None,item_id:None,text:"[clip](<large clip.mp4>)".into()}).unwrap();
+ let mut input=MediaInput{scope:MediaScope::Watch{thread_id:id,sequence:None,turn_id:None,item_id:None},source:"large%20clip.mp4".into(),user_requested:true,document_sources:vec![]};
+ let result=inspect_desktop(&core,&input,|allowed|{assert_eq!(allowed,std::fs::canonicalize(&path).unwrap());Ok(())}).unwrap();assert_eq!(result["mime"],"video/mp4");assert_eq!(result["size"],32*1024*1024);assert!(result["localPath"].as_str().unwrap().ends_with("large clip.mp4"));
+ input.source="unreferenced.mp4".into();assert!(inspect_desktop(&core,&input,|_|panic!("unreferenced file must not be admitted")).is_err());
+ input.source="large%20clip.mp4".into();input.user_requested=false;assert!(inspect_desktop(&core,&input,|_|panic!("owner click required")).is_err());
+ }
+}
+
+#[cfg(all(test,feature="native-board-acceptance"))]
+#[path="message_media_native_acceptance.rs"]mod native_acceptance;
+
+#[cfg(all(test,windows))]
+mod extended_drive_tests {
+ use super::*;
+ #[test] fn explicitly_referenced_verbatim_drive_is_local_but_unc_and_devices_stay_closed(){
+  let d=tempfile::tempdir().unwrap();let file=d.path().join("attachment.csv");std::fs::write(&file,"a,b\n1,2").unwrap();
+  let file=file.canonicalize().unwrap();let source=file.to_string_lossy();let root=d.path().canonicalize().unwrap();
+  assert!(resolve_reference(root.to_str().unwrap(),&format!("文件路径：{source}"),&source,true).is_ok());
+  for source in [r"\\?\UNC\remote.invalid\share\x.csv",r"\\.\PhysicalDrive0",r"\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopy1\x"] {
+   assert_eq!(resolve_reference(d.path().to_str().unwrap(),&format!("`{source}`"),source,true).unwrap_err(),"MEDIA_NONLOCAL_REFERENCE");
+  }
+ }
+ #[test] fn bare_filename_resolves_within_project_subdir_using_message_hint_or_unique_match(){
+  let d=tempfile::tempdir().unwrap();let sub=d.path().join("a-pawn5009-wolfkin").join("第1轮");std::fs::create_dir_all(&sub).unwrap();
+  let file=sub.join("wolfkin_r1_01.jpg");std::fs::write(&file,&[255u8,216,255,224,0,16]).unwrap();
+  let root=d.path().to_str().unwrap();
+  let msg="第 1 张完整原图（`wolfkin_r1_01.jpg`, 1752×2336）已存至 `a-pawn5009-wolfkin/第1轮/`";
+  assert_eq!(resolve_reference(root,msg,"wolfkin_r1_01.jpg",true).unwrap(),std::fs::canonicalize(&file).unwrap());
+  assert_eq!(resolve_reference(root,"查看 `wolfkin_r1_01.jpg`","wolfkin_r1_01.jpg",true).unwrap(),std::fs::canonicalize(&file).unwrap());
+  let sub2=d.path().join("other");std::fs::create_dir_all(&sub2).unwrap();
+  std::fs::write(sub2.join("wolfkin_r1_01.jpg"),&[255u8,216,255,224,0,16]).unwrap();
+  assert_eq!(resolve_reference(root,"查看 `wolfkin_r1_01.jpg`","wolfkin_r1_01.jpg",true).unwrap_err(),"MEDIA_FILE_UNAVAILABLE");
+  assert_eq!(resolve_reference(root,msg,"wolfkin_r1_01.jpg",true).unwrap(),std::fs::canonicalize(&file).unwrap());
+ }
+}

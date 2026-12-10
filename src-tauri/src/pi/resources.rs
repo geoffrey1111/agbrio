@@ -46,6 +46,7 @@ pub(super) fn prepare(task:&Task,access:&PiTaskAccess,owned:&Path)->Result<Resou
  for name in["APPDATA","LOCALAPPDATA"]{if let Some(p)=std::env::var_os(name){resources.credential_roots.push(plain(&PathBuf::from(p)));}}
  if let Some(local)=std::env::var_os("LOCALAPPDATA"){resources.protected_roots.push(plain(&PathBuf::from(local).join("AIWorkRouter")));}
  if let Ok(exe)=std::env::current_exe(){if exe.file_name().and_then(|s|s.to_str())==Some("ai-work-router.exe"){if let Some(parent)=exe.parent(){resources.protected_roots.push(plain(parent));}}}
+ for root in crate::storage_layout::protected_roots(){let path=plain(&root);resources.protected_roots.push(path.clone());resources.credential_roots.push(path);}
  let contract="Agbrio delegation: you are the Pi execution child, not the manager or owner. Execute only the manager's authorized task. Filesystem access is a ceiling, not permission to modify unrelated projects. Before editing another project or nested scope, read its applicable AGENTS/CLAUDE rules. Never approve your own result, alter acceptance standards, copy credentials or launch other model agents without explicit delegation. Keep this session's provider/model/thinking unchanged. Platform-specific tools named by inherited instructions are not automatically available; report missing capabilities.
 ";
  if access.writable&&access.terminal{super::integrations::prepare(Path::new(&task.directory),&mut resources)?;}

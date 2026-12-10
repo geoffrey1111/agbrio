@@ -12,11 +12,11 @@ export function hostOrigin(value) {
   return u.origin;
 }
 function diagnostic(state) {
-  return JSON.stringify({pluginVersion:'0.1.23',mode:'OWNER_MANUAL_INPUT',phase:state.phase,error:state.error,httpStatus:state.httpStatus,identityReady:!!state.identity,pendingEvents:state.pending.length,deliveredEvents:state.delivered,writesEnabled:false,manualInputProtocol:1,codexWaitProtocol:state.codexWaitReady?1:null,resourceNoticeProtocol:2,taskNoticeProtocol:3,inlineNoticeSupported:state.taskInlineSupported??false,taskNoticeDelivery:state.taskNoticeDelivery??null,taskNoticeSubmitError:state.taskNoticeSubmitError??null,taskNoticeAckError:state.taskNoticeAckError??null,taskSubscriptions:state.taskSubscriptions?.length??0,taskNoticeError:state.taskNoticeError??null,taskNoticeHttpStatus:state.taskNoticeHttpStatus??null});
+  return JSON.stringify({pluginVersion:'0.1.28',mode:'OWNER_MANUAL_INPUT',phase:state.phase,error:state.error,httpStatus:state.httpStatus,identityReady:!!state.identity,pendingEvents:state.pending.length,droppedEvents:state.droppedEvents??0,deliveredEvents:state.delivered,writesEnabled:false,manualInputProtocol:1,codexWaitProtocol:state.codexWaitReady?1:null,resourceNoticeProtocol:2,taskNoticeProtocol:3,inlineNoticeSupported:state.taskInlineSupported??false,taskNoticeDelivery:state.taskNoticeDelivery??null,taskNoticeSubmitError:state.taskNoticeSubmitError??null,taskNoticeAckError:state.taskNoticeAckError??null,taskSubscriptions:state.taskSubscriptions?.length??0,taskNoticeError:state.taskNoticeError??null,taskNoticeHttpStatus:state.taskNoticeHttpStatus??null});
 }
 function noteError(state, error) {
   const message=typeof error?.message==='string' ? error.message : '';
-  state.error=['AGBRIO_HTTP_UNAVAILABLE','AGBRIO_ADAPTER_DELIVERY_UNCONFIRMED','AGBRIO_NATIVE_IDENTITY_UNAVAILABLE','AGBRIO_ADAPTER_QUEUE_FULL','AGBRIO_TURN_ID_MISSING'].includes(message) ? message : `AGBRIO_${state.phase}_FAILED`;
+  state.error=['AGBRIO_HTTP_UNAVAILABLE','AGBRIO_HTTP_RESPONSE_INVALID','AGBRIO_ADAPTER_DELIVERY_UNCONFIRMED','AGBRIO_NATIVE_IDENTITY_UNAVAILABLE','AGBRIO_ADAPTER_QUEUE_FULL','AGBRIO_TURN_ID_MISSING'].includes(message) ? message : `AGBRIO_${state.phase}_FAILED`;
 }
 async function report($, state) {
   const key=`${state.phase}:${state.error}:${state.httpStatus}`;
@@ -28,13 +28,18 @@ async function report($, state) {
 async function flush($, state) {
   while (state.pending.length) {
     state.phase='HTTP';
+    state.httpStatus=null;
     let response;
-    try { response = await $.http.fetch(`${state.origin}/v1/claude-code/events`, {method: 'POST', headers: {'content-type': 'application/json', authorization: `Bearer ${state.token}`, 'x-agbrio-control-version':'1','x-agbrio-plugin-version':'0.1.23'}, body: JSON.stringify(state.pending[0])}); } catch {throw new Error('AGBRIO_HTTP_UNAVAILABLE');}
+    try { response = await $.http.fetch(`${state.origin}/v1/claude-code/events`, {method: 'POST', headers: {'content-type': 'application/json', authorization: `Bearer ${state.token}`, 'x-agbrio-control-version':'1','x-agbrio-plugin-version':'0.1.28'}, body: JSON.stringify(state.pending[0])}); } catch {throw new Error('AGBRIO_HTTP_UNAVAILABLE');}
+    if(!response||typeof response!=='object'||typeof response.ok!=='boolean')throw new Error('AGBRIO_HTTP_RESPONSE_INVALID');
     state.httpStatus=Number.isInteger(response.status) ? response.status : null;
     if (!response.ok) throw new Error('AGBRIO_ADAPTER_DELIVERY_UNCONFIRMED');
     const recovered=state.error!==null;state.pending.shift();state.delivered++;state.phase='CONNECTED';state.error=null;state.reported=null;if(recovered)await report($,state);
     let envelope;try{envelope=JSON.parse(response.text||'{}');}catch{throw new Error('AGBRIO_COMMAND_RESPONSE_INVALID');}
-    if(envelope.command) await acceptManual($,state,envelope.command);
+    // Native prompt submission may wait for an entire turn. It must not hold
+    // observation/liveness delivery behind that wait. The durable Host offer
+    // and manualActive/receipt journal still fence every physical submission.
+    if(envelope.command) void acceptManual($,state,envelope.command).catch(async error=>{noteError(state,error);await report($,state);});
   }
 }
 /** A desktop "spare" session starts in a temporary folder and later moves into
@@ -52,7 +57,16 @@ export function emit($, state, kind, extra = {}) {
   if (kind === 'HEARTBEAT' && state.pending.some(item => item.kind === 'HEARTBEAT')) { state.queue = state.queue.catch(() => {}).then(() => flush($, state)); return state.queue; }
   const event = {...state.identity, eventId: crypto.randomUUID(), instanceId: state.instanceId, sequence: ++state.sequence, kind, turnId: state.turnId, text: null, completedAt: null, ...extra};
   const content = state.pending.filter(item => item.kind !== 'HEARTBEAT');
-  if (content.length >= 64 || content.reduce((bytes,item)=>bytes+new TextEncoder().encode(JSON.stringify(item)).length,0)+new TextEncoder().encode(JSON.stringify(event)).length>4_000_000) { state.stopped = true; return Promise.reject(new Error('AGBRIO_ADAPTER_QUEUE_FULL')); }
+  if (content.length >= 64 || content.reduce((bytes,item)=>bytes+new TextEncoder().encode(JSON.stringify(item)).length,0)+new TextEncoder().encode(JSON.stringify(event)).length>4_000_000) {
+    // Keep all already-admitted event identities. Backpressure is not session
+    // shutdown: drain/retry remains live and native transcript reads own history.
+    state.droppedEvents=(state.droppedEvents??0)+1;
+    state.error='AGBRIO_ADAPTER_QUEUE_FULL';
+    state.queue=state.queue.catch(()=>{}).then(()=>flush($,state));
+    void state.queue.catch(async error=>{noteError(state,error);await report($,state);});
+    void report($,state);
+    return Promise.reject(new Error('AGBRIO_ADAPTER_QUEUE_FULL'));
+  }
   state.pending.push(event);
   state.queue = state.queue.catch(() => {}).then(() => flush($, state));
   return state.queue;

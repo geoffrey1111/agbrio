@@ -4,6 +4,8 @@
 
 Group native coding & planning agents into **Management Zones**, bridge **Web AI (Gemini / ChatGPT / Claude)** to local agents via chat-scoped MCP, enforce a **financial-grade handoff state machine**, and approve deliverables from your phone PWA—without abandoning your native clients.
 
+Hosted connections through the author’s server are free, with no activation code or trial expiry. Open Settings → Devices → Free connection, then pair your phone. Self-hosted HTTPS remains available.
+
 **Your agents keep working. Stay in control from your phone.**
 
 [![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest)
@@ -97,6 +99,9 @@ Keep your computer and Agbrio online. Enable notifications on the receiving devi
 <summary>A few useful extras</summary>
 
 Read linked documents, images and project boards in place. API / MCP is available when you need a custom integration.
+
+Owners can optionally enable a [Host-local Codex idle patrol](docs/PATROL.md)
+through the CLI, with stop markers and durable repeat protection.
 
 </details>
 
