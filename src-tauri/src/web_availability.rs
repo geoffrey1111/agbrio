@@ -204,7 +204,7 @@ mod service {
   }
  }
 }
-#[cfg(target_os="macos")]mod service{use super::*;pub(super)fn can_restart()->bool{false}pub(super)fn recover_dead(_:&AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super)fn can_recover()->bool{crate::platform::macos_web_recovery::can_recover()}pub(super)fn recover(stop:&AtomicBool)->Result<ServiceRecovery,()>{crate::platform::macos_web_recovery::recover(stop).map(|_|ServiceRecovery::default()).map_err(|_|())}}
+#[cfg(target_os="macos")]mod service{use super::*;pub(super)fn can_restart()->bool{false}pub(super)fn recover_dead(_:&AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super)fn can_recover()->bool{crate::platform::macos_web_recovery::can_recover()}pub(super)fn recover(stop:&AtomicBool)->Result<ServiceRecovery,()>{crate::platform::macos_web_recovery::recover(stop).map(|_|ServiceRecovery::Started).map_err(|_|())}}
 #[cfg(not(any(windows,target_os="macos")))] mod service {use super::*;pub(super) fn can_restart()->bool{false}pub(super) fn recover_dead(_: &AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super) fn can_recover()->bool{false}pub(super) fn recover(_: &AtomicBool)->Result<ServiceRecovery,()>{Err(())}}
 #[cfg(test)] mod tests {
  use super::*;

@@ -100,7 +100,7 @@ async fn exchange(
     mut stream: UnixStream,
     core: &RouterCore,
     host: &HostRuntime,
-    seen: &mut HashMap<String, (Request, Value)>,
+    seen: &mut ReplayStore,
 ) -> Result<bool, ()> {
     if stream.peer_cred().map_err(|_| ())?.uid() != uid() {
         return Err(());
@@ -135,7 +135,7 @@ async fn serve_at(
     on_shutdown: impl FnOnce() + Send + 'static,
 ) -> Result<(), String> {
     let (listener, _owner) = bind(&path)?;
-    let mut seen = HashMap::new();
+    let mut seen = ReplayStore::new()?;
     loop {
         let (stream, _) = listener
             .accept()
