@@ -1,22 +1,57 @@
 # Agbrio
 
-Group work into management areas, change managers, and transfer executors in one place. Codex and Claude Code can both manage an area.
+**An AI-native multi-agent orchestration bus + mobile supervisor.**
+
+Group native coding & planning agents into **Management Zones**, bridge **Web AI (Gemini / ChatGPT / Claude)** to local agents via chat-scoped MCP, enforce a **financial-grade handoff state machine**, and approve deliverables from your phone PWA—without abandoning your native clients.
 
 **Your agents keep working. Stay in control from your phone.**
 
 [![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![Build](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml)
+[![Build](https://img.shields.io/github/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml)
 [![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE)
 [![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest)
 [![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
 
-**[Windows download](https://github.com/geoffrey1111/agbrio/releases/latest) · [macOS beta download (Apple Silicon)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)**
+**[Windows download](https://github.com/geoffrey1111/agbrio/releases/latest) · [macOS beta download (Apple Silicon)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync) · [Architecture Deep-Dive (Dev.to)](https://dev.to/agbrio/t3-code-has-90k-stars-why-i-still-built-open-source-agbrio-1jba) · [YouTube Shorts Demo](https://youtube.com/shorts/Q-T1ehzCXMQ)**
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
 > Mac public beta: Apple Silicon only; not yet validated on a real Mac. [Limitations: Mac Beta](#mac-beta).
 
-Follow Codex and Claude Code conversations, reply with the next instruction, and get notified when something needs you. Pair planning with execution, or let one managing conversation coordinate several executors.
+---
+
+## Why Agbrio? (vs. Flat Multi-Agent Shells)
+
+Unified thread shells make running 2–3 sessions pleasant. Past **5+ daily agents**, flat wrappers still assume **you** are the human router—copying context from web chats, guessing which thread delivered vs. stalled, and worrying that blind retries will corrupt a busy workspace.
+
+**Agbrio turns a pile of flat threads into an auditable AI organization:**
+
+| Dimension | **Agbrio** | **T3 Code** | **Conductor / Paradev** | **Claude Squad / Paseo** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Core Metaphor** | **AI org routing bus + phone supervisor** | Unified chat shell + mobile remote | Parallel workspace IDE | Terminal multiplexer / daemon |
+| **Hierarchy** | **Native Manager / Executor Zones** | Flat threads | Flat workspaces (by branch) | Flat session list |
+| **Native Clients** | **Keeps native clients** + bridges web AI | Replaces frontend (wraps CLI/ACP) | Replaces frontend | Wraps terminal process |
+| **Web AI → Local** | **Built-in** (Web Gemini/ChatGPT/Claude → Local MCP) | Local CLI centric | Local CLI centric | None |
+| **Handoff Reliability** | **State machine + `payloadHash` + `UNKNOWN` recovery** | Standard send | Standard send | Standard send |
+| **Non-Code Review** | **Phone Review Boards + Office/Image parsing** | Git Worktree / Diff / PR | Git Worktree / PR | Plain text / terminal |
+| **Stack & OS** | **Rust + Tauri + PWA (MIT, Windows first-class)** | Electron + Web + Mobile (MIT) | Conductor Mac-only closed; Paradev OSS | TUI / lightweight client |
+
+---
+
+## 8 Core Architectural Differentiators
+
+1. **Organization-Grade Management Zones** — Group sessions into **Manager** and **Executor** roles with signal filtering (`ALL / IMPORTANT / OFF`), `AutoContinue`, `PATROL`, and `PRODUCTION_MONITOR`. Escalates only real blockers and owner decisions.
+2. **Keep Native Clients + Bridge Web AI → Local MCP** — Keep using native **Codex**, **Claude Code**, **Antigravity**, **Pi**, or **ChatGPT**. Let web AI inspect chat-referenced files/images and dispatch local agents via MCP with zero copy-paste.
+3. **Financial-Grade Handoff State Machine** — Strictly runs `prepare → decision → execute → receipt` with `payloadHash` verification, `UNKNOWN` evidence recovery (never blind-retrying), `WAIT_FOR_IDLE_NEVER_STEER`, and a withdrawable 32-item FIFO queue.
+4. **Business Decision Gates (Beyond `Allow Bash`)** — Separates routine tool permissions from high-stakes `request_decision` gates so your phone only pings when an architectural split or blocker actually needs you.
+5. **Phone Review Boards for Non-Code Deliverables** — Publish HTML specs, rendered images, or deliverable checklists straight to a paired-device **Review Board** in your mobile PWA—no domain or tunnel required—and route annotations straight back to your AI.
+6. **Chat-Scoped Least-Privilege Sandbox** — Remote MCP never exposes a raw shell or arbitrary disk scanning; it reads only files explicitly referenced in public chats/manifests, with built-in **raster image scaling** and **Office OpenXML (DOCX/XLSX/PPTX)** parsing.
+7. **Rust + Tauri + Zero-Install Mobile PWA + Windows First-Class** — Lightweight Rust `router-core`, install-free mobile PWA (hosted relay or self-hosted), and native Windows named-pipe CLI support.
+8. **Auditable Daily Receipt Ledger** — Paginated delivery & action receipts (`agbrio_read_report`) distinguish `APPLIED` from verified native message IDs so multi-agent runs are fully auditable.
+
+---
+
+Follow Codex, Claude Code, Antigravity, Pi, and ChatGPT conversations, reply with the next instruction, and get notified when something needs you. Pair planning with execution, or let one managing conversation coordinate several executors.
 
 ![Desktop conversation overview](docs/assets/en/conversations-current.png)
 
