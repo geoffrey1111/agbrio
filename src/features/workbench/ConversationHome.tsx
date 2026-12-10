@@ -18,7 +18,7 @@ import {useWatches} from "./sharedWatches";
 import {childTreeSummary,type ChildEntry} from "./childTree";
 import {ChildTreeList} from "./ChildTreeList";
 import {markResultSeen,useSeenResults} from "./seenResults";
-import type {CodexWatch,NotificationApi} from "./CodexNotifications";
+import type {ArchivedWatch,CodexWatch,NotificationApi} from "./CodexNotifications";
 import type {ExistingCodexThreadCandidate} from "../codex/types";
 import type {WorkbenchItem} from "./models";
 
@@ -26,7 +26,7 @@ import type {WorkbenchItem} from "./models";
  * conversations. Hosts stay the only routing and mutation authority; this
  * component reads their existing projections and calls their existing actions. */
 
-type Filter="ALL"|"RUN"|"BRIDGE";
+type Filter="ALL"|"RUN"|"BRIDGE"|"ARCHIVED";
 type ActivityRows=Record<string,{row:BridgeActivity;receivedAt:number}>;
 /** Where to land when opening a watched conversation from a tree row. */
 export type WatchOpenTarget={childId?:string;parentLabel?:string};
@@ -69,6 +69,30 @@ export function ConversationHome({onOpenManagement,selectedKey,bridges,activity,
  async function stopWatching(w:CodexWatch){if(!watchApi?.remove)return;setHiddenWatches(old=>[...old,w.threadId]);try{await watchApi.remove("WATCH",w.threadId,true);setUndo(w);}catch{setHiddenWatches(old=>old.filter(id=>id!==w.threadId));}}
  async function restoreWatch(w:CodexWatch){setUndo(null);try{await watchApi?.remove?.("WATCH",w.threadId,false);}finally{setHiddenWatches(old=>old.filter(id=>id!==w.threadId));}}
  const [query,setQuery]=useState(""),[filter,setFilter]=useState<Filter>("ALL");
+ const [archivedList,setArchivedList]=useState<ArchivedWatch[]|null>(null);
+ const [unloadStatus,setUnloadStatus]=useState<string|null>(null);
+ useEffect(()=>{
+  if(filter!=="ARCHIVED"||!watchApi?.archived)return;
+  let alive=true;
+  void watchApi.archived().then(rows=>{if(alive)setArchivedList(rows);}).catch(()=>{if(alive)setArchivedList([]);});
+  return()=>{alive=false;};
+ },[filter,watchApi]);
+ async function unarchiveById(threadId:string){
+  if(!watchApi?.remove)return;
+  await watchApi.remove("WATCH",threadId,false);
+  setArchivedList(old=>old?old.filter(item=>item.threadId!==threadId):old);
+  void refreshWatches();
+ }
+ async function unloadIdleAgy(){
+  if(!watchApi?.unloadIdleAgy)return;
+  setUnloadStatus(uiText("正在释放空闲 AGY 会话…"));
+  try{
+   const res=await watchApi.unloadIdleAgy(0);
+   setUnloadStatus(tc("已释放 {0} 个空闲 AGY 进程，当前保留 {1} 个活跃会话",res.unloadedCount,res.remainingLoadedCount));
+  }catch{
+   setUnloadStatus(uiText("释放失败，请确认本机服务正常运行。"));
+  }
+ }
  const [expanded,setExpanded]=useState<Set<string>>(readExpanded);
  const toggleTree=(key:string)=>setExpanded(old=>{const next=new Set(old);if(next.has(key))next.delete(key);else next.add(key);try{localStorage.setItem(expandedKey,JSON.stringify([...next].slice(-200)));}catch{/* presentation only */}return next;});
  const [sheet,setSheet]=useState<"CHOOSE"|"WATCH"|"BRIDGE"|"NEW"|null>(null);
@@ -105,18 +129,23 @@ export function ConversationHome({onOpenManagement,selectedKey,bridges,activity,
   const selectedChild=selectedKey?.startsWith("w:")?selectedKey.slice(2):undefined;
   const grouped=r.tree?.total?<div className="v7-tree-parent">{inner}<button type="button" className="v7-tree-toggle" aria-expanded={showTree} onClick={()=>toggleTree(r.key)}>{showTree?<ChevronDown size={14} aria-hidden/>:<ChevronRight size={14} aria-hidden/>}<span>{childTreeSummary(r.tree)}</span></button>{showTree&&<div className="v7-tree-list"><ChildTreeList model={r.tree} selectedKey={selectedChild} label={uiText("{0} 的子对话",r.title)} onOpen={e=>openChild(r,e)}/></div>}</div>:inner;
  return <motion.div key={r.key} layout="position" initial={reduced?false:{opacity:.35}} animate={{opacity:1}} exit={{opacity:0,transition:{duration:reduced?0:.12}}} transition={reduced?{duration:0}:spring}>{grouped}</motion.div>;};
- // One row that fits a 375px phone: all, running and the Bridge type.
- const chips:[Filter,string,number?][]=[["ALL",uiText("全部")],["RUN",uiText("执行中"),counts.run],["BRIDGE","Bridge"]];
+ // One row that fits a 375px phone: all, running, Bridge and archived.
+ const chips:[Filter,string,number?][]=[["ALL",uiText("全部")],["RUN",uiText("执行中"),counts.run],["BRIDGE","Bridge"],...(watchApi?.archived?[["ARCHIVED",uiText("已归档")] as [Filter,string]]:[])];
  async function refreshList(){const results=await Promise.allSettled([refreshWatches(),onRefreshList?.()]);if(results.some(r=>r.status==="rejected"))throw Error("LIST_REFRESH_INCOMPLETE");}
  return <PullToRefresh enabled={Boolean(onRefreshList)} onRefresh={refreshList} scrollContainer={scrollContainer}><section className="v6-home" data-mode="ALL" aria-label={uiText("对话")}>
   {onOpenManagement&&<button type="button" className="v6-management-entry" onClick={onOpenManagement}><GitBranch size={17} aria-hidden/>{uiText("管理区")}<ChevronRight size={16} aria-hidden/></button>}
  {watchReadFailed&&<p role="status" className="v4-meta">{uiText("对话状态未更新，正在自动重试。")}</p>}
   <label className="v6-search"><Search size={16} aria-hidden/><input type="search" aria-label={uiText("搜索对话、子对话或项目")} placeholder={uiText("搜索对话、子对话或项目")} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button type="button" aria-label={uiText("清除搜索")} onClick={()=>setQuery("")}><X size={16}/></button>}</label>
   <LayoutGroup id="v6-chips"><div className="v6-chips" role="group" aria-label={uiText("筛选")}>{chips.map(([id,label,n])=><motion.button key={id} type="button" whileTap={{scale:.92}} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{filter===id&&<motion.span className="v6-chip-fill" layoutId="v6-chip-fill" transition={spring}/>}<span>{label}{n?<b>{n}</b>:null}</span></motion.button>)}</div></LayoutGroup>
+  {filter==="ARCHIVED"?<div className="v6-list">
+   {watchApi?.unloadIdleAgy&&<div className="v6-quiet-item"><span className="v4-meta">{unloadStatus??uiText("归档或空闲超过 15 分钟的 AGY 对话会自动释放内存进程。")}</span><button type="button" className="v6-quiet-restore" onClick={()=>void unloadIdleAgy()}>{uiText("立即释放空闲 AGY 内存")}</button></div>}
+   {archivedList===null?<p className="v4-meta">{uiText("正在读取已归档对话…")}</p>:archivedList.length===0?<div className="v6-empty"><p>{uiText("暂无已归档对话")}</p></div>:archivedList.filter(a=>!q||`${a.label} ${a.threadId} ${a.cwd}`.toLocaleLowerCase().includes(q)).map(a=><div className="v6-quiet-item" key={a.threadId}><div className="v6-row" style={{cursor:"default"}}><ConversationAvatar id={`w:${a.threadId}`} kind={threadAvatarKind(a.threadId)}/><span className="v6-row-body"><span className="v6-row-top"><strong>{a.label||a.threadId}</strong>{a.archivedAt?<time>{when(a.archivedAt)}</time>:null}</span><span className="v6-row-meta"><span className="v7-meta-text">{threadProviderLabel(a.threadId)} · {folder(a.cwd)}</span></span></span></div><button type="button" className="v6-quiet-restore" onClick={()=>void unarchiveById(a.threadId)}>{uiText("恢复")}</button></div>)}
+  </div>:<>
   {visible.length>0&&<div className="v6-list"><AnimatePresence>{[...active.map(item),...(rest.length?[<motion.small layout="position" key="section" className="v6-section">{active.length?uiText("其他"):uiText("最近")}</motion.small>]:[]),...rest.map(item)]}</AnimatePresence></div>}
   {quiet.length>0&&<details className="v6-quiet-watches"><summary>{uiText("较早的对话")} <span>{quiet.length}</span></summary><p>{uiText("三天未更新的对话收在这里，仍会继续监听。有新进展或手动移回最近后重新显示。")}</p><div className="v6-list">{quiet.map(r=><div className="v6-quiet-item" key={r.key}>{item(r)}{watchApi?.show&&<button type="button" className="v6-quiet-restore" aria-label={uiText("移回最近：{0}",r.title)} onClick={()=>void showQuiet(r.watch!)}>{uiText("移回最近")}</button>}</div>)}</div>{quietError&&<p role="alert">{quietError}</p>}</details>}
   {!visible.length&&<div className="v6-empty">{rows.length?<p>{uiText("没有符合条件的对话")}</p>:<><MessageSquare size={30} aria-hidden/>{!watchReadFailed&&<h2>{uiText("还没有关注的对话")}</h2>}<p>{uiText("监听电脑上的 Codex 或 Claude Code 对话，或者把两个对话连成 Bridge。")}</p><button type="button" className="v6-primary" onClick={()=>setSheet("CHOOSE")}>{uiText("开始")}</button></>}</div>}
-  <AnimatePresence>{undo&&<motion.div className="v6-toast" role="status" initial={{y:24,opacity:0}} animate={{y:0,opacity:1}} exit={{y:24,opacity:0}} transition={spring}>{uiText("已停止监听")}<button type="button" onClick={()=>void restoreWatch(undo)}>{uiText("撤销")}</button></motion.div>}</AnimatePresence>
+  </>}
+  <AnimatePresence>{undo&&<motion.div className="v6-toast" role="status" initial={{y:24,opacity:0}} animate={{y:0,opacity:1}} exit={{y:24,opacity:0}} transition={spring}>{uiText("已归档对话")}<button type="button" onClick={()=>void restoreWatch(undo)}>{uiText("撤销")}</button></motion.div>}</AnimatePresence>
   <AddSheet mode={sheet} setMode={setSheet} watchApi={watchApi} watched={watches} quietIds={quietIds} onCreateBridge={onCreateBridge} onWatched={w=>{setSheet(null);onOpenWatch(w);}}/>
  </section></PullToRefresh>;
 }

@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
- [ValidateSet('DeliveryHelp','WatchStatus','ReadTurnOutcomes','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','AcknowledgeUnknownReply','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','SetAntigravityQueuedMessages','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','WatchStatus','ReadTurnOutcomes','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','CancelQueuedReply','AcknowledgeUnknownReply','ArchiveConversation','UnarchiveConversation','ListArchivedConversations','UnloadIdleAntigravitySessions','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','SetAntigravityQueuedMessages','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -23,6 +23,7 @@ param(
  [string]$CreationInputFile='',
  [string]$PatrolConfigFile='',
  [string]$Folder='',
+ [int]$IdleMinutes=0,
  [string]$Executable=(Join-Path $PSScriptRoot '..\ai-work-router.exe'),
  [string]$ExpectedInstance='',
  [guid]$RequestId=[guid]::NewGuid()
@@ -214,6 +215,45 @@ try {
     $payload=@{threadId=$SessionId;confirmed=$true}
    }
    $payload.action='ACKNOWLEDGE_UNKNOWN'
+   $ChangeJson=$payload|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable)
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'ArchiveConversation' {
+   if($ChangeJson){
+    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable
+    if($payload.threadId -and !$payload.threadIds){$payload.threadIds=@($payload.threadId);$payload.Remove('threadId')}
+    if(!$payload.threadIds){throw 'ARCHIVE_THREAD_IDS_REQUIRED'}
+   }else{
+    if(!$SessionId){throw 'ARCHIVE_THREAD_IDS_REQUIRED'}
+    $payload=@{threadIds=@($SessionId)}
+   }
+   $payload.action='ARCHIVE'
+   $ChangeJson=$payload|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable)
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'UnarchiveConversation' {
+   if($ChangeJson){
+    $payload=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable
+    if($payload.threadId -and !$payload.threadIds){$payload.threadIds=@($payload.threadId);$payload.Remove('threadId')}
+    if(!$payload.threadIds){throw 'UNARCHIVE_THREAD_IDS_REQUIRED'}
+   }else{
+    if(!$SessionId){throw 'UNARCHIVE_THREAD_IDS_REQUIRED'}
+    $payload=@{threadIds=@($SessionId)}
+   }
+   $payload.action='UNARCHIVE'
+   $ChangeJson=$payload|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable)
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'ListArchivedConversations' {
+   $ChangeJson=(@{action='LIST_ARCHIVED'}|ConvertTo-Json -Compress)
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable)
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'UnloadIdleAntigravitySessions' {
+   $payload=@{action='UNLOAD_IDLE_ANTIGRAVITY';idleMinutes=$IdleMinutes}
    $ChangeJson=$payload|ConvertTo-Json -Compress
    $owner=Invoke-Control 'STATUS' $ExpectedInstance;$null=Exact-Owner $owner (Exact-Executable)
    Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId

@@ -307,6 +307,40 @@ impl RouterStore {
         let mut statement=c.prepare("SELECT kind,id,removed_at,(SELECT generation FROM codex_watches WHERE thread_id=watch_removed_items.id) FROM watch_removed_items ORDER BY removed_at DESC LIMIT 100").map_err(db_error)?;
         let out=statement.query_map([],|r|Ok(serde_json::json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"removedAt":r.get::<_,i64>(2)?,"generation":r.get::<_,Option<i64>>(3)?}))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(out)
     })}
+    pub fn archived_codex_watches(&self) -> Result<Vec<Value>, String> {
+        self.with_connection(|c| {
+            let mut stmt = c.prepare(
+                "SELECT w.thread_id, w.label, w.cwd, w.generation, w.checked_at, COALESCE(json_extract(w.snapshot_json,'$.state'),'UNKNOWN'), r.removed_at \
+                 FROM watch_removed_items r \
+                 JOIN codex_watches w ON w.thread_id = r.id \
+                 WHERE r.kind = 'WATCH' \
+                 ORDER BY r.removed_at DESC LIMIT 200",
+            ).map_err(db_error)?;
+            let rows = stmt.query_map([], |r| {
+                let thread_id: String = r.get(0)?;
+                let provider = if thread_id.starts_with("antigravity:") {
+                    "ANTIGRAVITY"
+                } else if thread_id.starts_with("claude_code:") {
+                    "CLAUDE_CODE"
+                } else if thread_id.starts_with("pi:") {
+                    "PI"
+                } else {
+                    "CODEX"
+                };
+                Ok(serde_json::json!({
+                    "threadId": thread_id,
+                    "label": r.get::<_, String>(1)?,
+                    "cwd": r.get::<_, String>(2)?,
+                    "generation": r.get::<_, i64>(3)?,
+                    "checkedAt": r.get::<_, i64>(4)?,
+                    "state": r.get::<_, String>(5)?,
+                    "archivedAt": r.get::<_, i64>(6)?,
+                    "provider": provider,
+                }))
+            }).map_err(db_error)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
+        })
+    }
     pub fn bridge_codex_thread_ids(&self)->Result<Vec<String>,String>{self.with_connection(|c|{let mut q=c.prepare("SELECT DISTINCT e.external_id FROM endpoints e JOIN workstreams w ON w.id=e.workstream_id WHERE e.provider='CODEX' AND e.status='ACTIVE' AND w.trashed_at IS NULL AND w.archived_at IS NULL").map_err(db_error)?;let rows=q.query_map([],|r|r.get(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)})}
     pub fn codex_chat_context(&self,id:&str)->Result<CodexWatch,String>{self.with_connection(|c|chat_context(c,id))}
     /// A title refresh is display metadata, not a message or a new generation.

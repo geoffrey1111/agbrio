@@ -524,7 +524,7 @@ async fn watch_no_store(mut response:axum::response::Response)->axum::response::
 
 #[derive(Deserialize)]
 #[serde(tag="action",rename_all="SCREAMING_SNAKE_CASE")]
-enum WatchCommand { Show { #[serde(rename="threadId")] thread_id:String }, MarkSeen {sequence:i64},MarkRead {sequence:i64}, MarkThreadRead { #[serde(rename="threadId")] thread_id:String, #[serde(rename="upToSequence")] up_to_sequence:Option<i64> }, Remove {kind:String,id:String,removed:bool}, Enable { #[serde(rename="threadId")] thread_id:String }, Pause { #[serde(rename="threadId")] thread_id:String }, Threads, Connect }
+enum WatchCommand { Show { #[serde(rename="threadId")] thread_id:String }, MarkSeen {sequence:i64},MarkRead {sequence:i64}, MarkThreadRead { #[serde(rename="threadId")] thread_id:String, #[serde(rename="upToSequence")] up_to_sequence:Option<i64> }, Remove {kind:String,id:String,removed:bool}, Archived, UnloadIdleAntigravity { #[serde(default,rename="idleMinutes")] idle_minutes:Option<u64> }, Enable { #[serde(rename="threadId")] thread_id:String }, Pause { #[serde(rename="threadId")] thread_id:String }, Threads, Connect }
 
 #[cfg(test)]#[test]
 fn owner_http_can_watch_claude_after_twenty_and_resurface_without_a_native_task(){
@@ -665,7 +665,19 @@ async fn codex_watch_command(State(state):State<MobileHttpState>,headers:HeaderM
         match input {
             WatchCommand::Enable{thread_id}=>{crate::codex_watch::enable(&core,&thread_id)?;Ok(serde_json::json!({"ok":true}))},
             WatchCommand::Show{thread_id}=>Ok(serde_json::json!({"shownAt":core.store.show_codex_watch(&thread_id)?})),
-            WatchCommand::Remove{kind,id,removed}=>{core.store.set_watch_item_removed(&kind,&id,removed)?;Ok(serde_json::json!({"ok":true}))},
+            WatchCommand::Remove{kind,id,removed}=>{
+                core.store.set_watch_item_removed(&kind,&id,removed)?;
+                if kind=="WATCH"&&removed&&id.starts_with(crate::antigravity::PREFIX){
+                    let c=core.clone();
+                    let _=std::thread::Builder::new().name("agy-archive-unload".into()).spawn(move||{let _=crate::antigravity::unload_session(&c,&id);});
+                }
+                Ok(serde_json::json!({"ok":true}))
+            },
+            WatchCommand::Archived=>Ok(serde_json::json!(core.store.archived_codex_watches()?)),
+            WatchCommand::UnloadIdleAntigravity{idle_minutes}=>{
+                let ms=(idle_minutes.unwrap_or(0) as i64).saturating_mul(60_000);
+                crate::antigravity::unload_idle_sessions(&core,ms)
+            },
             WatchCommand::MarkSeen{sequence}=>{core.store.mark_codex_watch_event_seen(sequence)?;Ok(serde_json::json!({"ok":true}))},
               WatchCommand::MarkRead{sequence}=>{core.store.acknowledge_codex_watch_event(sequence)?;Ok(serde_json::json!({"ok":true}))},
             WatchCommand::MarkThreadRead{thread_id,up_to_sequence}=>core.store.todo_mark_thread_read(&thread_id,up_to_sequence),

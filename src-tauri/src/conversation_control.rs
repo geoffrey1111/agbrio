@@ -18,6 +18,10 @@ enum Input {
  Continue{thread_id:String,#[serde(default)]generation:Option<i64>},
  CancelQueued{thread_id:String,generation:i64,reply_id:String,expected_hash:String},
  AcknowledgeUnknown{thread_id:String,#[serde(default)]reply_id:Option<String>,confirmed:bool},
+ Archive{thread_ids:Vec<String>},
+ Unarchive{thread_ids:Vec<String>},
+ ListArchived,
+ UnloadIdleAntigravity{#[serde(default)]idle_minutes:Option<u64>},
 }
 #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]
 struct PriorMcp{phase:String,prepare_attempts:u32,execute_attempts:u32,action_id:Option<String>}
@@ -179,6 +183,52 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
     "queuedRepliesPreserved":true,
     "automaticResend":false
    }))
+  },
+  Input::Archive{thread_ids}=>{
+   if thread_ids.is_empty()||thread_ids.len()>128{return Err("ARCHIVE_THREAD_IDS_INVALID".into())}
+   let mut archived=Vec::new();
+   let mut unloaded=Vec::new();
+   let mut skipped=Vec::new();
+   for tid in thread_ids{
+    let tid=tid.trim().to_owned();
+    if tid.is_empty(){continue}
+    if tid.starts_with(crate::antigravity::PREFIX)&&core.session.try_lock().is_ok_and(|s|crate::antigravity::active_in(&s.antigravity,&tid)){
+     skipped.push(json!({"threadId":tid,"reason":"CURRENTLY_RUNNING"}));
+     continue;
+    }
+    match core.store.set_watch_item_removed("WATCH",&tid,true){
+     Ok(())=>{
+      if tid.starts_with(crate::antigravity::PREFIX)&&crate::antigravity::unload_session(core,&tid).unwrap_or(false){
+       unloaded.push(tid.clone());
+      }
+      archived.push(tid);
+     }
+     Err(e)=>skipped.push(json!({"threadId":tid,"reason":e})),
+    }
+   }
+   Ok(json!({"archivedCount":archived.len(),"archivedThreadIds":archived,"unloadedWorkers":unloaded,"skipped":skipped,"reversible":true}))
+  },
+  Input::Unarchive{thread_ids}=>{
+   if thread_ids.is_empty()||thread_ids.len()>128{return Err("UNARCHIVE_THREAD_IDS_INVALID".into())}
+   let mut restored=Vec::new();
+   let mut failed=Vec::new();
+   for tid in thread_ids{
+    let tid=tid.trim().to_owned();
+    if tid.is_empty(){continue}
+    match core.store.set_watch_item_removed("WATCH",&tid,false){
+     Ok(())=>restored.push(tid),
+     Err(e)=>failed.push(json!({"threadId":tid,"reason":e})),
+    }
+   }
+   Ok(json!({"restoredCount":restored.len(),"restoredThreadIds":restored,"failed":failed}))
+  },
+  Input::ListArchived=>{
+   let items=core.store.archived_codex_watches()?;
+   Ok(json!({"count":items.len(),"archived":items}))
+  },
+  Input::UnloadIdleAntigravity{idle_minutes}=>{
+   let ms=(idle_minutes.unwrap_or(0) as i64).saturating_mul(60_000);
+   crate::antigravity::unload_idle_sessions(core,ms)
   }
  }
 }
@@ -243,5 +293,21 @@ fn receipt_summary(v:&Value)->Value{
   assert_eq!(c.store.watch_reply(&send_id).unwrap().unwrap().status,"ACKNOWLEDGED");
   assert_eq!(c.store.watch_reply(&queued_id).unwrap().unwrap().status,"QUEUED");
   assert_eq!(c.store.queued_watch_replies().unwrap().iter().map(|r|r.id.as_str()).collect::<Vec<_>>(),vec![queued_id.as_str()]);
+ }
+ #[test]fn archive_list_unarchive_and_unload_idle_agy_cli_roundtrip(){
+  let(_d,c)=fixture();
+  let archived=command(&c,&Uuid::new_v4().to_string(),json!({"action":"ARCHIVE","threadIds":["exact"]})).unwrap();
+  assert_eq!(archived["archivedCount"],1);
+  assert_eq!(archived["archivedThreadIds"],json!(["exact"]));
+  assert!(c.store.codex_watches().unwrap().is_empty());
+  let listed=command(&c,&Uuid::new_v4().to_string(),json!({"action":"LIST_ARCHIVED"})).unwrap();
+  assert_eq!(listed["count"],1);
+  assert_eq!(listed["archived"][0]["threadId"],"exact");
+  let restored=command(&c,&Uuid::new_v4().to_string(),json!({"action":"UNARCHIVE","threadIds":["exact"]})).unwrap();
+  assert_eq!(restored["restoredCount"],1);
+  assert_eq!(c.store.codex_watches().unwrap().len(),1);
+  let idle=command(&c,&Uuid::new_v4().to_string(),json!({"action":"UNLOAD_IDLE_ANTIGRAVITY","idleMinutes":0})).unwrap();
+  assert_eq!(idle["unloadedCount"],0);
+  assert_eq!(idle["clientRunning"],false);
  }
 }

@@ -44,6 +44,7 @@ struct Live {
     progress: Progress,
     replay: Option<Vec<(String, String)>>,
     replay_error: bool,
+    last_used_at: i64,
 }
 impl Live {
     fn is_busy(&self) -> bool {
@@ -493,9 +494,51 @@ impl Client {
                     progress: Progress::default(),
                     replay: None,
                     replay_error: false,
+                    last_used_at: now(),
                 },
             );
         Ok(key)
+    }
+    fn unload_session(&self, store: &RouterStore, sid: &str) -> Result<bool, String> {
+        let _gate = self
+            .gate
+            .lock()
+            .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
+        let key = {
+            let sessions = self
+                .sessions
+                .lock()
+                .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
+            let Some(live) = sessions.get(sid) else {
+                return Ok(false);
+            };
+            if live.is_busy() {
+                return Ok(false);
+            }
+            live.key.clone()
+        };
+        if self
+            .permissions
+            .lock()
+            .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+            .values()
+            .any(|p| p.session == sid)
+        {
+            return Ok(false);
+        }
+        if store.managed_next_queued(&key).ok().flatten().is_some() {
+            return Ok(false);
+        }
+        let removed = self
+            .sessions
+            .lock()
+            .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+            .remove(sid)
+            .is_some();
+        if removed {
+            let _ = self.rpc.request("session/close", json!({"sessionId": sid}));
+        }
+        Ok(removed)
     }
     fn ensure(&self, core: &RouterCore, key: &str) -> Result<String, String> {
         let meta = core.store.managed_conversation(key)?;
@@ -506,12 +549,13 @@ impl Client {
             .gate
             .lock()
             .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
-        if self
+        if let Some(live) = self
             .sessions
             .lock()
             .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
-            .contains_key(&meta.native_id)
+            .get_mut(&meta.native_id)
         {
+            live.last_used_at = now();
             return Ok(meta.native_id);
         }
         // Loading the exact native conversation replays its history, never a prompt.
@@ -1295,6 +1339,96 @@ pub(crate) fn notice_preflight(core:&RouterCore,key:&str,idle_only:bool)->Result
 }
 pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>{let c=client(core)?;let sid=c.ensure(core,&r.thread_id)?;pump(core.store.clone(),c,sid);Ok(())}
 pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.is_busy())))).unwrap_or(false)}
+pub(crate) fn unload_session(core: &RouterCore, key: &str) -> Result<bool, String> {
+    let Some(sid) = key.strip_prefix(PREFIX) else {
+        return Ok(false);
+    };
+    let svc = service(core)?;
+    let existing = svc
+        .client
+        .lock()
+        .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+        .as_ref()
+        .filter(|c| !c.rpc.closed())
+        .cloned();
+    let Some(c) = existing else {
+        return Ok(false);
+    };
+    c.unload_session(&core.store, sid)
+}
+pub(crate) fn unload_idle_sessions(core: &RouterCore, max_idle_ms: i64) -> Result<Value, String> {
+    let svc = service(core)?;
+    let existing = svc
+        .client
+        .lock()
+        .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+        .as_ref()
+        .filter(|c| !c.rpc.closed())
+        .cloned();
+    let Some(c) = existing else {
+        return Ok(json!({"unloadedCount":0,"unloadedThreadIds":[],"remainingLoadedCount":0,"clientRunning":false}));
+    };
+    let cutoff = now().saturating_sub(max_idle_ms.max(0));
+    let candidates: Vec<(String, String)> = c
+        .sessions
+        .lock()
+        .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+        .iter()
+        .filter(|(_, live)| !live.is_busy() && live.last_used_at <= cutoff)
+        .map(|(sid, live)| (sid.clone(), live.key.clone()))
+        .collect();
+    let mut unloaded = Vec::new();
+    for (sid, key) in candidates {
+        if c.unload_session(&core.store, &sid).unwrap_or(false) {
+            unloaded.push(key);
+        }
+    }
+    let remaining = c
+        .sessions
+        .lock()
+        .map(|s| s.len())
+        .unwrap_or(0);
+    Ok(json!({
+        "unloadedCount": unloaded.len(),
+        "unloadedThreadIds": unloaded,
+        "remainingLoadedCount": remaining,
+        "clientRunning": true,
+    }))
+}
+pub(crate) fn maintain(core: &RouterCore) {
+    if cfg!(test) {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    let at = now();
+    // Periodically unload idle AGY ACP worker sessions (15 min idle) to keep memory bounded.
+    if at - LAST.load(Ordering::Relaxed) < 5 * 60_000 || RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    if RUNNING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        return;
+    }
+    LAST.store(at, Ordering::Relaxed);
+    let core = core.clone();
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    if std::thread::Builder::new()
+        .name("agy-idle-unload".into())
+        .spawn(move || {
+            let _reset = Reset;
+            let _ = unload_idle_sessions(&core, 15 * 60_000);
+        })
+        .is_err()
+    {
+        RUNNING.store(false, Ordering::Release);
+    }
+}
 pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
     for r in rows.iter().filter(|r| r.thread_id.starts_with(PREFIX)) {
         if core.store.watch_failure_breaker_tripped(&r.thread_id) == Ok(true) {

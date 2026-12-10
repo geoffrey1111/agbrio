@@ -250,7 +250,22 @@ fn codex_watch_show(thread_id:String,state:State<'_,RouterState>)->Result<serde_
 #[tauri::command]
 fn codex_watch_pause(thread_id:String,state:State<'_,RouterState>)->Result<(),String>{state.store.pause_codex_watch(&thread_id)}
 #[tauri::command]
-fn codex_watch_remove(kind:String,id:String,removed:bool,state:State<'_,RouterState>)->Result<(),String>{state.store.set_watch_item_removed(&kind,&id,removed)}
+fn codex_watch_remove(kind:String,id:String,removed:bool,state:State<'_,RouterState>)->Result<(),String>{
+    state.store.set_watch_item_removed(&kind,&id,removed)?;
+    if kind=="WATCH"&&removed&&id.starts_with(antigravity::PREFIX){
+        let core=state.inner().clone();
+        let _=std::thread::Builder::new().name("agy-archive-unload".into()).spawn(move||{let _=antigravity::unload_session(&core,&id);});
+    }
+    Ok(())
+}
+#[tauri::command]
+fn codex_watch_archived(state:State<'_,RouterState>)->Result<Vec<serde_json::Value>,String>{state.store.archived_codex_watches()}
+#[tauri::command]
+async fn antigravity_unload_idle(idle_minutes:Option<u64>,state:tauri::State<'_,RouterState>)->Result<serde_json::Value,String>{
+    let core=state.inner().clone();
+    let ms=(idle_minutes.unwrap_or(0) as i64).saturating_mul(60_000);
+    tauri::async_runtime::spawn_blocking(move||antigravity::unload_idle_sessions(&core,ms)).await.map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?
+}
 #[tauri::command]
 fn codex_watch_mark_seen(sequence:i64,state:State<'_,RouterState>)->Result<(),String>{state.store.mark_codex_watch_event_seen(sequence)}
 #[tauri::command]
@@ -1333,7 +1348,7 @@ pub fn run() {
         pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,patrol_status,patrol_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
         claude_code_sessions,claude_code_connections,claude_code_set_connection_days,claude_code_setup,claude_code_connect,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
         codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, read_message_media, inspect_message_file, open_message_directory, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
-        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
+        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, codex_watch_archived, antigravity_unload_idle, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
         codex_delivery_settings, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
         workspace_snapshot,
         workstream_snapshot,
@@ -1401,7 +1416,7 @@ pub fn run() {
         claude_code_sessions,claude_code_connections,claude_code_set_connection_days,claude_code_setup,claude_code_connect,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
         codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, codex_delivery_settings, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
         read_message_media, inspect_message_file, open_message_directory, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
-        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
+        claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, codex_watch_archived, antigravity_unload_idle, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
         workspace_snapshot,
         workstream_snapshot,
         native_window_monitor_evidence,
