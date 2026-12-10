@@ -20,13 +20,13 @@ Group native coding & planning agents into **Management Zones**, bridge **Web AI
 
 ---
 
-## Why Agbrio? (vs. Flat Multi-Agent Shells)
+## How Agbrio Fits In
 
-Unified thread shells make running 2–3 sessions pleasant. Past **5+ daily agents**, flat wrappers still assume **you** are the human router—copying context from web chats, guessing which thread delivered vs. stalled, and worrying that blind retries will corrupt a busy workspace.
+Unified multi-agent shells (such as T3 Code, Conductor, Paradev, and Claude Squad) make running multiple local coding threads much smoother. Once you scale past **5+ daily agents**—or want **Web AI**, **non-code deliverables**, and **strict handoff verification** in the loop—you need an organization layer on top of your existing clients.
 
-**Agbrio turns a pile of flat threads into an auditable AI organization:**
+**Agbrio complements native coding tools as an auditable AI organization bus:**
 
-| Dimension | **Agbrio** | **T3 Code** | **Conductor / Paradev** | **Claude Squad / Paseo** |
+| Dimension | **Agbrio** | **Unified Thread Shells (e.g. T3 Code)** | **Workspace IDEs (Conductor / Paradev)** | **CLI Multiplexers (Claude Squad / Paseo)** |
 | :--- | :--- | :--- | :--- | :--- |
 | **Core Metaphor** | **AI org routing bus + phone supervisor** | Unified chat shell + mobile remote | Parallel workspace IDE | Terminal multiplexer / daemon |
 | **Hierarchy** | **Native Manager / Executor Zones** | Flat threads | Flat workspaces (by branch) | Flat session list |
