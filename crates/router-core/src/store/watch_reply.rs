@@ -115,7 +115,27 @@ impl RouterStore {
         tx.commit().map_err(db_error)})
     }
     pub fn cancel_watch_reply(&self,thread:&str,id:&str)->Result<(),String>{self.with_connection(|c|{if c.execute("UPDATE watch_replies SET status='CANCELLED',removed_at=?3,text='',options_json='{}',updated_at=?3 WHERE id=?2 AND thread_id=?1 AND status='QUEUED'",params![thread,id,now()]).map_err(db_error)?!=1{return Err("REPLY_ALREADY_ATTEMPTED".into());}Ok(())})}
-    pub fn recover_watch_replies(&self)->Result<usize,String>{self.with_connection(|c|c.execute("UPDATE watch_replies SET status=CASE WHEN removed_at IS NULL THEN 'UNKNOWN' ELSE 'ACKNOWLEDGED' END,error_code=CASE WHEN removed_at IS NULL THEN 'HOST_RESTART_ACK_UNKNOWN' ELSE 'OWNER_DISCARDED_UNCONFIRMED_REPLY' END,text=CASE WHEN removed_at IS NULL THEN text ELSE '' END,options_json=CASE WHEN removed_at IS NULL THEN options_json ELSE CASE WHEN json_type(options_json,'$.attachments')='array' AND json_array_length(options_json,'$.attachments')>0 THEN json_object('attachments',json_extract(options_json,'$.attachments')) ELSE '{}' END END,updated_at=?1 WHERE status='SENDING'",[now()]).map_err(db_error))}
+    pub fn recover_watch_replies(&self)->Result<usize,String>{self.with_connection(|c|{
+        let at=now();
+        let n=c.execute("UPDATE watch_replies SET status=CASE WHEN removed_at IS NULL THEN 'UNKNOWN' ELSE 'ACKNOWLEDGED' END,error_code=CASE WHEN removed_at IS NULL THEN 'HOST_RESTART_ACK_UNKNOWN' ELSE 'OWNER_DISCARDED_UNCONFIRMED_REPLY' END,text=CASE WHEN removed_at IS NULL THEN text ELSE '' END,options_json=CASE WHEN removed_at IS NULL THEN options_json ELSE CASE WHEN json_type(options_json,'$.attachments')='array' AND json_array_length(options_json,'$.attachments')>0 THEN json_object('attachments',json_extract(options_json,'$.attachments')) ELSE '{}' END END,updated_at=?1 WHERE status='SENDING'",[at]).map_err(db_error)?;
+        // Settle stale EXECUTING SEND_CHAT actions left behind by a restart or deadlock.
+        let _=c.execute("UPDATE assistant_actions SET status='APPLIED',error_code=NULL,updated_at=?1 WHERE status='EXECUTING' AND operation='SEND_CHAT' AND EXISTS(SELECT 1 FROM watch_replies w WHERE w.id=assistant_actions.id AND w.status IN ('QUEUED','SENT'))",[at]);
+        let _=c.execute("UPDATE assistant_actions SET status='FAILED',error_code='HOST_RESTART_ACK_UNKNOWN',updated_at=?1 WHERE status='EXECUTING' AND operation='SEND_CHAT' AND EXISTS(SELECT 1 FROM watch_replies w WHERE w.id=assistant_actions.id AND w.status='UNKNOWN')",[at]);
+        let _=c.execute("UPDATE assistant_actions SET status='FAILED',error_code='HOST_RESTART_BEFORE_WRITE',updated_at=?1 WHERE status='EXECUTING' AND operation='SEND_CHAT' AND NOT EXISTS(SELECT 1 FROM watch_replies w WHERE w.id=assistant_actions.id)",[at]);
+        Ok(n)
+    })}
+    pub fn acknowledge_restart_unknown_replies(&self)->Result<Vec<(String,String)>,String>{self.with_connection(|c|{
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
+        let mut q=tx.prepare("SELECT thread_id,id FROM watch_replies WHERE status='UNKNOWN' AND error_code='HOST_RESTART_ACK_UNKNOWN' AND removed_at IS NULL ORDER BY created_at").map_err(db_error)?;
+        let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
+        drop(q);
+        let at=now();
+        for (thread_id,id) in &rows{
+            tx.execute("UPDATE watch_replies SET status='ACKNOWLEDGED',error_code='OWNER_CHECKED_DELIVERY_STILL_UNKNOWN',updated_at=?3 WHERE id=?1 AND thread_id=?2 AND status='UNKNOWN' AND error_code='HOST_RESTART_ACK_UNKNOWN'",params![id,thread_id,at]).map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)?;
+        Ok(rows)
+    })}
     /// Only an exact native question-answer envelope settles this special send.
     /// A turn/steer acknowledgement can precede native input consumption by minutes.
     pub fn reconcile_async_answer_replies(&self,thread:&str,generation:i64,cards:&[Value])->Result<usize,String>{self.with_connection(|c|{

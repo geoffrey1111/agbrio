@@ -535,6 +535,7 @@ impl Client {
             .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
             .remove(sid)
             .is_some();
+        drop(_gate);
         if removed {
             let _ = self.rpc.request("session/close", json!({"sessionId": sid}));
         }
@@ -1174,12 +1175,15 @@ pub(crate) fn send_with_turn(
     validate_send_with_turn(core, key, generation, mode, expected_turn_id.as_deref(), &options)?;
     let c = client(core)?;
     let sid = c.ensure(core, key)?;
-    let _cache = crate::attachment_cache::guard()?;
-    let _ = crate::watch_chat::claude_attachment_text(
-        &core.store.codex_chat_context(key)?,
-        &input.text,
-        &options,
-    )?;
+    // Validate attachments before acquiring c.gate to prevent AB-BA deadlock with pump().
+    {
+        let _cache = crate::attachment_cache::guard()?;
+        let _ = crate::watch_chat::claude_attachment_text(
+            &core.store.codex_chat_context(key)?,
+            &input.text,
+            &options,
+        )?;
+    }
     let _gate = c
         .gate
         .lock()
@@ -1246,7 +1250,6 @@ pub(crate) fn send_with_turn(
             }
         };
         drop(_gate);
-        drop(_cache);
         let store = core.store.clone();
         let key_owned = key.to_string();
         let c_clone = c.clone();
@@ -1326,8 +1329,16 @@ pub(crate) fn send_with_turn(
         core.store.prepare_managed_owner_reply(&input)?;
     }
     drop(_gate);
-    drop(_cache);
-    pump(core.store.clone(), c, sid);
+    if input.mode == "QUEUE" {
+        let store_bg = core.store.clone();
+        let c_bg = c.clone();
+        let sid_bg = sid.clone();
+        let _ = std::thread::Builder::new()
+            .name("agy-queue-pump".into())
+            .spawn(move || pump(store_bg, c_bg, sid_bg));
+    } else {
+        pump(core.store.clone(), c, sid);
+    }
     Ok(json!(core.store.watch_reply(&input.id)?))
 }
 pub(crate) fn notice_preflight(core:&RouterCore,key:&str,idle_only:bool)->Result<(router_core::store::codex_watch::CodexWatch,String,Option<String>),String>{
@@ -1471,9 +1482,11 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
         if let Some(session)=c.host_session.upgrade(){let core=RouterCore{store:store.clone(),session:session.clone()};let locked=session.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;crate::patrol::guard(&core,&r,&locked)?;}else{return Err("ANTIGRAVITY_SERVICE_UNAVAILABLE".into());}
         let options = serde_json::from_value::<ReplyOptions>(r.options.clone())
             .map_err(|_| "REPLY_OPTIONS_INVALID")?;
-        let _cache = crate::attachment_cache::guard()?;
         let native_images = c.capabilities.pointer("/promptCapabilities/image") == Some(&json!(true));
-        let (text, prompt_blocks) = crate::watch_chat::acp_attachment_blocks(&w, &r.text, &options, native_images)?;
+        let (text, prompt_blocks) = {
+            let _cache = crate::attachment_cache::guard()?;
+            crate::watch_chat::acp_attachment_blocks(&w, &r.text, &options, native_images)?
+        };
         if let Some(requested_mode) = options.mode.as_deref() {
             let mut meta = store.managed_conversation(&key)?;
             let current_mode = meta

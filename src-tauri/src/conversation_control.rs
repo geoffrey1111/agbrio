@@ -18,6 +18,7 @@ enum Input {
  Continue{thread_id:String,#[serde(default)]generation:Option<i64>},
  CancelQueued{thread_id:String,generation:i64,reply_id:String,expected_hash:String},
  AcknowledgeUnknown{thread_id:String,#[serde(default)]reply_id:Option<String>,confirmed:bool},
+ AcknowledgeRestartUnknowns{confirmed:bool},
  Archive{thread_ids:Vec<String>},
  Unarchive{thread_ids:Vec<String>},
  ListArchived,
@@ -184,6 +185,39 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
     "automaticResend":false
    }))
   },
+  Input::AcknowledgeRestartUnknowns{confirmed}=>{
+   if !confirmed{return Err("REPLY_OWNER_CONFIRMATION_REQUIRED".into())}
+   let rows=core.store.acknowledge_restart_unknown_replies()?;
+   let mut threads=Vec::new();
+   let mut seen=std::collections::HashSet::new();
+   for (tid,_) in &rows{if seen.insert(tid.clone()){threads.push(tid.clone());}}
+   for tid in &threads{
+    if tid.starts_with(crate::antigravity::PREFIX){
+     if let Ok(w)=core.store.codex_chat_context(tid){
+      if w.snapshot.state=="RUNNING"&&!core.session.try_lock().is_ok_and(|s|crate::antigravity::active_in(&s.antigravity,tid)){
+       let mut snap=w.snapshot;
+       snap.state="IDLE".into();
+       let _=core.store.record_codex_watch(tid,w.generation,&snap);
+      }
+     }
+    }
+   }
+   if !threads.is_empty(){
+    let core_bg=core.clone();
+    let _=std::thread::Builder::new().name("agy-restart-unlock-dispatch".into()).spawn(move||{
+     if let Ok(queued)=core_bg.store.queued_watch_replies(){
+      crate::antigravity::dispatch_queue(&core_bg,&queued);
+     }
+    });
+   }
+   Ok(json!({
+    "acknowledgedCount":rows.len(),
+    "acknowledged":rows.iter().map(|(t,id)|json!({"threadId":t,"replyId":id})).collect::<Vec<_>>(),
+    "unlockedThreads":threads,
+    "queuedRepliesPreserved":true,
+    "automaticResend":false
+   }))
+  },
   Input::Archive{thread_ids}=>{
    if thread_ids.is_empty()||thread_ids.len()>128{return Err("ARCHIVE_THREAD_IDS_INVALID".into())}
    let mut archived=Vec::new();
@@ -309,5 +343,21 @@ fn receipt_summary(v:&Value)->Value{
   let idle=command(&c,&Uuid::new_v4().to_string(),json!({"action":"UNLOAD_IDLE_ANTIGRAVITY","idleMinutes":0})).unwrap();
   assert_eq!(idle["unloadedCount"],0);
   assert_eq!(idle["clientRunning"],false);
+ }
+ #[test]fn batch_acknowledge_restart_unknowns_only_unlocks_restart_receipts(){
+  let(_d,c)=fixture();let w=c.store.codex_chat_context("exact").unwrap();
+  let mk=|id:&str,mode:&str,text:&str|router_core::store::watch_reply::WatchReply{id:id.into(),thread_id:"exact".into(),cwd:w.cwd.clone(),generation:w.generation,source_sequence:None,expected_turn_id:None,mode:mode.into(),text:text.into(),options:json!({}),payload_hash:String::new(),status:String::new(),turn_id:None,error_code:None,created_at:0,updated_at:0};
+  let s1=Uuid::new_v4().to_string();
+  let q1=Uuid::new_v4().to_string();
+  c.store.prepare_watch_reply(&mk(&s1,"SEND","interrupted by upgrade")).unwrap();
+  c.store.claim_watch_reply(&s1).unwrap();
+  c.store.prepare_managed_owner_reply(&mk(&q1,"QUEUE","preserved queue")).unwrap();
+  assert_eq!(c.store.recover_watch_replies().unwrap(),1);
+  let res=command(&c,&Uuid::new_v4().to_string(),json!({"action":"ACKNOWLEDGE_RESTART_UNKNOWNS","confirmed":true})).unwrap();
+  assert_eq!(res["acknowledgedCount"],1);
+  assert_eq!(res["unlockedThreads"],json!(["exact"]));
+  assert_eq!(res["automaticResend"],false);
+  assert_eq!(c.store.watch_reply(&s1).unwrap().unwrap().status,"ACKNOWLEDGED");
+  assert_eq!(c.store.watch_reply(&q1).unwrap().unwrap().status,"QUEUED");
  }
 }

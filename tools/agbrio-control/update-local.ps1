@@ -127,7 +127,15 @@ try{
  Assert-Hash $exe $NativeSha256
  if((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version){throw 'Installed version differs'}
  $ready=Start-UpdatedHost -TargetVersion $Version -TargetExecutable $exe
- $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;nextAction='Management compares the exported IDs and restores conversations manually.'}
+ $restartUnlocked=$null
+ try{
+  $installedControl=Join-Path $installRoot 'app-control/control.ps1'
+  if(Test-Path -LiteralPath $installedControl){
+   $unlockLines=& $installedControl -Command AcknowledgeRestartUnknowns -Executable $exe 2>&1
+   if($LASTEXITCODE -eq 0){$restartUnlocked=($unlockLines -join "`n")|ConvertFrom-Json}
+  }
+ }catch{}finally{$global:LASTEXITCODE=0}
+ $result=@{state='INSTALLED_AND_RUNNING';version=$ready.appVersion;pid=$ready.pid;backups=$false;automaticTaskReplay=$false;restartUnknownsUnlocked=$restartUnlocked;nextAction='HOST_RESTART_ACK_UNKNOWN receipts were unlocked without resending; management compares the exported IDs and continues interrupted work manually.'}
  $result+=$before
  $result|ConvertTo-Json -Depth 6
  $global:LASTEXITCODE=0
