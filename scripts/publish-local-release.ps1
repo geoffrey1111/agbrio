@@ -6,9 +6,9 @@ param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+-rc\.\d+$')][string]
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'release-resources.ps1')
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$temporary=Join-Path $repo '.build-tmp';$target='D:/desktop/agbrio/target'
+$temporary=Join-Path $repo '.build-tmp';$target=Join-Path $repo 'target'
 $staging=(Resolve-Path -LiteralPath $StagingDirectory).Path
-if(($repo -ine 'D:\desktop\agbrio') -or $staging -ine (Join-Path $temporary 'signing')){throw 'GENERATED_STAGING_IDENTITY_REQUIRED'}
+if(($repo -notin 'D:\desktop\starling-agents','D:\desktop\agbrio') -or $staging -ine (Join-Path $temporary 'signing')){throw 'GENERATED_STAGING_IDENTITY_REQUIRED'}
 if((Get-Volume -DriveLetter D).SizeRemaining -lt 20000000000){throw 'D_BELOW_20GB_STOP_VERIFICATION'}
 if(-not ('AgbrioReleaseErrorMode' -as [type])){Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class AgbrioReleaseErrorMode { [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode); }'}
 $oldMode=[AgbrioReleaseErrorMode]::SetErrorMode(32771)
@@ -38,7 +38,7 @@ foreach($pair in @(@((Join-Path $repo 'tools/starling-plugin'),(Join-Path $extra
   $count++
  }
 }
-$release='D:/desktop/agbrio/release';New-Item -ItemType Directory -Path $release -Force | Out-Null
+$release=Join-Path $repo 'release';New-Item -ItemType Directory -Path $release -Force | Out-Null
 $indexPath=Join-Path $release 'release-index.json';$entries=@()
 if(Test-Path -LiteralPath $indexPath){$entries=@((Get-Content -LiteralPath $indexPath -Raw|ConvertFrom-Json).releases)}
 $helpers=[ordered]@{}
@@ -63,7 +63,7 @@ foreach($file in Get-ChildItem -LiteralPath $release -File){
 $short='rc'+$Version.Split('-rc.')[1];$page=Join-Path $repo ('docs/releases/'+$short+'.md')
 New-Item -ItemType Directory -Path (Split-Path -Parent $page) -Force | Out-Null
 if(!(Test-Path -LiteralPath $page)){('# '+$short) | Set-Content -LiteralPath $page}
-@('',('Installer SHA256: `'+$entry.installerSha256+'`'),('Source: `'+$entry.sourceHead+'`; native payload: `'+$entry.nativeSha256+'`.'),('Checks: Release/custom-protocol, '+$entry.embeddedFrontendFiles+' embedded JS names, signature/tamper rejection, NSIS native bytes and '+$count+' frontend/plugin resource files passed.'),('Install: `pwsh -NoProfile -File D:/desktop/agbrio/scripts/update-release.ps1 -Version '+$Version+'` (general manager only).')) | Add-Content -LiteralPath $page
+@('',('Installer SHA256: `'+$entry.installerSha256+'`'),('Source: `'+$entry.sourceHead+'`; native payload: `'+$entry.nativeSha256+'`.'),('Checks: Release/custom-protocol, '+$entry.embeddedFrontendFiles+' embedded JS names, signature/tamper rejection, NSIS native bytes and '+$count+' frontend/plugin resource files passed.'),('Install: `pwsh -NoProfile -File '+($repo -replace '\\','/')+'/scripts/update-release.ps1 -Version '+$Version+'` (general manager only).')) | Add-Content -LiteralPath $page
 # Remove only generated package duplicates and this fixed build-temporary root.
 foreach($name in @("Starling_${Version}_x64-setup.exe","Starling_${Version}_x64-setup.exe.sig")){
  $duplicate=Join-Path $target ('release/bundle/nsis/'+$name)

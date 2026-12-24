@@ -14,7 +14,7 @@ fn trusted(path:&Path)->Result<(),String>{
 }
 fn xml(value:&str)->String{value.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")}
 fn content(app:&Path)->Result<String,String>{
-    if !app.is_absolute()||app.file_name().and_then(|s|s.to_str())!=Some("Agbrio.app"){return Err("MACOS_LOGIN_APP_INVALID".into());}
+    if !app.is_absolute()||app.file_name().and_then(|s|s.to_str())!=Some("Starling.app"){return Err("MACOS_LOGIN_APP_INVALID".into());}
     let text=app.to_str().filter(|s|!s.chars().any(char::is_control)).ok_or("MACOS_LOGIN_APP_INVALID")?;
     Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{MARKER}\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><false/></dict></plist>\n",xml(text)))
 }
@@ -52,7 +52,7 @@ pub(crate) fn set(enabled:bool)->Result<(),String>{let(path,text)=location()?;se
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn explicit_configuration_is_idempotent_and_does_not_adopt_foreign_files(){
-        let root=tempfile::tempdir().unwrap();let file=root.path().join("LaunchAgents/login.plist");let text=content(&root.path().join("Agbrio.app")).unwrap();
+        let root=tempfile::tempdir().unwrap();let file=root.path().join("LaunchAgents/login.plist");let text=content(&root.path().join("Starling.app")).unwrap();
         assert!(!read_at(&file,&text).unwrap());assert!(!file.parent().unwrap().exists());
         set_at(&file,&text,true).unwrap();assert!(read_at(&file,&text).unwrap());assert_eq!(fs::metadata(&file).unwrap().permissions().mode()&0o777,0o600);
         set_at(&file,&text,true).unwrap();set_at(&file,&text,false).unwrap();assert!(!file.exists());
@@ -60,7 +60,7 @@ pub(crate) fn set(enabled:bool)->Result<(),String>{let(path,text)=location()?;se
     }
     #[test]fn login_paths_are_escaped_and_symlink_targets_preserved(){
         let root=tempfile::tempdir().unwrap();let target=root.path().join("foreign");fs::write(&target,b"preserve").unwrap();let file=root.path().join("login.plist");std::os::unix::fs::symlink(&target,&file).unwrap();
-        assert_eq!(set_at(&file,&content(&root.path().join("Agbrio.app")).unwrap(),false).unwrap_err(),"MACOS_LOGIN_ITEM_LINK_REJECTED");assert_eq!(fs::read(target).unwrap(),b"preserve");
-        assert!(content(&Path::new("/Applications/A & B").join("Agbrio.app")).unwrap().contains("A &amp; B"));
+        assert_eq!(set_at(&file,&content(&root.path().join("Starling.app")).unwrap(),false).unwrap_err(),"MACOS_LOGIN_ITEM_LINK_REJECTED");assert_eq!(fs::read(target).unwrap(),b"preserve");
+        assert!(content(&Path::new("/Applications/A & B").join("Starling.app")).unwrap().contains("A &amp; B"));
     }
 }

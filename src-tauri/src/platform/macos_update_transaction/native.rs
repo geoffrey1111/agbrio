@@ -11,7 +11,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const APP: &[u8] = b"Agbrio.app\0";
+const APP: &[u8] = b"Starling.app\0";
 const LEASE: &[u8] = b".agbrio-update.lock\0";
 const JOURNAL: &[u8] = b"journal.jsonl\0";
 const ACTIVE: &[u8] = b".agbrio-update.active.json\0";
@@ -441,8 +441,8 @@ mod tests {
         fs::create_dir(&workspace).unwrap();
         fs::set_permissions(&workspace, fs::Permissions::from_mode(0o700)).unwrap();
         for (app, value) in [
-            (parent.join("Agbrio.app"), b"old"),
-            (workspace.join("Agbrio.app"), b"new"),
+            (parent.join("Starling.app"), b"old"),
+            (workspace.join("Starling.app"), b"new"),
         ] {
             fs::create_dir(&app).unwrap();
             fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
@@ -483,11 +483,11 @@ mod tests {
             assert_eq!(apply(&binding, &mut disk, || verify), expected);
             let reverted = expected == Outcome::RolledBack;
             assert_eq!(
-                fs::read(parent.join("Agbrio.app/fixture-identity")).unwrap(),
+                fs::read(parent.join("Starling.app/fixture-identity")).unwrap(),
                 if reverted { b"old" } else { b"new" }
             );
             assert_eq!(
-                fs::read(workspace.join("Agbrio.app/fixture-identity")).unwrap(),
+                fs::read(workspace.join("Starling.app/fixture-identity")).unwrap(),
                 if reverted { b"new" } else { b"old" }
             );
             assert_eq!(
@@ -522,8 +522,8 @@ mod tests {
         let next_workspace = parent.join(format!(".agbrio-update-{next_id}"));
         fs::create_dir(&next_workspace).unwrap();
         fs::set_permissions(&next_workspace, fs::Permissions::from_mode(0o700)).unwrap();
-        fs::create_dir(next_workspace.join("Agbrio.app")).unwrap();
-        fs::write(next_workspace.join("Agbrio.app/fixture-identity"), b"third").unwrap();
+        fs::create_dir(next_workspace.join("Starling.app")).unwrap();
+        fs::write(next_workspace.join("Starling.app/fixture-identity"), b"third").unwrap();
         let (next, mut disk) = NativeDisk::attach(
             &parent,
             next_id,
@@ -537,11 +537,11 @@ mod tests {
             Outcome::NeedsInspection
         );
         assert_eq!(
-            fs::read(parent.join("Agbrio.app/fixture-identity")).unwrap(),
+            fs::read(parent.join("Starling.app/fixture-identity")).unwrap(),
             b"new"
         );
         assert_eq!(
-            fs::read(workspace.join("Agbrio.app/fixture-identity")).unwrap(),
+            fs::read(workspace.join("Starling.app/fixture-identity")).unwrap(),
             b"old"
         );
         drop(disk);
@@ -564,7 +564,7 @@ mod tests {
             b"foreign receipt"
         );
         assert_eq!(
-            fs::read(parent.join("Agbrio.app/fixture-identity")).unwrap(),
+            fs::read(parent.join("Starling.app/fixture-identity")).unwrap(),
             b"old"
         );
         drop(disk);
@@ -577,19 +577,19 @@ mod tests {
             Outcome::RejectedBeforeMutation
         );
         assert_eq!(
-            fs::read(parent.join("Agbrio.app/fixture-identity")).unwrap(),
+            fs::read(parent.join("Starling.app/fixture-identity")).unwrap(),
             b"old"
         );
         drop(disk);
         let (parent, id, workspace) = fixture(&root_path, "link");
         fs::rename(
-            workspace.join("Agbrio.app"),
+            workspace.join("Starling.app"),
             workspace.join("preserved.app"),
         )
         .unwrap();
         symlink(
             workspace.join("preserved.app"),
-            workspace.join("Agbrio.app"),
+            workspace.join("Starling.app"),
         )
         .unwrap();
         assert!(attach(&parent, id).is_err());
@@ -602,16 +602,16 @@ mod tests {
         let (binding, mut disk) = attach(&parent, id).unwrap();
         disk.record(&binding, Phase::Intent).unwrap();
         fs::rename(
-            parent.join("Agbrio.app"),
+            parent.join("Starling.app"),
             parent.join("preserved-current.app"),
         )
         .unwrap();
-        fs::create_dir(parent.join("Agbrio.app")).unwrap();
-        fs::write(parent.join("Agbrio.app/fixture-identity"), b"foreign").unwrap();
+        fs::create_dir(parent.join("Starling.app")).unwrap();
+        fs::write(parent.join("Starling.app/fixture-identity"), b"foreign").unwrap();
         assert_eq!(disk.swap().unwrap_err(), "MAC_UPDATE_LAYOUT_CHANGED");
         assert_eq!(disk.swap().unwrap_err(), "MAC_UPDATE_SWAP_NOT_ADMITTED");
         assert_eq!(
-            fs::read(parent.join("Agbrio.app/fixture-identity")).unwrap(),
+            fs::read(parent.join("Starling.app/fixture-identity")).unwrap(),
             b"foreign"
         );
         assert_eq!(
@@ -619,7 +619,7 @@ mod tests {
             b"old"
         );
         assert_eq!(
-            fs::read(workspace.join("Agbrio.app/fixture-identity")).unwrap(),
+            fs::read(workspace.join("Starling.app/fixture-identity")).unwrap(),
             b"new"
         );
         println!("\nMACOS_UPDATE_TRANSACTION_NATIVE_PASS");

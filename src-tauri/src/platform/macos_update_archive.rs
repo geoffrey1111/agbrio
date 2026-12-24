@@ -13,7 +13,7 @@ use std::{
 pub(crate) mod native;
 #[cfg(test)]
 mod tests;
-const APP: &str = "Agbrio.app";
+const APP: &str = "Starling.app";
 const MAX_ARCHIVE: usize = 600 * 1024 * 1024;
 const MAX_EXPANDED: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_STREAM: u64 = MAX_EXPANDED + 128 * 1024 * 1024;

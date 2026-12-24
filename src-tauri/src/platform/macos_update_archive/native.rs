@@ -450,7 +450,7 @@ mod tests {
         for (k, v) in [
             ("CFBundleIdentifier", "com.geoffrey.aiworkrouter"),
             ("CFBundleExecutable", "ai-work-router"),
-            ("CFBundleName", "Agbrio"),
+            ("CFBundleName", "Starling"),
             ("CFBundlePackageType", "APPL"),
             ("CFBundleVersion", "0.1.1"),
             ("CFBundleShortVersionString", "0.1.1"),
@@ -477,7 +477,7 @@ mod tests {
             );
         }
         verify_codesign(&source).unwrap();
-        let archive = base.join("Agbrio_0.1.1_aarch64.app.tar.gz");
+        let archive = base.join("Starling_0.1.1_aarch64.app.tar.gz");
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()

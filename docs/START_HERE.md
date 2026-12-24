@@ -4,7 +4,7 @@
 
 ## 1. Install
 
-[Download the installer](https://github.com/geoffrey1111/agbrio/releases/latest) for Windows 10/11 x64 and open it. Windows may ask before opening, because the file has no Windows publisher certificate; compare its SHA-256 with the one on the release page.
+[Download the installer](https://github.com/geoffrey1111/starling-agents/releases/latest) for Windows 10/11 x64 and open it. Windows may ask before opening, because the file has no Windows publisher certificate; compare its SHA-256 with the one on the release page.
 
 ## 2. Follow the setup
 
@@ -35,6 +35,6 @@ To be interrupted less, open an area and set its members to notify only for impo
 
 ## If something does not work
 
-Settings → Connections says what each agent needs and gives you a button for it. If that is not enough, see [troubleshooting](FAQ.md) or [report a problem](https://github.com/geoffrey1111/agbrio/issues/new/choose). Never paste passwords, tokens or pairing codes into a report.
+Settings → Connections says what each agent needs and gives you a button for it. If that is not enough, see [troubleshooting](FAQ.md) or [report a problem](https://github.com/geoffrey1111/starling-agents/issues/new/choose). Never paste passwords, tokens or pairing codes into a report.
 
 More: [phone](PHONE_SETUP.md) · [command line](../tools/agbrio-control/README.md) · [Claude Code plugin](../tools/starling-plugin/README.md) · [web assistants](ASSISTANT_CONNECTION_GUIDE.en.md)

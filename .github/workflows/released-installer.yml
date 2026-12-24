@@ -37,7 +37,7 @@ jobs:
           New-Item -ItemType Directory -Path runtime/released -Force | Out-Null
           $name='Starling_'+$env:RELEASE_VERSION+'_x64-setup.exe'
           $path=Join-Path runtime/released $name
-          $url='https://github.com/geoffrey1111/agbrio/releases/download/v'+$env:RELEASE_VERSION+'/'+$name
+          $url='https://github.com/geoffrey1111/starling-agents/releases/download/v'+$env:RELEASE_VERSION+'/'+$name
           # Authenticated same-repository download also validates a draft before
           # updater discovery exposes it to users. Public bytes are read back after promotion.
           gh release download ('v'+$env:RELEASE_VERSION) --repo $env:GITHUB_REPOSITORY --pattern $name --dir runtime/released

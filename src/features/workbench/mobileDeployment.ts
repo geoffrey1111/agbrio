@@ -2,7 +2,7 @@ export type ConnectionMethod="CLOUDFLARE"|"TAILSCALE_FUNNEL"|"TAILSCALE_SERVE"|"
 export function deploymentInstructions(method:ConnectionMethod,origin:string,port:number){
  const setup=method==='TAILSCALE_FUNNEL'?`Use my Tailscale account; configure a background Funnel to http://127.0.0.1:${port} with tailscale funnel --bg http://127.0.0.1:${port}. Obtain its actual HTTPS .ts.net origin.`:method==='TAILSCALE_SERVE'?`Use my Tailscale account; configure tailscale serve --bg http://127.0.0.1:${port}. The phone must join the same tailnet. Obtain its actual HTTPS .ts.net origin.`:method==='CLOUDFLARE'?`Use my own Cloudflare domain/named Tunnel, forwarding HTTPS traffic to http://127.0.0.1:${port}. Preserve the public Host header. Do not replace other tunnel routes.`:`Use my existing HTTPS reverse proxy to http://127.0.0.1:${port}; preserve the public Host header.`;
  return `Configure Starling (Agent Bridge) on this Windows PC for my own phone.
-Repository: https://github.com/geoffrey1111/agbrio
+Repository: https://github.com/geoffrey1111/starling-agents
 Method: ${method}
 HTTPS origin: ${origin.trim()||'discover from my chosen service; do not invent an address'}
 ${setup}

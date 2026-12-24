@@ -8,7 +8,7 @@
 
 Claude Code、Codex、Antigravity、Pi 照常使用。你只跟其中一個說話，它透過 Starling 替其他 Agent 派工、驗收，只把需要你決定的事帶回來。
 
-**[下載 Windows 版](https://github.com/geoffrey1111/agbrio/releases/latest)** &nbsp;·&nbsp; **[在瀏覽器裡試試](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac 測試版](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)
+**[下載 Windows 版](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[在瀏覽器裡試試](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac 測試版](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **繁體中文** · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -23,6 +23,7 @@ Claude Code、Codex、Antigravity、Pi 照常使用。你只跟其中一個說�
 - **你只開一個視窗**：主 Agent 接需求、拆工作、派工、驗收。你不必再於幾個視窗之間複製貼上。
 - **Agent 真的能用它**：介面上能做的事，Agent 用 MCP 或命令列都能做，每次寫入都有回執可查。可能已經送出的訊息，不會自己再送一次。
 - **額度花在做事上**：Starling 自己不呼叫任何模型。你可以設成只在交付、提問、卡住時才喚醒管理對話，不必每做完一輪就叫一次。
+- **你有的 Agent 都能進隊**：Claude Code、Codex、Antigravity、OpenCode、Gemini CLI、Copilot CLI、Qwen Code、Kimi Code 等主流 Agent，不論來自哪家，都在一支隊伍裡接工作。
 - **輕**：以 Rust 和 Tauri 寫成，直接使用 Windows 內建的 WebView，不必再裝一個瀏覽器核心。
 
 ## 有什麼
@@ -37,7 +38,7 @@ Claude Code、Codex、Antigravity、Pi 照常使用。你只跟其中一個說�
 
 ## 開始使用
 
-1. [下載安裝檔](https://github.com/geoffrey1111/agbrio/releases/latest)並開啟。
+1. [下載安裝檔](https://github.com/geoffrey1111/starling-agents/releases/latest)並開啟。
 2. 選你平常用的 Agent，再選一個當主 Agent。
 3. 點連線。缺的會替你裝好，Starling 自己的登入也會自動完成。
 4. 告訴主 Agent 你想要什麼。
@@ -48,18 +49,18 @@ Claude Code、Codex、Antigravity、Pi 照常使用。你只跟其中一個說�
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | 能 | 能 |
 | Pi | 能接子任務 | 不能 |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | 暫時不能 | 能，用 MCP 或命令列 |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | 能 | 能 |
 | 網頁版 Claude、ChatGPT、Gemini | 不能 | 能，填一個 MCP 位址 |
 
-第三列的應用程式依各自官方文件的方式接入，沒有逐一用真實帳號測過。
+第一次派工前，先在那個應用程式裡登入好。
 
 ## 先說清楚
 
 - **這是預覽版**。版本號帶 rc，更新較頻繁。
 - **Windows**（x64）是主要平台。安裝檔有更新簽章，但沒有 Windows 發行者憑證，SmartScreen 可能會先問你一次。可以對照發布頁上的 SHA-256。
-- **Mac** 是 Apple Silicon 測試版，只在 GitHub 上建置和檢查過，沒有在實體 Mac 上驗證，也少一些 Windows 上的功能，見[發布頁](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)。
+- **Mac** 是 Apple Silicon 測試版，只在 GitHub 上建置和檢查過，沒有在實體 Mac 上驗證，也少一些 Windows 上的功能，見[發布頁](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)。
 - **資料留在你的電腦上**。對話仍在原來的應用程式裡。只有你開啟手機連線後，才會經過中繼。[安全說明](SECURITY.md)
-- Starling 以前叫 Agbrio，所以儲存庫名稱和少數資料夾名稱還是舊的。
+- Starling 以前叫 Agbrio，所以少數檔案名稱和資料夾名稱還是舊的。
 
 ## 自己建置
 
@@ -71,6 +72,6 @@ npm run build:node-runtime
 npm run tauri dev
 ```
 
-[開始使用](docs/START_HERE.md) · [手機](docs/PHONE_SETUP.md) · [命令列](tools/agbrio-control/README.md) · [Claude Code 外掛](tools/starling-plugin/README.md) · [回報問題](https://github.com/geoffrey1111/agbrio/issues/new/choose)
+[開始使用](docs/START_HERE.md) · [手機](docs/PHONE_SETUP.md) · [命令列](tools/agbrio-control/README.md) · [Claude Code 外掛](tools/starling-plugin/README.md) · [回報問題](https://github.com/geoffrey1111/starling-agents/issues/new/choose)
 
 [MIT](LICENSE)。第三方說明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。各應用程式的名稱和標誌歸各自擁有者，Starling 與它們沒有隸屬關係。

@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 export function manifest({version,filename,signature,notes='',date=new Date().toISOString()}){
  if(!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(version))throw Error('Valid SemVer is required');
  if(filename!==`Starling_${version}_x64-setup.exe`||!signature.trim()||signature.length>8192)throw Error('Actual versioned installer/signature required');
- return {version,notes,pub_date:date,platforms:{'windows-x86_64':{signature:signature.trim(),url:`https://github.com/geoffrey1111/agbrio/releases/download/v${version}/${filename}`}}};
+ return {version,notes,pub_date:date,platforms:{'windows-x86_64':{signature:signature.trim(),url:`https://github.com/geoffrey1111/starling-agents/releases/download/v${version}/${filename}`}}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const {values}=parseArgs({options:{version:{type:'string'},installer:{type:'string'},signature:{type:'string'},notes:{type:'string'},output:{type:'string'}}});

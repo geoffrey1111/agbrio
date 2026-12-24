@@ -23,8 +23,8 @@ $repoRoot=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 # An absolute existing Cargo target permits reuse without creating another huge
 # target tree. Relative Cargo paths depend on its child cwd, so reject ambiguity.
 if($env:CARGO_TARGET_DIR -and ![IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)){throw 'CARGO_TARGET_DIR must be absolute for signed artifact readback'}
-if($repoRoot -ine 'D:\desktop\agbrio'){throw 'SINGLE_REPOSITORY_REQUIRED'}
-$buildTarget=[IO.Path]::GetFullPath('D:/desktop/agbrio/target')
+if($repoRoot -notin 'D:\desktop\starling-agents','D:\desktop\agbrio'){throw 'SINGLE_REPOSITORY_REQUIRED'}
+$buildTarget=[IO.Path]::GetFullPath((Join-Path $repoRoot 'target'))
 if($env:CARGO_TARGET_DIR -and [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR) -ine $buildTarget){throw 'SINGLE_TARGET_DIRECTORY_REQUIRED'}
 $env:CARGO_TARGET_DIR=$buildTarget
 if((Get-Volume -DriveLetter D).SizeRemaining -lt 20000000000){throw 'D_BELOW_20GB_STOP_SIGNING'}

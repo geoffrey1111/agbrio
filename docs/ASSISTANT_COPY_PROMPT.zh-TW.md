@@ -7,7 +7,7 @@ WorkBuddy 或其他 MCP 助手請使用[對應接入說明](ASSISTANT_CLIENTS.md
 Current 0.1.30 instructions. Copying is not schedule consent. Actual client tool/saved-task verification required; no universal timed-run acceptance claimed. [Daily report accounting and management](DAILY_REPORTS.md). Disable an existing report even when Bridges are removed or MCP is offline; retain the original task ID when destination/time/scope changes.
 
 ```text
-倉庫：https://github.com/geoffrey1111/agbrio。復用部署、配對和授權。沒有本機能力時，給我一段可轉交本機 agent 的指令，不聲稱已操作電腦。
+倉庫：https://github.com/geoffrey1111/starling-agents。復用部署、配對和授權。沒有本機能力時，給我一段可轉交本機 agent 的指令，不聲稱已操作電腦。
 
 雲端路線：真正的瀏覽器 → ChatGPT 插件首頁 → 新增自訂 MCP，OAuth + DCR，scope agbrio:instance，public-client none，不填客戶端密鑰，其餘端點自動發現。復用部署及有效整個應用授權，安裝並在目標 dot 啟用。服務可達、OAuth、真實工具、唯讀驗收分開。0.1.5修正SDK grant_types元資料協商；0.1.6修正多scope請求但不合併授權範圍。缺少HTTP證據的舊通用建立錯誤仍屬未知。
 

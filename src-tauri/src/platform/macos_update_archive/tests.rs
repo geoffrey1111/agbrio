@@ -52,9 +52,9 @@ pub(super) fn fixture() -> Vec<Member> {
         .unwrap();
     let mut rows = vec![
         member(APP, b'd', b""),
-        member("Agbrio.app/Contents", b'd', b""),
-        member("Agbrio.app/Contents/MacOS", b'd', b""),
-        member("Agbrio.app/Contents/Info.plist", b'f', &info),
+        member("Starling.app/Contents", b'd', b""),
+        member("Starling.app/Contents/MacOS", b'd', b""),
+        member("Starling.app/Contents/Info.plist", b'f', &info),
     ];
     for name in ["ai-work-router", "browser-executor-node"] {
         let mut row = member(
@@ -129,7 +129,7 @@ fn real_gzip_tar_has_closed_file_records_and_expected_bundle() {
     assert_eq!(checked.version(), VERSION);
     assert_eq!(checked.archive_sha256(), digest(&bytes));
     assert!(matches!(
-        &checked.records["Agbrio.app/Contents/MacOS/ai-work-router"].kind,
+        &checked.records["Starling.app/Contents/MacOS/ai-work-router"].kind,
         Kind::File { size: 56, .. }
     ));
 }
@@ -145,14 +145,14 @@ fn pinned_signature_gate_rejects_untrusted_bytes_before_parsing() {
 fn traversal_aliases_non_ascii_and_pi_are_rejected() {
     for path in [
         "../outside",
-        "/Agbrio.app/other",
-        "Agbrio.app/../other",
-        "Agbrio.app//other",
-        "Agbrio.app/C:/other",
-        "Agbrio.app/中文",
-        "Agbrio.app/contents/INFO.plist",
-        "Agbrio.app/Contents/Info.plist",
-        "Agbrio.app/Contents/Resources/pi-adapter",
+        "/Starling.app/other",
+        "Starling.app/../other",
+        "Starling.app//other",
+        "Starling.app/C:/other",
+        "Starling.app/中文",
+        "Starling.app/contents/INFO.plist",
+        "Starling.app/Contents/Info.plist",
+        "Starling.app/Contents/Resources/pi-adapter",
     ] {
         let mut rows = fixture();
         rows.push(member(path, b'f', b"bad"));
@@ -162,7 +162,7 @@ fn traversal_aliases_non_ascii_and_pi_are_rejected() {
 #[test]
 fn missing_parent_and_privileged_or_writable_modes_are_rejected() {
     let mut rows = fixture();
-    rows.push(member("Agbrio.app/missing/file", b'f', b"bad"));
+    rows.push(member("Starling.app/missing/file", b'f', b"bad"));
     assert!(unsigned(&archive(&rows)).is_err());
     for mode in [0o4755, 0o2755, 0o1777, 0o777, 0o775, 0o757] {
         let mut rows = fixture();
@@ -177,7 +177,7 @@ fn missing_parent_and_privileged_or_writable_modes_are_rejected() {
 fn hard_links_devices_and_gnu_metadata_are_rejected_without_expansion() {
     for kind in [b'1', b'3', b'4', b'6', b'S', b'L', b'K', b'g'] {
         let mut rows = fixture();
-        rows.push(member("Agbrio.app/special", kind, b""));
+        rows.push(member("Starling.app/special", kind, b""));
         assert!(unsigned(&archive(&rows)).is_err(), "{kind}");
     }
 }
@@ -185,20 +185,20 @@ fn hard_links_devices_and_gnu_metadata_are_rejected_without_expansion() {
 fn relative_framework_links_resolve_intermediate_aliases() {
     let mut rows = fixture();
     for path in [
-        "Agbrio.app/Contents/Frameworks",
-        "Agbrio.app/Contents/Frameworks/F.framework",
-        "Agbrio.app/Contents/Frameworks/F.framework/Versions",
-        "Agbrio.app/Contents/Frameworks/F.framework/Versions/A",
-        "Agbrio.app/Contents/Frameworks/F.framework/Versions/A/Resources",
+        "Starling.app/Contents/Frameworks",
+        "Starling.app/Contents/Frameworks/F.framework",
+        "Starling.app/Contents/Frameworks/F.framework/Versions",
+        "Starling.app/Contents/Frameworks/F.framework/Versions/A",
+        "Starling.app/Contents/Frameworks/F.framework/Versions/A/Resources",
     ] {
         rows.push(member(path, b'd', b""));
     }
     rows.push(link(
-        "Agbrio.app/Contents/Frameworks/F.framework/Versions/Current",
+        "Starling.app/Contents/Frameworks/F.framework/Versions/Current",
         "A",
     ));
     rows.push(link(
-        "Agbrio.app/Contents/Frameworks/F.framework/Resources",
+        "Starling.app/Contents/Frameworks/F.framework/Resources",
         "Versions/Current/Resources",
     ));
     assert!(unsigned(&archive(&rows)).is_ok());
@@ -206,14 +206,14 @@ fn relative_framework_links_resolve_intermediate_aliases() {
 #[test]
 fn escaping_dangling_cyclic_and_parent_links_fail() {
     for extra in [
-        vec![link("Agbrio.app/link", "../../outside")],
-        vec![link("Agbrio.app/link", "missing")],
-        vec![link("Agbrio.app/a", "b"), link("Agbrio.app/b", "a")],
+        vec![link("Starling.app/link", "../../outside")],
+        vec![link("Starling.app/link", "missing")],
+        vec![link("Starling.app/a", "b"), link("Starling.app/b", "a")],
         vec![
-            link("Agbrio.app/alias", "Contents"),
-            member("Agbrio.app/alias/data", b'f', b"bad"),
+            link("Starling.app/alias", "Contents"),
+            member("Starling.app/alias/data", b'f', b"bad"),
         ],
-        vec![link("Agbrio.app/link", "目标")],
+        vec![link("Starling.app/link", "目标")],
     ] {
         let mut rows = fixture();
         rows.extend(extra);
@@ -223,7 +223,7 @@ fn escaping_dangling_cyclic_and_parent_links_fail() {
 #[test]
 fn bounded_pax_paths_are_applied_and_other_overrides_fail() {
     let mut rows = fixture();
-    let long = format!("Agbrio.app/{}", "a".repeat(150));
+    let long = format!("Starling.app/{}", "a".repeat(150));
     rows.push(member("pax", b'x', &pax_record("path", &long)));
     rows.push(member("placeholder", b'f', b"safe"));
     assert!(unsigned(&archive(&rows))
@@ -242,7 +242,7 @@ fn bounded_pax_paths_are_applied_and_other_overrides_fail() {
         assert!(unsigned(&archive(&rows)).is_err());
     }
     let mut rows = fixture();
-    rows.push(member("pax", b'x', &pax_record("path", "Agbrio.app/last")));
+    rows.push(member("pax", b'x', &pax_record("path", "Starling.app/last")));
     assert!(unsigned(&archive(&rows)).is_err());
 }
 #[test]
@@ -276,7 +276,7 @@ fn truncation_crc_and_trailing_gzip_members_are_rejected() {
 }
 #[test]
 fn size_and_stream_overflow_are_bounded_before_large_allocation() {
-    let mut h = header(&member("Agbrio.app/large", b'f', b""));
+    let mut h = header(&member("Starling.app/large", b'f', b""));
     h.set_size(MAX_EXPANDED + 1);
     h.set_cksum();
     let mut raw = h.as_bytes().to_vec();
@@ -307,7 +307,7 @@ fn actual_signed_mac_archive_is_inspected() {
         std::env::var("AGBRIO_MAC_EXPECTED_VERSION").expect("explicit signed archive version");
     assert_eq!(
         path.file_name().unwrap().to_str().unwrap(),
-        format!("Agbrio_{version}_aarch64.app.tar.gz")
+        format!("Starling_{version}_aarch64.app.tar.gz")
     );
     assert_eq!(digest(&bytes), expected);
     let checked = inspect_signed(&bytes, &signature, &version).unwrap();

@@ -1,4 +1,4 @@
-请在我的电脑上继续开发 Starling（原名 Agbrio），先接通我的 WorkBuddy，并让连接入口对其他 MCP 助手通用。仓库：https://github.com/geoffrey1111/agbrio，维护 main；不要将另一位用户的私人开发目录、数据库或凭据搬过来。
+请在我的电脑上继续开发 Starling（原名 Agbrio），先接通我的 WorkBuddy，并让连接入口对其他 MCP 助手通用。仓库：https://github.com/geoffrey1111/starling-agents，维护 main；不要将另一位用户的私人开发目录、数据库或凭据搬过来。
 
 这是实现和诊断请求，不要只告诉我“无法托管”。你可以完成本机可逆的代码修改和工程检查；登录、OAuth 同意及真正无法代办的动作才交给我。未经明确指示，不提交/推送、不公开发行，不启动真实业务转发或创建后台任务。
 

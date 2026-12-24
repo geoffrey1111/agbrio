@@ -6,7 +6,7 @@
 
 ### Which version should I download? What if 0.1.34 cannot connect?
 
-Use [the latest recommended release](https://github.com/geoffrey1111/agbrio/releases/latest). 0.1.34 is historical. A recommended release has bounded validation, without claiming every scenario is accepted. Distinguish Codex connection, phone and assistant failures, retaining the exact error. An upgrade cannot be promised to fix all network/account issues. Use official assets and [setup](SETUP.md), not repeated reinstall/data deletion.
+Use [the latest recommended release](https://github.com/geoffrey1111/starling-agents/releases/latest). 0.1.34 is historical. A recommended release has bounded validation, without claiming every scenario is accepted. Distinguish Codex connection, phone and assistant failures, retaining the exact error. An upgrade cannot be promised to fix all network/account issues. Use official assets and [setup](SETUP.md), not repeated reinstall/data deletion.
 
 ### Must I buy a code or new account? Does Starling reset quotas?
 
@@ -90,4 +90,4 @@ Saved configuration, reload, real session registration and manual-input readines
 
 ### What belongs in a useful bug report?
 
-Agbrio/Codex/Windows versions, connection type/entry, failing step, exact error/time and active tasks. Redact private chats, username paths, full callback URLs, codes, cookies, tokens and keys. [Issue template](https://github.com/geoffrey1111/agbrio/issues/new?template=bug_report.yml).
+Agbrio/Codex/Windows versions, connection type/entry, failing step, exact error/time and active tasks. Redact private chats, username paths, full callback URLs, codes, cookies, tokens and keys. [Issue template](https://github.com/geoffrey1111/starling-agents/issues/new?template=bug_report.yml).

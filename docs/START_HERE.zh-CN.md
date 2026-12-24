@@ -4,7 +4,7 @@
 
 ## 1. 安装
 
-[下载安装包](https://github.com/geoffrey1111/agbrio/releases/latest)（Windows 10/11 x64）并打开。安装包没有 Windows 发布者证书，系统可能会先问一次；可以对照发布页上的 SHA-256。
+[下载安装包](https://github.com/geoffrey1111/starling-agents/releases/latest)（Windows 10/11 x64）并打开。安装包没有 Windows 发布者证书，系统可能会先问一次；可以对照发布页上的 SHA-256。
 
 ## 2. 跟着引导走
 
@@ -35,6 +35,6 @@
 
 ## 不能用的时候
 
-设置 → 连接会写明每个 Agent 缺什么，并给一个按钮。还不行就看[常见问题](FAQ.zh-CN.md)，或[反馈问题](https://github.com/geoffrey1111/agbrio/issues/new/choose)。反馈里不要贴密码、令牌或配对码。
+设置 → 连接会写明每个 Agent 缺什么，并给一个按钮。还不行就看[常见问题](FAQ.zh-CN.md)，或[反馈问题](https://github.com/geoffrey1111/starling-agents/issues/new/choose)。反馈里不要贴密码、令牌或配对码。
 
 更多：[手机](PHONE_SETUP.md) · [命令行](../tools/agbrio-control/README.md) · [Claude Code 插件](../tools/starling-plugin/README.md) · [网页助手](ASSISTANT_CONNECTION_GUIDE.zh-CN.md)

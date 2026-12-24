@@ -26,10 +26,10 @@ Observation credentials and MCP authorization are separate. Never paste tokens, 
 
 Use the Starling marketplace in your supported Claude Code plugin interface:
 
-`/plugin install starling-agents --marketplace geoffrey1111/agbrio`
+`/plugin install starling-agents --marketplace geoffrey1111/starling-agents`
 
 Already installed? Update the plugin in that interface. Existing sessions use the supported reload flow when idle; do not stop a task or force a cache-invalidating reload. Installing the command is separate from authenticating MCP and verifying a real send/reply.
 
-[Starling setup](https://github.com/geoffrey1111/agbrio/blob/main/docs/START_HERE.md) · [Claude integration boundaries](https://github.com/geoffrey1111/agbrio/blob/main/docs/CLAUDE_CODE.md)
+[Starling setup](https://github.com/geoffrey1111/starling-agents/blob/main/docs/START_HERE.md) · [Claude integration boundaries](https://github.com/geoffrey1111/starling-agents/blob/main/docs/CLAUDE_CODE.md)
 
 Up to 128 waits can run at once. Settled history no longer blocks new waits; exact-turn receipts are preserved to prevent duplicate notices. Update the installed plugin and reload only while the session is idle.

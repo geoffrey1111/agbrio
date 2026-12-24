@@ -8,7 +8,7 @@
 
 Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one of them; it hands work to the others through Starling, checks the results, and brings you only what needs you.
 
-**[Download for Windows](https://github.com/geoffrey1111/agbrio/releases/latest)** &nbsp;·&nbsp; **[Try it in the browser](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac beta](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)
+**[Download for Windows](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[Try it in the browser](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac beta](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 **English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -23,6 +23,7 @@ Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one o
 - **You open one app**: Your main agent takes the request, splits it up, hands it out and checks the work. You stop copying messages between windows.
 - **Agents can really use it**: Everything you can do on screen, an agent can do through MCP or the command line, and every write returns a receipt it can check. A message that may already have been sent is never sent again by itself.
 - **Your quota goes into the work**: Starling never calls a model itself. You can set a manager to be woken only for a delivery, a question or a blocker, instead of every turn an executor finishes.
+- **Bring the agents you already have**: Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code and more work in one team, whoever makes them.
 - **Light**: Rust and Tauri, using the WebView already in Windows instead of shipping a browser.
 
 ## What you get
@@ -37,7 +38,7 @@ Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one o
 
 ## Start
 
-1. [Download the installer](https://github.com/geoffrey1111/agbrio/releases/latest) and open it.
+1. [Download the installer](https://github.com/geoffrey1111/starling-agents/releases/latest) and open it.
 2. Pick the agents you use and the one you want to talk to.
 3. Press connect. Starling installs what is missing and signs in to itself.
 4. Tell your main agent what you want.
@@ -48,18 +49,18 @@ Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one o
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | Yes | Yes |
 | Pi | Subtasks | No |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | Not yet | Yes, through MCP or CLI |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | Yes | Yes |
 | Claude, ChatGPT and Gemini on the web | No | Yes, through an MCP address |
 
-The apps in the third row are set up the way each one documents. Not every one has been tested on a real account.
+Sign in once inside an app before you hand it work.
 
 ## Good to know
 
 - **This is a preview.** Versions are release candidates, and updates come often.
 - **Windows** (x64) is the main platform. The installer carries an update signature, but not a Windows publisher certificate, so SmartScreen may ask before opening it. Compare the SHA-256 on the release page.
-- **Mac** is an Apple Silicon beta built and checked on GitHub, not on a physical Mac. It leaves out some Windows features; see its [release page](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288).
+- **Mac** is an Apple Silicon beta built and checked on GitHub, not on a physical Mac. It leaves out some Windows features; see its [release page](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289).
 - **Your data stays on your computer.** Conversations stay in the original apps. The phone connection goes through a relay only when you turn it on. [Security](SECURITY.md)
-- Starling used to be called Agbrio, so the repository and a few folder names still say so.
+- Starling used to be called Agbrio, so a few file and folder names still say so.
 
 ## Build it yourself
 
@@ -71,6 +72,6 @@ npm run build:node-runtime
 npm run tauri dev
 ```
 
-[Getting started](docs/START_HERE.md) · [Phone](docs/PHONE_SETUP.md) · [Command line](tools/agbrio-control/README.md) · [Claude Code plugin](tools/starling-plugin/README.md) · [Report a problem](https://github.com/geoffrey1111/agbrio/issues/new/choose)
+[Getting started](docs/START_HERE.md) · [Phone](docs/PHONE_SETUP.md) · [Command line](tools/agbrio-control/README.md) · [Claude Code plugin](tools/starling-plugin/README.md) · [Report a problem](https://github.com/geoffrey1111/starling-agents/issues/new/choose)
 
 [MIT](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). App names and marks belong to their owners; Starling is not affiliated with them.

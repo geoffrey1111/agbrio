@@ -8,7 +8,7 @@
 
 Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상대는 하나면 됩니다. 그 에이전트가 Starling을 통해 다른 에이전트에게 일을 맡기고, 결과를 확인하고, 당신이 정해야 할 것만 가져옵니다.
 
-**[Windows용 다운로드](https://github.com/geoffrey1111/agbrio/releases/latest)** &nbsp;·&nbsp; **[브라우저에서 써 보기](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac 베타](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)
+**[Windows용 다운로드](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[브라우저에서 써 보기](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac 베타](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어**
 
@@ -23,6 +23,7 @@ Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상
 - **앱은 하나만 엽니다**: 메인 에이전트가 요청을 받아 나누고, 맡기고, 확인합니다. 여러 창 사이에서 복사하고 붙여넣을 필요가 없습니다.
 - **에이전트가 정말로 쓸 수 있습니다**: 화면에서 할 수 있는 일은 MCP나 명령줄로도 할 수 있고, 쓰기마다 확인할 수 있는 기록이 돌아옵니다. 이미 보냈을지 모르는 메시지를 스스로 다시 보내지 않습니다.
 - **사용량은 일하는 데 씁니다**: Starling은 직접 모델을 호출하지 않습니다. 작업 한 차례가 끝날 때마다가 아니라 결과물, 질문, 막힘이 있을 때만 관리자를 깨우도록 설정할 수 있습니다.
+- **이미 쓰는 에이전트가 모두 한 팀으로**: Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code 등 어느 회사의 것이든 한 팀에서 일을 받습니다.
 - **가볍습니다**: Rust와 Tauri로 만들었고, 브라우저를 함께 넣는 대신 Windows에 있는 WebView를 씁니다.
 
 ## 무엇이 있나요
@@ -37,7 +38,7 @@ Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상
 
 ## 시작하기
 
-1. [설치 파일을 다운로드](https://github.com/geoffrey1111/agbrio/releases/latest)해 엽니다.
+1. [설치 파일을 다운로드](https://github.com/geoffrey1111/starling-agents/releases/latest)해 엽니다.
 2. 평소 쓰는 에이전트와 말을 걸 하나를 고릅니다.
 3. 연결을 누릅니다. 없는 것은 설치하고 Starling 로그인도 자동으로 마칩니다.
 4. 메인 에이전트에게 원하는 것을 말합니다.
@@ -48,18 +49,18 @@ Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | 예 | 예 |
 | Pi | 하위 작업만 | 아니요 |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | 아직 | 예, MCP 또는 CLI |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | 예 | 예 |
 | 웹의 Claude, ChatGPT, Gemini | 아니요 | 예, MCP 주소 입력 |
 
-세 번째 줄의 앱은 각 공식 문서의 방식대로 설정합니다. 모두 실제 계정으로 시험하지는 않았습니다.
+일을 맡기기 전에 해당 앱에서 한 번 로그인하세요.
 
 ## 알아 두세요
 
 - **미리보기 버전입니다.** 버전은 릴리스 후보이고 자주 업데이트됩니다.
 - **Windows**(x64)가 주 플랫폼입니다. 설치 파일에는 업데이트 서명이 있지만 Windows 게시자 인증서는 없어서 SmartScreen이 먼저 물을 수 있습니다. 릴리스 페이지의 SHA-256과 비교하세요.
-- **Mac**은 Apple 실리콘용 베타입니다. GitHub에서 빌드하고 확인했을 뿐 실제 Mac에서는 검증하지 않았고, Windows의 일부 기능이 없습니다. [릴리스 페이지](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)를 보세요.
+- **Mac**은 Apple 실리콘용 베타입니다. GitHub에서 빌드하고 확인했을 뿐 실제 Mac에서는 검증하지 않았고, Windows의 일부 기능이 없습니다. [릴리스 페이지](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)를 보세요.
 - **데이터는 당신의 컴퓨터에 남습니다.** 대화는 원래 앱 안에 있습니다. 휴대폰 연결을 켰을 때만 중계 서버를 거칩니다. [보안](SECURITY.md)
-- Starling의 이전 이름은 Agbrio입니다. 저장소 이름과 일부 폴더 이름은 그대로입니다.
+- Starling의 이전 이름은 Agbrio입니다. 일부 파일과 폴더 이름은 그대로입니다.
 
 ## 직접 빌드하기
 
@@ -71,6 +72,6 @@ npm run build:node-runtime
 npm run tauri dev
 ```
 
-[시작 안내](docs/START_HERE.md) · [휴대폰](docs/PHONE_SETUP.md) · [명령줄](tools/agbrio-control/README.md) · [Claude Code 플러그인](tools/starling-plugin/README.md) · [문제 신고](https://github.com/geoffrey1111/agbrio/issues/new/choose)
+[시작 안내](docs/START_HERE.md) · [휴대폰](docs/PHONE_SETUP.md) · [명령줄](tools/agbrio-control/README.md) · [Claude Code 플러그인](tools/starling-plugin/README.md) · [문제 신고](https://github.com/geoffrey1111/starling-agents/issues/new/choose)
 
 [MIT](LICENSE). 타사 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다. 앱 이름과 마크는 각 소유자의 것이며 Starling은 이들과 제휴 관계가 아닙니다.

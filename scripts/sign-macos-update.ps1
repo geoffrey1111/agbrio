@@ -38,8 +38,8 @@ $head=(& git -C $repoRoot rev-parse HEAD).Trim()
 if($LASTEXITCODE -ne 0 -or $head -cne $SourceSha){throw 'Local reviewed source SHA mismatch'}
 & git -C $repoRoot diff --quiet HEAD -- src-tauri/tauri.conf.json src-tauri/src/desktop_update.rs scripts/sign-macos-update.ps1 scripts/macos-update-package.py scripts/create-macos-update-manifest.mjs package-lock.json src-tauri/Cargo.lock
 if($LASTEXITCODE -ne 0){throw 'Signing/verification inputs must match the reviewed source commit'}
-$run=Read-GhJson "repos/geoffrey1111/agbrio/actions/runs/$RunId"
-$artifact=Read-GhJson "repos/geoffrey1111/agbrio/actions/artifacts/$ArtifactId"
+$run=Read-GhJson "repos/geoffrey1111/starling-agents/actions/runs/$RunId"
+$artifact=Read-GhJson "repos/geoffrey1111/starling-agents/actions/artifacts/$ArtifactId"
 if($run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.head_sha -cne $SourceSha -or $run.head_branch -cne $SourceRef -or $run.path -ne '.github/workflows/macos-package.yml' -or $run.event -ne 'workflow_dispatch'){throw 'Exact successful Mac package run required'}
 if($artifact.expired -or $artifact.workflow_run.id -ne $RunId -or $artifact.name -ne 'agbrio-macos-aarch64-update-unsigned' -or $artifact.digest -notmatch '^sha256:([a-f0-9]{64})$'){throw 'Artifact provenance mismatch'}
 $zipDigest=$Matches[1]

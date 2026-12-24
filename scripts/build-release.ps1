@@ -6,11 +6,11 @@ param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+-rc\.\d+$')][string]
  [switch]$BuildOnly)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-if($repo -ine 'D:\desktop\agbrio' -or (& git -C $repo branch --show-current).Trim() -cne 'dev'){throw 'SINGLE_REPOSITORY_DEV_REQUIRED'}
+if($repo -notin 'D:\desktop\starling-agents','D:\desktop\agbrio' -or (& git -C $repo branch --show-current).Trim() -cne 'dev'){throw 'SINGLE_REPOSITORY_DEV_REQUIRED'}
 if(@(& git -C $repo status --porcelain).Count){throw 'COMMIT_AND_REVIEW_SOURCE_BEFORE_BUILD'}
 $sourceHead=(& git -C $repo rev-parse HEAD).Trim()
 if((Get-Volume -DriveLetter D).SizeRemaining -lt 20000000000){throw 'D_BELOW_20GB_STOP_BUILD'}
-$target='D:/desktop/agbrio/target';$temporary=Join-Path $repo '.build-tmp'
+$target=Join-Path $repo 'target';$temporary=Join-Path $repo '.build-tmp'
 New-Item -ItemType Directory -Path $target,$temporary,(Join-Path $temporary 'temp') -Force | Out-Null
 $env:CARGO_TARGET_DIR=$target;$env:TEMP=Join-Path $temporary 'temp';$env:TMP=$env:TEMP
 $env:CARGO_NET_OFFLINE='true';$env:VITE_AGBRIO_APP_VERSION=$Version

@@ -73,7 +73,7 @@ export async function main(argv){
  if(!['Status','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices'].includes(command))throw Error('APP_CONTROL_COMMAND_UNSUPPORTED');
  const app=realpathSync(options['--app']||resolve(dirname(fileURLToPath(import.meta.url)),'../../..'));
  const binary=resolve(app,'Contents/MacOS/ai-work-router');
- if(!app.endsWith('/Agbrio.app')||lstatSync(binary).isSymbolicLink()||!lstatSync(binary).isFile())throw Error('APP_CONTROL_EXECUTABLE_INVALID');
+ if(!app.endsWith('/Starling.app')||lstatSync(binary).isSymbolicLink()||!lstatSync(binary).isFile())throw Error('APP_CONTROL_EXECUTABLE_INVALID');
  const executable=realpathSync(binary);
  const requestId=options['--request-id']||randomUUID(),expectedInstance=options['--expected-instance']||null;
  if(command==='Start')return start(app,executable);

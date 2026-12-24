@@ -80,7 +80,7 @@ mod tests {
         let (windows,_)=read_from(Target::Windows,root).unwrap();
         assert!(mac["bundle"]["resources"].get("../tools/pi-adapter").is_none());
         assert_eq!(windows["bundle"]["resources"]["../tools/pi-adapter"],"pi-adapter");
-        for key in ["resources/browser-executor-lite","../tools/claude-code-plugin","../tools/agbrio-control"] {
+        for key in ["resources/browser-executor-lite","../tools/starling-plugin","../tools/agbrio-control"] {
             assert_eq!(mac["bundle"]["resources"][key],windows["bundle"]["resources"][key]);
         }
         let _:tauri::utils::config::Config=serde_json::from_value(mac).unwrap();

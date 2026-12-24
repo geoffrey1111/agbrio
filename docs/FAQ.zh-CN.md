@@ -6,7 +6,7 @@
 
 ### 1. 第一次应该下载哪个版本？
 
-统一使用 [最新推荐版本](https://github.com/geoffrey1111/agbrio/releases/latest)，0.1.34 只作历史版本。latest 推荐不等于全部场景都已验收。不要从聊天附件、第三方重打包或含私人数据的工作目录安装。
+统一使用 [最新推荐版本](https://github.com/geoffrey1111/starling-agents/releases/latest)，0.1.34 只作历史版本。latest 推荐不等于全部场景都已验收。不要从聊天附件、第三方重打包或含私人数据的工作目录安装。
 
 ### 2. 我用 0.1.34 一直连接不了，怎么办？
 
@@ -98,4 +98,4 @@ Goal 是持续目标，turn 是一次执行，待审批/问题又是另一层。
 
 ### 26. 提交问题最少需要什么？
 
-Starling 与 Codex 版本、Windows 版本、是 Codex/手机/助手哪条连接、使用哪个入口、失败的那一步、原始错误文字和时间、是否有活动任务。不要公开私有对话、用户名路径、二维码、callback 完整 URL、cookie、token 或密钥。[提交问题](https://github.com/geoffrey1111/agbrio/issues/new?template=bug_report.yml)。
+Starling 与 Codex 版本、Windows 版本、是 Codex/手机/助手哪条连接、使用哪个入口、失败的那一步、原始错误文字和时间、是否有活动任务。不要公开私有对话、用户名路径、二维码、callback 完整 URL、cookie、token 或密钥。[提交问题](https://github.com/geoffrey1111/starling-agents/issues/new?template=bug_report.yml)。

@@ -14,7 +14,7 @@ import unicodedata
 import zipfile
 from pathlib import Path, PurePosixPath
 
-REPO = "geoffrey1111/agbrio"
+REPO = "geoffrey1111/starling-agents"
 APP = "Starling.app"
 IDENTIFIER = "com.geoffrey.aiworkrouter"
 MAX_ARCHIVE = 600 * 1024 * 1024

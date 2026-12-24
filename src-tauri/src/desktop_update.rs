@@ -4,7 +4,7 @@ use serde::{Deserialize,Serialize};
 use std::{sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
 use tauri::{AppHandle,Emitter,Manager,State};
 use tauri_plugin_updater::{Update,UpdaterExt};
-const REPO:&str="geoffrey1111/agbrio";
+const REPO:&str="geoffrey1111/starling-agents";
 const UPDATE_EVENT:&str="agbrio-update-progress";
 const MAX_PACKAGE:u64=600*1024*1024;
 // Registry/product-name migrations must never redirect an in-app update to a
@@ -33,7 +33,7 @@ fn release_asset_url(tag:&str,url:&url::Url)->bool{
 fn choose_release(rows:&[Release])->Option<&Release>{rows.iter().filter(|r|release_version(r).is_some()).max_by_key(|r|release_version(r).unwrap())}
 // GitHub's anonymous API quota is shared by an egress IP. Its exhaustion
 // must not disable the publisher's independent, fixed latest-manifest endpoint.
-const LATEST_MANIFEST:&str="https://github.com/geoffrey1111/agbrio/releases/latest/download/latest.json";
+const LATEST_MANIFEST:&str="https://github.com/geoffrey1111/starling-agents/releases/latest/download/latest.json";
 const MAX_MANIFEST:usize=1024*1024;
 struct PublishedManifest{version:semver::Version,url:url::Url,notes:Option<String>}
 enum Discovery{Index(Vec<Release>),Manifest(PublishedManifest)}
@@ -322,11 +322,11 @@ pub(crate) fn desktop_update_open_release(state:State<'_,UpdateState>)->Result<(
   assert!(codex_page_busy(&[serde_json::json!({"status":{"type":"futureUnknown"}})]).is_err());
  }
 
- fn manifest_fixture()->serde_json::Value{serde_json::json!({"version":"0.1.35-rc.54","notes":"update","platforms":{"windows-x86_64":{"signature":"fixture-signature","url":"https://github.com/geoffrey1111/agbrio/releases/download/v0.1.35-rc.54/Starling_0.1.35-rc.54_x64-setup.exe"}}})}
+ fn manifest_fixture()->serde_json::Value{serde_json::json!({"version":"0.1.35-rc.54","notes":"update","platforms":{"windows-x86_64":{"signature":"fixture-signature","url":"https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.35-rc.54/Starling_0.1.35-rc.54_x64-setup.exe"}}})}
  #[test]fn independent_manifest_retains_exact_repository_version_filename_and_size_fences(){
   let v=manifest_fixture();assert_eq!(manifest_metadata(&serde_json::to_vec(&v).unwrap()).unwrap().version.to_string(),"0.1.35-rc.54");
-  let mut earlier=v.clone();earlier["platforms"]["windows-x86_64"]["url"]="https://github.com/geoffrey1111/agbrio/releases/download/v0.1.35-rc.54/Agbrio_0.1.35-rc.54_x64-setup.exe".into();assert!(manifest_metadata(&serde_json::to_vec(&earlier).unwrap()).is_ok());
-  for bad in ["https://example.test/a.exe","https://github.com/other/repo/releases/download/v0.1.35-rc.54/a.exe","https://github.com/geoffrey1111/agbrio/releases/download/v0.1.35-rc.53/Starling_0.1.35-rc.54_x64-setup.exe","https://github.com/geoffrey1111/agbrio/releases/download/v0.1.35-rc.54/other.exe"]{let mut wrong=v.clone();wrong["platforms"]["windows-x86_64"]["url"]=bad.into();assert!(manifest_metadata(&serde_json::to_vec(&wrong).unwrap()).is_err())}
+  let mut earlier=v.clone();earlier["platforms"]["windows-x86_64"]["url"]="https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.35-rc.54/Agbrio_0.1.35-rc.54_x64-setup.exe".into();assert!(manifest_metadata(&serde_json::to_vec(&earlier).unwrap()).is_ok());
+  for bad in ["https://example.test/a.exe","https://github.com/other/repo/releases/download/v0.1.35-rc.54/a.exe","https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.35-rc.53/Starling_0.1.35-rc.54_x64-setup.exe","https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.35-rc.54/other.exe"]{let mut wrong=v.clone();wrong["platforms"]["windows-x86_64"]["url"]=bad.into();assert!(manifest_metadata(&serde_json::to_vec(&wrong).unwrap()).is_err())}
   let mut no_signature=v;no_signature["platforms"]["windows-x86_64"]["signature"]=" ".into();assert!(manifest_metadata(&serde_json::to_vec(&no_signature).unwrap()).is_err());assert!(manifest_metadata(&vec![b' ';MAX_MANIFEST+1]).is_err());
   for n in [None,Some(0),Some(MAX_PACKAGE+1)]{assert!(package_size(n).is_err())}assert_eq!(package_size(Some(MAX_PACKAGE)).unwrap(),MAX_PACKAGE);
  }
@@ -358,7 +358,7 @@ pub(crate) fn desktop_update_open_release(state:State<'_,UpdateState>)->Result<(
  }
  fn release(tag:&str,draft:bool)->Release{Release{tag_name:tag.into(),draft,body:None,assets:vec![]}}
  #[test]fn version_selection_ignores_drafts_and_preserves_prerelease_order(){let rows=vec![release("v0.1.0-preview.16",false),release("v0.1.1",false),release("v9.0.0",true),release("invalid",false)];assert_eq!(choose_release(&rows).unwrap().tag_name,"v0.1.1");}
- #[test]fn only_the_pinned_release_can_supply_an_installer(){for u in ["http://github.com/geoffrey1111/agbrio/releases/download/v0.1.1/a.exe","https://example.test/a.exe","https://github.com/other/repo/releases/download/v0.1.1/a.exe","https://github.com/geoffrey1111/agbrio/releases/download/v0.1.0/a.exe","https://github.com/geoffrey1111/agbrio/releases/download/v0.1.1/a.exe?x=1"]{assert!(!release_asset_url("v0.1.1",&url::Url::parse(u).unwrap()));}assert!(release_asset_url("v0.1.1",&url::Url::parse("https://github.com/geoffrey1111/agbrio/releases/download/v0.1.1/Agbrio.exe").unwrap()));}
+ #[test]fn only_the_pinned_release_can_supply_an_installer(){for u in ["http://github.com/geoffrey1111/starling-agents/releases/download/v0.1.1/a.exe","https://example.test/a.exe","https://github.com/other/repo/releases/download/v0.1.1/a.exe","https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.0/a.exe","https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.1/a.exe?x=1"]{assert!(!release_asset_url("v0.1.1",&url::Url::parse(u).unwrap()));}assert!(release_asset_url("v0.1.1",&url::Url::parse("https://github.com/geoffrey1111/starling-agents/releases/download/v0.1.1/Agbrio.exe").unwrap()));}
  #[test]fn publisher_signature_is_verified_and_changed_bytes_are_rejected(){
   use base64ct::{Base64,Encoding};
   let config:serde_json::Value=serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();

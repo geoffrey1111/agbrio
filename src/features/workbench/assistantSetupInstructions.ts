@@ -82,7 +82,7 @@ const preferredOperations:Record<Language,string>={
 function setupInstructionsBase(mcpUrl:string|null,language:Language=getLanguage(),route:AssistantRoute="cloud"):string{
  if(!assistantMcpConfig(mcpUrl))return missingMcpInstructions(language);
  if(route==="claude")return `${preferredOperations[language]}\n\n${claudeManualConnectionInstructions(mcpUrl,language)}\n\n${claudeCodeSetupInstructions(mcpUrl,language)}\n\n${originalChatWorkflow(language)}`;
- const intro=language==="en"?"Repository: https://github.com/geoffrey1111/agbrio. Reuse existing deployment, pairing and grants. If you lack local computer tools, give me a prompt for a local agent instead of claiming you operated my computer.":language==="zh-TW"?"倉庫：https://github.com/geoffrey1111/agbrio。復用部署、配對和授權。沒有本機能力時，給我一段可轉交本機 agent 的指令，不聲稱已操作電腦。":"仓库：https://github.com/geoffrey1111/agbrio。复用部署、配对和授权。没有本机能力时，给我一段可转交本机 agent 的指令，不声称已操作电脑。";
+ const intro=language==="en"?"Repository: https://github.com/geoffrey1111/starling-agents. Reuse existing deployment, pairing and grants. If you lack local computer tools, give me a prompt for a local agent instead of claiming you operated my computer.":language==="zh-TW"?"倉庫：https://github.com/geoffrey1111/starling-agents。復用部署、配對和授權。沒有本機能力時，給我一段可轉交本機 agent 的指令，不聲稱已操作電腦。":"仓库：https://github.com/geoffrey1111/starling-agents。复用部署、配对和授权。没有本机能力时，给我一段可转交本机 agent 的指令，不声称已操作电脑。";
  return `${preferredOperations[language]}\n\n${intro}\n\n${setupInstructions(mcpUrl,language,route)}\n\n${recovery[language]}\n\n${originalChatWorkflow(language)}\n\n${dailyReportOffer(language)}`;
 }
 function setupInstructions(mcpUrl:string|null,language:Language,route:AssistantRoute):string{
