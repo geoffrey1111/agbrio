@@ -1,5 +1,6 @@
-﻿import {AutomationEntry} from './AutomationEntry';
+import {AutomationEntry} from './AutomationEntry';
 import {SettingsIndexGroup,SettingsFold,SettingsJumpNav,useSettingsIndex,type SettingsGroup} from "./SettingsIndex";
+import {HostPiAvailability,usePiAvailable} from './HostPiAvailability';
 import {ManagementZones} from "./ManagementZones";
 import {useCacheMaintenance} from './useCacheMaintenance';
 import {AgentDirectory,type AgentPanel} from './AgentDirectory';
@@ -67,6 +68,10 @@ const date = (value?:number|null) => value ? new Intl.DateTimeFormat(getLanguage
 
 /** Native R2 composition. Hosts remain the sole routing and mutation authority. */
 export function NativeWorkbench(props:UnifiedWorkbenchProps) {
+ return <HostPiAvailability identity={props.computerIdentity}><NativeWorkbenchBody {...props}/></HostPiAvailability>;
+}
+function NativeWorkbenchBody(props:UnifiedWorkbenchProps) {
+ const piAvailable=usePiAvailable();
  const keyboardMotion=useAppMotion();
  useLanguage();useCacheMaintenance();
   const [localSurface, setLocalSurface] = useState<WorkbenchSurface>("BRIDGES");
@@ -104,12 +109,12 @@ export function NativeWorkbench(props:UnifiedWorkbenchProps) {
   useEffect(()=>{if(inReader&&selected?.lifecycle!=="ACTIVE")navigate("BRIDGES");},[inReader,selected?.lifecycle,navigate]);
   const items = useMemo(()=>projected.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||(b.updatedAt??0)-(a.updatedAt??0)),[props.items,projected]);
   const visible = items.filter(item=>`${item.name} ${item.projectName??""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const watchChat = openWatch&&props.watchApi?.chat ? props.watchApi.chat : null;
+  const watchChat = openWatch&&(piAvailable||!openWatch.threadId.startsWith("pi:"))&&props.watchApi?.chat ? props.watchApi.chat : null;
   const split=useSplitLayout();
   const listPane=split&&(surface==="BRIDGES"||inReader);
   const listScroll=useRef<HTMLElement>(null);
   const watchOpener=useRef<HTMLElement|null>(null);
-  const openFromList=(watch:CodexWatch,target?:WatchOpenTarget)=>{watchOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setOpenTarget(target);setOpenWatch(watch);};
+  const openFromList=(watch:CodexWatch,target?:WatchOpenTarget)=>{if(!piAvailable&&watch.threadId.startsWith("pi:"))return;watchOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setOpenTarget(target);setOpenWatch(watch);};
   useLayoutEffect(()=>{if(watchChat||!watchOpener.current)return;const opener=watchOpener.current;watchOpener.current=null;if(opener.isConnected&&opener.getClientRects().length)opener.focus({preventScroll:true});},[watchChat]);
   const selectedKey=watchChat&&openWatch?`w:${openWatch.threadId}`:inReader&&selected?`b:${selected.id}`:undefined;
   const trash = props.items.filter(item=>item.lifecycle==="TRASHED"||removal.isRemoved(item));
@@ -152,12 +157,12 @@ export function NativeWorkbench(props:UnifiedWorkbenchProps) {
   const settingsSplit=split&&inSettings;
   const settingsGroups:SettingsGroup[]=[...(desktopSettings||props.assistantPanel||props.claudeManagerWakePanel?["CONNECTIONS" as const]:[]),"DEVICES","NOTIFY",...(props.quotaPanel?["USAGE" as const]:[]),"GENERAL"];
   const {current:settingsCurrent,jump:jumpSettings}=useSettingsIndex(inSettings,content,settingsGroups);
-  const readings=useSettingsReadings(props.overviewApi,inSettings);
+  const readings=useSettingsReadings(props.overviewApi,inSettings,piAvailable);
   const agentPanels:AgentPanel[]=[
     ...(props.claudePanel||props.claudeManagerWakePanel?[{id:"CLAUDE_CODE",anchor:"settings-claude",status:readings?.claude?.text,tone:readings?.claude?.tone,panel:props.claudeConnectPanel?<>{props.claudeConnectPanel}</>:<>{props.claudeManagerWakePanel}{props.claudePanel&&<AgentMore>{props.claudePanel}</AgentMore>}</>}]:[]),
     ...(codexPanel?[{id:"CODEX",anchor:"settings-codex",status:readings?.codex.text,tone:readings?.codex.tone,attention:readings?.codex.attention,panel:<>{codexPanel}{props.codexRecoveryPanel}<AgentMore><ConnectionGuide kind="codex"/>{props.runtime&&<button type="button" className="settings-runtime-open" onClick={()=>settingsTask("RUNTIME")}>{uiText("查看各项连接检查")}<ChevronRight size={16} aria-hidden/></button>}</AgentMore></>}]:[]),
     ...(props.antigravitySettingsPanel?[{id:"ANTIGRAVITY",anchor:"settings-antigravity",panel:props.antigravitySettingsPanel}]:[]),
-    ...(props.piSettingsPanel?[{id:"PI",anchor:"settings-pi",status:readings?.pi.text,tone:readings?.pi.tone,panel:props.piSettingsPanel}]:[]),
+    ...(piAvailable&&props.piSettingsPanel?[{id:"PI",anchor:"settings-pi",status:readings?.pi.text,tone:readings?.pi.tone,panel:props.piSettingsPanel}]:[]),
   ];
   const jumpTo=(id:SettingsGroup,target?:string)=>{jumpSettings(id,target);if(!inSettings)navigate("SETTINGS");};
   const settingsTask=(target:"RUNTIME"|"RECYCLE"|"NOTIFICATION_LOG")=>navigate(target);

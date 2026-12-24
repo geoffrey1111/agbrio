@@ -99,7 +99,7 @@ impl RouterStore{
     if let Ok((turn,reply))=c.query_row("SELECT turn_id,latest_reply FROM claude_sessions WHERE session_id=?1",[sid],|r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,Option<String>>(1)?))){current_turn=turn;let value=reply.and_then(|raw|serde_json::from_str::<Value>(&raw).ok());text=value.filter(|v|v["turnId"].as_str()==current_turn.as_deref()).and_then(|v|v["text"].as_str().map(str::to_owned)).unwrap_or_default();}
    }
    let sealed=current_turn.as_deref().is_some_and(|turn|c.query_row("SELECT EXISTS(SELECT 1 FROM management_auto_actions WHERE id=?1 AND sealed_at IS NOT NULL)",[identity(&thread_id,generation,turn)],|r|r.get::<_,bool>(0)).unwrap_or(true));
-   let terminal=target.provider!="ANTIGRAVITY"||current_turn.as_deref().is_some_and(|turn|c.query_row("SELECT normal FROM management_auto_terminals WHERE thread_id=?1 AND generation=?2 AND turn_key=?3",params![thread_id,generation,turn],|r|r.get::<_,bool>(0)).optional().ok().flatten().unwrap_or(false));
+   let terminal=!crate::acp::is_provider(&target.provider)||current_turn.as_deref().is_some_and(|turn|c.query_row("SELECT normal FROM management_auto_terminals WHERE thread_id=?1 AND generation=?2 AND turn_key=?3",params![thread_id,generation,turn],|r|r.get::<_,bool>(0)).optional().ok().flatten().unwrap_or(false));
    let probe=matches!(target.state.as_str(),"RESULT_READY"|"COMPLETE")&&instruction(&text,review).is_some()&&!sealed&&terminal;
    Some(Member{review,instruction:instruction(&text,review).unwrap_or(INSTRUCTION).into(),thread_id,zone_id,generation,cwd:target.cwd,provider:target.provider,policy_epoch,manager_epoch,state:target.state,current_turn,probe})
   }).collect())
@@ -110,7 +110,7 @@ impl RouterStore{
   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
   let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM management_members m JOIN management_zones z ON z.id=m.zone_id WHERE m.thread_id=?1 AND m.generation=?2 AND m.zone_id=?3 AND m.auto_continue=1 AND m.auto_continue_epoch=?4 AND z.manager_epoch=?5)",params![m.thread_id,m.generation,m.zone_id,m.policy_epoch,m.manager_epoch],|r|r.get(0)).map_err(db_error)?;
   if !valid{return Err("AUTO_CONTINUE_POLICY_CHANGED".into())}
-  if m.instruction==INSTRUCTION&&!matches!(m.provider.as_str(),"PI"|"ANTIGRAVITY"){tx.execute("INSERT INTO management_report_marks(thread_id,generation,turn_id,important,member_important) VALUES(?1,?2,?3,0,1) ON CONFLICT(thread_id,generation,turn_id) DO UPDATE SET member_important=1",params![m.thread_id,m.generation,snapshot_turn]).map_err(db_error)?;}
+  if m.instruction==INSTRUCTION&&m.provider!="PI"&&!crate::acp::is_provider(&m.provider){tx.execute("INSERT INTO management_report_marks(thread_id,generation,turn_id,important,member_important) VALUES(?1,?2,?3,0,1) ON CONFLICT(thread_id,generation,turn_id) DO UPDATE SET member_important=1",params![m.thread_id,m.generation,snapshot_turn]).map_err(db_error)?;}
   let id=identity(&m.thread_id,m.generation,turn);let hash=length_prefixed_hash(&[id.as_bytes(),m.cwd.as_bytes(),snapshot_turn.as_bytes(),m.instruction.as_bytes()]);
   tx.execute("INSERT OR IGNORE INTO management_auto_actions(id,zone_id,thread_id,generation,cwd,turn_key,snapshot_turn,manager_epoch,policy_epoch,payload_hash,created_at,instruction) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![id,m.zone_id,m.thread_id,m.generation,m.cwd,turn,snapshot_turn,m.manager_epoch,m.policy_epoch,hash,now(),m.instruction]).map_err(db_error)?;tx.commit().map_err(db_error)?;Ok(id)
  })}

@@ -67,6 +67,8 @@ Run `control.ps1` with PowerShell7 on the same Windows user as Starling. Command
 
 The executable must implement application control API1. Older installations remain unreachable until updated. MCP has separate scoped read/review tools; this local client does not grant remote maintenance or provider control. See the repository's Docs/APP_CONTROL.md for the protocol and acceptance boundaries.
 
+The macOS listener is `/private/tmp/agbrio-control-v1-<effective UID>/control.sock`. Its directory is mode0700, socket mode0600; the Host verifies the kernel peer UID. A lifetime lock fences duplicate listeners and permits replacing only an owned refused stale socket. No TCP listener or remote lifecycle API is added. Installed lifecycle, account and permission behavior still require separate acceptance.
+
 ### Install a prepared local update when ready
 
 The maintainer prepares a signed installer and version-pinned PowerShell 7

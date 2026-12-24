@@ -51,6 +51,13 @@ pub(crate) fn command(core: &RouterCore, input: Command) -> Result<Value, String
             let antigravity = crate::antigravity::models();
             let mut options=
                 json!({"providers":[{"id":"CODEX","label":"Codex","available":models.is_ok(),"reason":models.as_ref().err(),"models":models.as_ref().ok().map(|v|&v["models"])},{"id":"CLAUDE_CODE","label":"Claude Code","available":claude.is_ok(),"reason":claude.as_ref().err(),"models":claude.as_ref().ok().map(|v|&v["models"])},{"id":"ANTIGRAVITY","label":"Antigravity","available":antigravity.is_ok(),"reason":antigravity.as_ref().err(),"models":antigravity.as_ref().ok().map(|v|&v["models"]),"creationDefaults":antigravity.as_ref().ok().map(|v|&v["creationDefaults"])}],"projects":projects,"models":models.as_ref().ok().map(|v|&v["models"]).unwrap_or(&Value::Null)});
+            // Only what is installed: the rest would be a list of things that cannot be chosen.
+            if let Some(rows)=options["providers"].as_array_mut(){
+                for agent in router_core::acp::AGENTS.iter().filter(|agent|agent.id!="ANTIGRAVITY"&&crate::antigravity::available(agent).is_ok()){
+                    let known=crate::antigravity::agent_models(core,agent).unwrap_or_default();
+                    rows.push(json!({"id":agent.id,"label":agent.label,"available":true,"reason":null,"models":known["models"]}));
+                }
+            }
             options["watchCapacity"]=json!(capacity);Ok(options)
         }
         Command::Receipt { request_id } => {
@@ -71,10 +78,8 @@ pub(crate) fn command(core: &RouterCore, input: Command) -> Result<Value, String
                 return serde_json::to_value(receipt)
                     .map_err(|_| "CONVERSATION_CREATION_RESPONSE_INVALID".into());
             }
-            if !matches!(
-                input.provider.as_str(),
-                "CODEX" | "CLAUDE_CODE" | "ANTIGRAVITY"
-            ) {
+            let agent = router_core::acp::by_id(&input.provider);
+            if agent.is_none() && !matches!(input.provider.as_str(), "CODEX" | "CLAUDE_CODE") {
                 return Err("CONVERSATION_CREATION_PROVIDER_UNAVAILABLE_NOT_STARTED".into());
             }
             if input.provider=="CLAUDE_CODE"{return Err("CONVERSATION_CREATION_CLAUDE_DESKTOP_PENDING_NOT_STARTED".into());}
@@ -95,7 +100,9 @@ pub(crate) fn command(core: &RouterCore, input: Command) -> Result<Value, String
                     input.model.as_deref(),
                     input.effort.as_deref(),
                 ),
-                _ => crate::antigravity::preflight(input.model.as_deref(), input.effort.as_deref()),
+                "ANTIGRAVITY" => crate::antigravity::preflight(input.model.as_deref(), input.effort.as_deref()),
+                // What it offers is checked by the app itself once the conversation is open.
+                _ => agent.map_or(Err("CONVERSATION_CREATION_PROVIDER_UNAVAILABLE_NOT_STARTED".into()), crate::antigravity::available),
             }
             .map_err(|_| "CONVERSATION_CREATION_SETTINGS_UNAVAILABLE_NOT_STARTED")?;
             let (receipt,mut slot,claimed)=if input.provider=="CODEX"{core.store.claim_owner_conversation_with_watch_slot(&input.request_id,&payload)?}else{let(r,claimed)=core.store.claim_owner_conversation_creation(&input.request_id,&payload)?;(r,None,claimed)};
@@ -108,9 +115,10 @@ pub(crate) fn command(core: &RouterCore, input: Command) -> Result<Value, String
             }
             let mut new_native:Option<String>=None;let mut first_message_attempted=false;
             let result = (|| -> Result<Value, String> {
-                if input.provider == "ANTIGRAVITY" {
+                if let Some(agent) = agent {
                     let mut created = crate::antigravity::create_empty(
                         core,
+                        agent,
                         &input.request_id,
                         &directory,
                         input.model.as_deref(),

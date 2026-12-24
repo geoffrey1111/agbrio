@@ -103,7 +103,13 @@ pub(crate) fn replace(core:&RouterCore,request_id:&str,zone_id:&str,expected_rev
         }
         "CODEX" if uuid::Uuid::parse_str(&target.session_id).is_ok()=>target.session_id.clone(),
         "ANTIGRAVITY" if uuid::Uuid::parse_str(target.session_id.strip_prefix("antigravity:").unwrap_or(&target.session_id)).is_ok()=>format!("antigravity:{}",target.session_id.strip_prefix("antigravity:").unwrap_or(&target.session_id)),
-        _=>return Err("MANAGEMENT_MANAGER_UNSUPPORTED".into()),
+        // The other ACP apps name their sessions themselves; not every one uses a UUID.
+        provider=>{
+            let agent=router_core::acp::by_id(provider).filter(|agent|agent.id!="ANTIGRAVITY").ok_or("MANAGEMENT_MANAGER_UNSUPPORTED")?;
+            let native=target.session_id.strip_prefix(agent.prefix).unwrap_or(&target.session_id);
+            if !router_core::acp::valid_native(native){return Err("MANAGEMENT_CONVERSATION_INVALID".into());}
+            format!("{}{native}",agent.prefix)
+        }
     };
     change_with_identity(core,&Change{request_id:request_id.into(),action:"APPOINT".into(),zone_id:Some(zone_id.into()),revision:Some(expected_revision),name:None,manager_id:Some(manager_id),thread_id:None,generation:None,from_revision:None,from_zone_id:None,thread_ids:None,report_mode:None,report_target_zone_id:None,auto_continue:None,auto_continue_review:None},Some(&identity))
 }
@@ -142,7 +148,7 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
     }
     if let Ok(receivers)=store.due_notice_receiver_refreshes(crate::local_safety::now()){
         if !receivers.is_empty(){static NEXT_REFRESH:AtomicUsize=AtomicUsize::new(0);let start=NEXT_REFRESH.fetch_add(4,Ordering::Relaxed)%receivers.len();let core=RouterCore{store:store.clone(),session:session.clone()};
-            for(provider,id)in receivers.iter().cycle().skip(start).take(receivers.len().min(4)){if provider=="ANTIGRAVITY"{let _=crate::antigravity::notice_preflight(&core,id,false);}else{let _=crate::watch_chat::resource_notice_preflight(&core,id);}}
+            for(provider,id)in receivers.iter().cycle().skip(start).take(receivers.len().min(4)){if router_core::acp::is_provider(provider){let _=crate::antigravity::notice_preflight(&core,id,false);}else{let _=crate::watch_chat::resource_notice_preflight(&core,id);}}
         }
     }
     let Ok(rows)=store.management_codex_deliveries()else{return};if rows.is_empty(){return;}
@@ -174,7 +180,7 @@ pub(crate) fn poll(store:&Arc<RouterStore>,session:&Arc<Mutex<Session>>){
             continue;
         }
         if store.watch_failure_breaker_tripped(&s.binding.receiver_sid)==Ok(true){continue;}
-        let preflight=if s.receiver_provider=="ANTIGRAVITY"{crate::antigravity::notice_preflight(&core,&s.binding.receiver_sid,false)}else{crate::watch_chat::resource_notice_preflight(&core,&s.binding.receiver_sid)};
+        let preflight=if router_core::acp::is_provider(&s.receiver_provider){crate::antigravity::notice_preflight(&core,&s.binding.receiver_sid,false)}else{crate::watch_chat::resource_notice_preflight(&core,&s.binding.receiver_sid)};
         let Ok((watch,mode,turn))=preflight else{continue};
         // Automatic task metadata waits in the durable notice journal. Only
         // human/reviewed guidance may STEER a running Codex turn.

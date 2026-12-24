@@ -20,10 +20,11 @@ pub(crate) struct WatchView {
 pub(crate) fn list(core:&RouterCore)->Result<Vec<WatchView>,String>{
     let mut watches=core.store.codex_watches()?;
     let desktop=if watches.iter().any(|w|w.thread_id.starts_with(PREFIX)){crate::claude_code_desktop::sessions()}else{Vec::new()};
-    for task in core.store.pi_tasks()?{if let Ok(watch)=crate::pi::presentation::watch(&task){if !core.store.is_codex_watch_removed(&watch.thread_id)?&&!watches.iter().any(|w|w.thread_id==watch.thread_id){watches.push(watch);}}}
+    if crate::platform::pi_offered(){for task in core.store.pi_tasks()?{if let Ok(watch)=crate::pi::presentation::watch(&task){if !core.store.is_codex_watch_removed(&watch.thread_id)?&&!watches.iter().any(|w|w.thread_id==watch.thread_id){watches.push(watch);}}}}
+    watches.retain(|w|crate::platform::pi_offered()||!w.thread_id.starts_with("pi:"));
     Ok(watches.into_iter().map(|mut watch|{
         crate::codex_watch::refresh_display_label(&mut watch);
-        if watch.thread_id.starts_with(crate::antigravity::PREFIX) {
+        if crate::antigravity::owns(&watch.thread_id) {
             watch.runtime=crate::antigravity::observed_runtime(&core.store,&watch.thread_id);
             let last_message_at=core.store.managed_message_at(&watch.thread_id).ok().flatten();
             return WatchView{watch,task_tree:None,last_message_at,pi_parent:None};

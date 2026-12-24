@@ -16,12 +16,13 @@ fn normal(v:&Value,provider:&str)->bool{
  if v["watch"]["snapshot"]["state"]!="RESULT_READY"||!v["watch"]["errorCode"].is_null(){return false}
  match provider{
   "CODEX"=>v["latestTurn"]["confirmedTerminal"]==true&&v["latestTurn"]["status"]=="completed"&&v["latestTurn"]["errorCode"].is_null()&&v["latestTurn"]["turnId"]==v["watch"]["snapshot"]["turnId"],
-  "CLAUDE_CODE"|"ANTIGRAVITY"|"PI"=>v["inputReady"]==true,
+  "CLAUDE_CODE"|"PI"=>v["inputReady"]==true,
+  _ if router_core::acp::is_provider(provider)=>v["inputReady"]==true,
   _=>false,
  }
 }
 fn observe(core:&RouterCore,m:&Member)->Result<Value,String>{
- if m.provider=="CLAUDE_CODE"{crate::claude_chat::state(core,&m.thread_id)}else if m.provider=="ANTIGRAVITY"{crate::antigravity::auto_continue_state(core,&m.thread_id)}else{crate::watch_chat::read_value(core,&m.thread_id)}
+ if m.provider=="CLAUDE_CODE"{crate::claude_chat::state(core,&m.thread_id)}else if router_core::acp::is_provider(&m.provider){crate::antigravity::auto_continue_state(core,&m.thread_id)}else{crate::watch_chat::read_value(core,&m.thread_id)}
 }
 pub(crate) type Claimable=fn(&RouterCore,&str)->Result<bool,String>;
 pub(crate) fn poll(core:&RouterCore){poll_with(core,crate::chain_autosync::member_claimable)}
@@ -44,7 +45,7 @@ pub(crate) fn poll_with(core:&RouterCore,claimable:Claimable){
    let _=core.store.cancel_member_auto_pending(&m.thread_id,"AUTO_CONTINUE_NATIVE_BLOCKER");continue;
   }
   if blocked(&v)||!normal(&v,&m.provider){continue}
-  if m.provider=="ANTIGRAVITY"&&core.store.member_auto_terminal_normal(&m.thread_id,m.generation,&turn)!=Ok(true){continue}
+  if router_core::acp::is_provider(&m.provider)&&core.store.member_auto_terminal_normal(&m.thread_id,m.generation,&turn)!=Ok(true){continue}
   if let Some(task)=&pi_task{
    if task.result.as_ref().and_then(|r|r["lastAssistant"]["stopReason"].as_str())!=Some("stop"){continue}
   }
@@ -73,7 +74,7 @@ pub(crate) fn poll_with(core:&RouterCore,claimable:Claimable){
   if core.store.claim_member_auto_continue(&id)!=Ok(true){continue}
   // One call after the durable claim. On crash/uncertainty this ID is read,
   // never re-issued. Native writer claims revalidate the owner policy epoch.
-  let command=crate::watch_chat::ChatCommand::Send{thread_id:m.thread_id.clone(),id:id.clone(),generation:m.generation,source_sequence:None,expected_turn_id:if matches!(m.provider.as_str(),"PI"|"ANTIGRAVITY"){None}else{Some(snapshot_turn.to_owned())},mode:"SEND".into(),queue_requested:false,text:m.instruction.clone(),options:Default::default()};
+  let command=crate::watch_chat::ChatCommand::Send{thread_id:m.thread_id.clone(),id:id.clone(),generation:m.generation,source_sequence:None,expected_turn_id:if m.provider=="PI"||router_core::acp::is_provider(&m.provider){None}else{Some(snapshot_turn.to_owned())},mode:"SEND".into(),queue_requested:false,text:m.instruction.clone(),options:Default::default()};
   let result=if m.provider=="CLAUDE_CODE"{crate::claude_chat::command(core,command)}else{crate::watch_chat::command(core,command)};
   let _=core.store.finish_member_auto_continue_call(&id,result.as_ref().err().map(String::as_str));
  }

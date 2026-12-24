@@ -1,8 +1,10 @@
 import type {CodexWatch} from './CodexNotifications';
 import {t} from '../../i18n';
+import {acpAgent} from './acpAgents';
+import type {AvatarKind} from './AgentLogo';
 export const QUIET_WATCH_AGE=3*24*60*60*1000;
-export const threadProviderLabel=(id:string)=>id.startsWith('antigravity:')?'Antigravity':id.startsWith('pi:')?'Pi':id.startsWith('claude_code:')?'Claude Code':'Codex';
-export const threadAvatarKind=(id:string):'pi'|'claude'|'codex'|'antigravity'=>id.startsWith('antigravity:')?'antigravity':id.startsWith('pi:')?'pi':id.startsWith('claude_code:')?'claude':'codex';
+export const threadProviderLabel=(id:string)=>acpAgent(id)?.label??(id.startsWith('pi:')?'Pi':id.startsWith('claude_code:')?'Claude Code':'Codex');
+export const threadAvatarKind=(id:string):Exclude<AvatarKind,'bridge'>=>acpAgent(id)?.id??(id.startsWith('pi:')?'pi':id.startsWith('claude_code:')?'claude':'codex');
 const timestamp=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:0;
 export function isQuietWatch(w:CodexWatch,now=Date.now()):boolean{
  if(!w.enabled||w.errorCode||['RUNNING','THINKING','ACTION_REQUIRED','FAILED'].includes(w.snapshot.state)||w.taskTree?.running||w.taskTree?.attention)return false;

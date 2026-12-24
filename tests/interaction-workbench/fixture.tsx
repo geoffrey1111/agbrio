@@ -56,7 +56,7 @@ const preview=document.documentElement.hasAttribute('data-offline-preview')||new
 document.documentElement.toggleAttribute('data-offline-preview',preview);
 document.documentElement.toggleAttribute('data-tour',tour);
 if(preview)markSessionLive(true);
-const overviewApi:OverviewApi={shared:async()=>({state:'CONNECTED',ready:true,desktopConnected:true}) as Awaited<ReturnType<OverviewApi['shared']>>,pi:async()=>({installed:true,scopes:[{enabled:true}]}),devices:async()=>[{}],update:async()=>({state:'UP_TO_DATE',currentVersion:'0.1.35-rc.288'}) as Awaited<ReturnType<OverviewApi['update']>>};
+const overviewApi:OverviewApi={shared:async()=>({state:'CONNECTED',ready:true,desktopConnected:true}) as Awaited<ReturnType<OverviewApi['shared']>>,pi:async()=>({installed:true,scopes:[{enabled:true}]}),devices:async()=>[{}],update:async()=>({state:'UP_TO_DATE',currentVersion:'0.1.35-rc.289'}) as Awaited<ReturnType<OverviewApi['update']>>};
 const args=new URLSearchParams(location.search);
 const phone=args.has('phone');
 const pause=async()=>{await new Promise(resolve=>setTimeout(resolve,300));};
@@ -66,7 +66,7 @@ const assistants:AssistantSettingsApi={view:async()=>{await pause();failure('ass
 const pi:Awaited<ReturnType<typeof piSettingsApi.read>>={installed:true,version:'0.62.1',administratorBackend:{ready:false},scopes:[],assistantGrants:[{id:'fixture-grant',label:'演示助手'}]};
 const readPi=async()=>{await pause();failure('pi');return structuredClone(pi);};
 const piApi:typeof piSettingsApi={read:readPi,prepareAdministrator:async()=>{pi.administratorBackend={ready:true};return readPi();},authorize:async(root,writable)=>{pi.scopes.push({id:crypto.randomUUID(),root,writable,enabled:true,generation:1});return readPi();},authorizeWorkspace:async input=>{pi.scopes.push({id:crypto.randomUUID(),root:input.roots[0]??'D:/项目',writable:input.writable,enabled:true,generation:1,policy:input});return readPi();},revoke:async id=>{pi.scopes=pi.scopes.filter(s=>s.id!==id);return readPi();}};
-let update:UpdateView={state:'IDLE',currentVersion:'0.1.35-rc.288',version:null,notes:null,releaseUrl:null,downloaded:0,total:null,error:null};
+let update:UpdateView={state:'IDLE',currentVersion:'0.1.35-rc.289',version:null,notes:null,releaseUrl:null,downloaded:0,total:null,error:null};
 const updater:UpdateApi={setAutoInstall:async enabled=>{await pause();return update={...update,autoInstall:enabled};},status:async()=>update,check:async()=>{await pause();failure('update');return update={...update,state:'AVAILABLE',version:'0.1.36-demo',notes:'演示更新：检查、下载和安装都在这个页面模拟。'};},download:async()=>{await pause();return update={...update,state:'READY'};},install:async(_,confirmed)=>{await pause();if(!confirmed)throw Error('UPDATE_TASK_RUNNING');update={...update,state:'UP_TO_DATE',currentVersion:'0.1.36-demo'};},openRelease:async()=>{}};
 let conn={method:'CUSTOM_HTTPS',origin:'https://example.invalid',port:47114,configured:true};
 let devices=[{id:'demo-device',label:'演示手机',createdAt:now/1000,expiresAt:now/1000+86400}];

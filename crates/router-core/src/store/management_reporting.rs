@@ -3,7 +3,7 @@ use super::*;
 use codex_notices::Subscription;
 use std::collections::HashSet;
 use serde_json::json;
-fn source_supported(row:&management_zones::Conversation)->bool{matches!(row.provider.as_str(),"CODEX"|"ANTIGRAVITY")&&row.watch_enabled}
+fn source_supported(row:&management_zones::Conversation)->bool{crate::acp::can_be_woken(&row.provider)&&row.watch_enabled}
 pub(super) fn view(c:&Connection,zone:&str)->Result<Value,String>{
  let config=c.query_row("SELECT target_zone_id,mode FROM management_reporting WHERE zone_id=?1",[zone],|r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,String>(1)?))).optional().map_err(db_error)?;
  let (target,mode)=config.unwrap_or((None,"OFF".into()));
@@ -19,7 +19,7 @@ pub(super) fn configure(c:&Connection,zone:&str,target:Option<&str>,mode:Option<
   if !c.query_row("SELECT EXISTS(SELECT 1 FROM management_zones WHERE id=?1)",[target],|r|r.get::<_,bool>(0)).map_err(db_error)?{return Err("MANAGEMENT_REPORT_INVALID".into())}
   // Resolve registered native sources; a provider-looking prefix is not authority.
   let source:Option<String>=c.query_row("SELECT manager_id FROM management_zones WHERE id=?1",[zone],|r|r.get(0)).map_err(db_error)?;
-  if !source.and_then(|s|management_zones::conversation(c,&s).ok()).is_some_and(|r|matches!(r.provider.as_str(),"CODEX"|"ANTIGRAVITY")){return Err("MANAGEMENT_REPORT_SOURCE_UNSUPPORTED".into())}
+  if !source.and_then(|s|management_zones::conversation(c,&s).ok()).is_some_and(|r|crate::acp::can_be_woken(&r.provider)){return Err("MANAGEMENT_REPORT_SOURCE_UNSUPPORTED".into())}
   let cycle:bool=c.query_row("WITH RECURSIVE path(id) AS (SELECT ?1 UNION SELECT r.target_zone_id FROM management_reporting r JOIN path p ON r.zone_id=p.id WHERE r.mode!='OFF') SELECT EXISTS(SELECT 1 FROM path WHERE id=?2)",params![target,zone],|r|r.get(0)).map_err(db_error)?;
   if cycle{return Err("MANAGEMENT_REPORT_CYCLE".into())}
  }
@@ -112,7 +112,7 @@ pub(super) fn allowed(c:&Connection,s:&Subscription,turn:&str,kind:&str,state:&s
  }
  if mode.as_deref()!=Some("IMPORTANT"){return Ok(mode.as_deref()!=Some("OFF"))}
  if kind!="TURN_RESULT"||matches!(state,"failed"|"interrupted"|"FAILED"|"INTERRUPTED"|"UNKNOWN"|"INCOMPLETE"){return Ok(true)}
- if s.binding.thread_id.starts_with("antigravity:"){
+ if crate::acp::is_thread(&s.binding.thread_id){
   // Read only this exact ACP prompt's public assistant result, never a snapshot
   // preview, thoughts, user instruction, or another turn's marked answer.
   let Some(id)=turn.strip_prefix("managed:acp-agent:")else{return Ok(false)};

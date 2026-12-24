@@ -124,7 +124,7 @@ pub(super) fn prepare(c:&Connection,provider:&str,sid:&str,cwd:&str,at:i64)->Res
  let saw_busy:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM management_notice_pending p JOIN claude_codex_notices n ON n.id=p.notice_id JOIN claude_codex_subscriptions s ON s.id=n.subscription_id WHERE s.receiver_provider=?1 AND s.receiver_sid=?2 AND s.receiver_cwd=?3 AND n.status IN('READY','BACKLOG') AND p.saw_busy=1)",params![provider,sid,cwd],|r|r.get(0)).map_err(db_error)?;
  if !saw_busy&&at-pending[0].0.created_at<WINDOW{return Ok(())}
  let mut groups:BTreeMap<&str,Vec<&Notice>>=BTreeMap::new();for(n,s)in &pending{groups.entry(&s.binding.thread_id).or_default().push(n);}
- let provider=if pending[0].1.binding.thread_id.starts_with("antigravity:"){"Antigravity"}else{"Codex"};
+ let provider=crate::acp::split(&pending[0].1.binding.thread_id).map_or("Codex",|(agent,_)|agent.label);
  let mut body=format!("Starling {provider} task notice (metadata only)\nbatch: true\n");
  for(thread,ns)in groups{let latest=ns.last().unwrap();let s=&pending.iter().find(|(n,_)|n.id==latest.id).unwrap().1;
   if ordinary(c,s,latest)?&&stale(c,latest,s)?{body.push_str(&format!("threadId: {thread} · superseded noticeIds: {}{}\n",ns.iter().map(|n|n.id.as_str()).collect::<Vec<_>>().join(", "),questions(&ns)));}
@@ -142,7 +142,7 @@ impl RouterStore{
  /// Bounded read-only preflight candidates: a held notice must not starve its
  /// own recipient refresh merely because it is hidden from the send queue.
  pub fn due_notice_receiver_refreshes(&self,at:i64)->Result<Vec<(String,String)>,String>{self.with_connection(|c|{
-  let mut q=c.prepare("SELECT DISTINCT s.receiver_provider,s.receiver_sid FROM management_notice_pending p JOIN claude_codex_notices n ON n.id=p.notice_id JOIN claude_codex_subscriptions s ON s.id=n.subscription_id JOIN codex_watches w ON w.thread_id=s.receiver_sid WHERE s.receiver_provider IN('CODEX','ANTIGRAVITY') AND s.status='ACTIVE' AND n.status IN('READY','BACKLOG') AND (n.created_at<=?1-?2 OR p.saw_busy=1) AND w.checked_at<?1-15000 ORDER BY s.receiver_sid LIMIT 64").map_err(db_error)?;
+  let mut q=c.prepare("SELECT DISTINCT s.receiver_provider,s.receiver_sid FROM management_notice_pending p JOIN claude_codex_notices n ON n.id=p.notice_id JOIN claude_codex_subscriptions s ON s.id=n.subscription_id JOIN codex_watches w ON w.thread_id=s.receiver_sid WHERE s.receiver_provider NOT IN ('CLAUDE_CODE','PI') AND s.status='ACTIVE' AND n.status IN('READY','BACKLOG') AND (n.created_at<=?1-?2 OR p.saw_busy=1) AND w.checked_at<?1-15000 ORDER BY s.receiver_sid LIMIT 64").map_err(db_error)?;
   let rows=q.query_map(params![at,WINDOW],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
  })}
 }

@@ -6,6 +6,7 @@ async fn claude_manager_wake_settings(state:tauri::State<'_,RouterState>)->Resul
 #[tauri::command]
 async fn claude_manager_wake_save(state:tauri::State<'_,RouterState>,enabled:bool)->Result<serde_json::Value,String>{state.store.set_claude_manager_wake(enabled)}
 mod pi;
+mod platform;
 mod conversation_creation;
 mod claude_creation;
 mod antigravity;
@@ -129,6 +130,7 @@ mod mobile_connection;
 mod hosted_relay;
 mod web_auth;
 mod web_availability;
+
 use host::HostRuntime;
 use host_application::*;
 mod persistence;
@@ -141,6 +143,7 @@ mod watch_status;
 mod assistant_files;
 mod conversation_control;
 mod assistant_events;
+mod event_keychain;
 mod assistant_help;
 mod assistant_connection_endpoint;
 mod assistant_operations;
@@ -233,7 +236,12 @@ fn web_paired_devices()->Result<Vec<web_auth::Device>,String>{web_auth::global()
 fn web_revoke_device(device_id:String)->Result<(),String>{web_auth::global()?.revoke(Some(&device_id),None)}
 
 #[tauri::command]
-fn codex_delivery_settings(state:State<'_,RouterState>)->Result<watch_notifications::SettingsView,String>{watch_notifications::view(&state.store)}
+async fn codex_delivery_settings(state:State<'_,RouterState>)->Result<watch_notifications::SettingsView,String>{let store=state.store.clone();tauri::async_runtime::spawn_blocking(move||watch_notifications::view(&store)).await.map_err(|_|"DELIVERY_SETTINGS_UNAVAILABLE".to_string())?}
+#[tauri::command]
+async fn codex_request_desktop_notifications()->Result<(),String>{
+    #[cfg(target_os="macos")]{tauri::async_runtime::spawn_blocking(platform::macos_notifications::request_permission).await.map_err(|_|"MACOS_NOTIFICATION_UNAVAILABLE".to_string())?}
+    #[cfg(not(target_os="macos"))]{Err(platform::UNSUPPORTED.into())}
+}
 #[tauri::command]
 async fn codex_delivery_command(input:watch_notifications::DeliveryCommand,state:State<'_,RouterState>)->Result<String,String>{let store=state.store.clone();tauri::async_runtime::spawn_blocking(move||watch_notifications::command(&store,input)).await.map_err(|_|"DELIVERY_COMMAND_FAILED".to_string())?}
 #[tauri::command]
@@ -265,7 +273,7 @@ fn codex_watch_pause(thread_id:String,state:State<'_,RouterState>)->Result<(),St
 #[tauri::command]
 fn codex_watch_remove(kind:String,id:String,removed:bool,state:State<'_,RouterState>)->Result<(),String>{
     state.store.set_watch_item_removed(&kind,&id,removed)?;
-    if kind=="WATCH"&&removed&&id.starts_with(antigravity::PREFIX){
+    if kind=="WATCH"&&removed&&antigravity::owns(&id){
         let core=state.inner().clone();
         let _=std::thread::Builder::new().name("agy-archive-unload".into()).spawn(move||{let _=antigravity::unload_session(&core,&id);});
     }
@@ -1180,6 +1188,7 @@ fn schedule_host_acceptance(app: &tauri::App) {
             let _ = handle.run_on_main_thread(move || quit_host(&quit_handle));
         });
     } else if host_autostart_acceptance_requested() {
+        #[cfg(windows)]
         tauri::async_runtime::spawn(async move {
             use tauri_plugin_autostart::ManagerExt;
             let autostart = handle.autolaunch();
@@ -1215,6 +1224,8 @@ fn configure_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let core = app.state::<RouterCore>().inner().clone();
     // Notification registration affects this application's own Windows identity only.
     let _ = watch_notifications::register_windows();
+    #[cfg(target_os="macos")]
+    platform::macos_notifications::init(app.handle());
     #[cfg(windows)]
     let _ = notification_activation::register(app.handle());
     #[cfg(windows)]
@@ -1236,8 +1247,8 @@ fn configure_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let static_dir = packaged_dist
         .filter(|path| path.join("index.html").is_file())
         .unwrap_or_else(development_dist);
-    let node=std::env::current_exe()?.parent().ok_or("Host directory unavailable")?.join("browser-executor-node.exe");
-    #[cfg(debug_assertions)]let node=if node.is_file(){node}else{std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries/browser-executor-node-x86_64-pc-windows-msvc.exe")};
+    let node=std::env::current_exe()?.parent().ok_or("Host directory unavailable")?.join(platform::node_filename());
+    #[cfg(debug_assertions)]let node=if node.is_file(){node}else{std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries").join(platform::development_node_filename())};
     let hosted_resources=app.path().resource_dir()?.join("hosted-relay");
     #[cfg(debug_assertions)]let hosted_resources=if hosted_resources.join("connector.mjs").is_file(){hosted_resources}else{std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/hosted-relay")};
     crate::hosted_relay::configure_assets(hosted_resources,node.clone());
@@ -1285,6 +1296,19 @@ fn configure_host(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(not(any(windows,target_os="macos")))]
+#[tauri::command]
+fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    let _ = app;
+    Err(platform::UNSUPPORTED.into())
+}
+#[cfg(not(any(windows,target_os="macos")))]
+#[tauri::command]
+fn set_autostart_enabled(enabled: bool, app: AppHandle) -> Result<(), String> {
+    let _ = (enabled, app);
+    Err(platform::UNSUPPORTED.into())
+}
+
 #[cfg(windows)]
 #[tauri::command]
 fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
@@ -1293,6 +1317,13 @@ fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
         .is_enabled()
         .map_err(|error| format!("Could not read Windows sign-in startup state: {error}"))
 }
+
+#[cfg(target_os="macos")]
+#[tauri::command]
+fn autostart_enabled()->Result<bool,String>{platform::macos_startup::enabled()}
+#[cfg(target_os="macos")]
+#[tauri::command]
+fn set_autostart_enabled(enabled:bool)->Result<(),String>{platform::macos_startup::set(enabled)}
 
 #[cfg(windows)]
 #[tauri::command]
@@ -1352,14 +1383,15 @@ pub fn run() {
         .manage(HostRuntime::default())
         .manage(watch_notifications::NotificationNavigation::default())
         .on_window_event(on_host_window_event);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             watch_notifications::navigate(app,args);
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || show_dashboard(&handle));
-        }))
-        .plugin(tauri_plugin_autostart::init(Default::default(), None));
+        }));
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_autostart::init(Default::default(), None));
     #[cfg(debug_assertions)]
     let builder = builder.setup(|app| {
         configure_host(app)?;
@@ -1372,9 +1404,9 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,patrol_status,patrol_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
         claude_code_sessions,claude_code_connections,claude_code_set_connection_days,claude_code_setup,claude_code_connect,agent_setup_scan,agent_setup_install,agent_setup_open,agent_rules_status,agent_rules_apply,agent_rules_remove,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
-        codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, read_message_media, inspect_message_file, open_message_directory, reveal_message_path, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
+        codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,event_keychain::assistant_event_keychain_authorize,event_keychain::assistant_event_keychain_status,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, read_message_media, inspect_message_file, open_message_directory, reveal_message_path, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
         claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, codex_watch_archived, antigravity_unload_idle, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
-        codex_delivery_settings, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
+        codex_delivery_settings, codex_request_desktop_notifications, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
         workspace_snapshot,
         workstream_snapshot,
         native_window_monitor_evidence,
@@ -1439,7 +1471,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         pi_settings,pi_prepare_administrator,pi_authorize_directory,pi_authorize_workspace,pi_revoke_directory,resource_monitor_read,resource_monitor_apply,local_safety_status,local_safety_save,app_cache_status,app_cache_cleanup,management_zones_read,management_zones_change,patrol_status,patrol_change,review_board_publish,review_board_desktop_url,published_board_remove,published_boards_list,published_board_publish,published_board_snapshot,published_board_asset,app_capabilities,app_diagnostics,character_board_snapshot,character_board_asset,character_board_review,board_source_read,board_source_write,
         claude_code_sessions,claude_code_connections,claude_code_set_connection_days,claude_code_setup,claude_code_connect,agent_setup_scan,agent_setup_install,agent_setup_open,agent_rules_status,agent_rules_apply,agent_rules_remove,claude_code_setup_mcp,claude_code_configure_mcp,claude_code_mcp_status,claude_code_authorizations,claude_code_open_authorization,claude_code_revoke,
-        codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, codex_delivery_settings, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
+        codex_retire_shared,desktop_update_status,desktop_update_check,desktop_update_download,desktop_update_install,desktop_update_open_release,desktop_update::desktop_update_set_auto_install,hosted_connection_status,hosted_connection_connect,hosted_connection_redeem,hosted_connection_trial,event_keychain::assistant_event_keychain_authorize,event_keychain::assistant_event_keychain_status,assistant_help::assistant_open_help,assistant_settings,assistant_create_grant,assistant_create_instance_grant,assistant_connect_instance,assistant_revoke_grant,mobile_connection_view,mobile_connection_configure,web_pairing_code, web_paired_devices, web_revoke_device, web_availability_status, web_availability_retry, web_availability_setup, codex_connection_status, codex_delivery_settings, codex_delivery_command, codex_notification_navigation, codex_watch_chat, codex_watch_chat_command,
         read_message_media, inspect_message_file, open_message_directory, reveal_message_path, bridge_directory_activity,role_bridge_state, create_bridge_workstream, rename_bridge_workstream, sync_role_bridge, role_bridge_threads, role_bridge_attachments, role_bridge_blocks, edit_role_handoff, bind_role_bridge, read_role_bridge, prepare_role_handoff, approve_role_handoff, send_role_handoff,
         claude_watch_chat,claude_watch_chat_command,codex_watch_candidates,codex_watch_list, codex_watch_enable, codex_watch_show, codex_watch_pause, codex_watch_remove, codex_watch_archived, antigravity_unload_idle, computer_identity, codex_watch_mark_thread_read, codex_watch_mark_read, codex_watch_mark_seen, codex_watch_feed, codex_watch_event, codex_notifications_web_url,
         workspace_snapshot,
@@ -1501,8 +1533,17 @@ pub fn run() {
         set_autostart_enabled
     ]);
     builder
-        .run(tauri::generate_context!())
-        .expect("error while running AI Work Router");
+        .build(tauri::generate_context!())
+        .expect("error while building AI Work Router")
+        .run(|app,event|{
+            #[cfg(target_os="macos")]
+            match event{
+                tauri::RunEvent::Reopen{..}=>show_dashboard(app),
+                tauri::RunEvent::ExitRequested{code:None,api,..}=>{api.prevent_exit();quit_host(app);},
+                _=>{}
+            }
+            #[cfg(not(target_os="macos"))]let _=(app,event);
+        });
 }
 
 #[cfg(test)]

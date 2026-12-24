@@ -1,5 +1,7 @@
-//! Native Antigravity ACP client. One lazy process is shared by all sessions.
-//! Native credentials, tools and permissions stay inside agy. No model proxy.
+//! Agent Client Protocol client. One lazy process per app is shared by that app's sessions.
+//! Antigravity came first and keeps its own launch flags, sign-in, defaults and concurrent STEER;
+//! every other row of `router_core::acp::AGENTS` follows the published protocol only.
+//! Native credentials, tools and permissions stay inside each app. No model proxy.
 mod rpc;
 mod mcp_readiness;
 mod proxy_config;
@@ -9,6 +11,7 @@ use crate::{
     host_application::RouterCore,
     watch_chat::{ChatCommand, ReplyOptions},
 };
+use router_core::acp::{self, AcpAgent, ANTIGRAVITY};
 use router_core::store::{
     codex_watch::WatchSnapshot, managed_conversations::ManagedConversation,
     watch_reply::WatchReply, RouterStore,
@@ -22,10 +25,34 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
-pub(crate) const PREFIX: &str = "antigravity:";
-#[derive(Default)]
+pub(crate) const PREFIX: &str = ANTIGRAVITY.prefix;
+/// Whether an ACP app holds this conversation.
+pub(crate) fn owns(key: &str) -> bool {
+    acp::is_thread(key)
+}
+/// Antigravity alone accepts a second prompt while one is running.
+pub(crate) fn can_steer(key: &str) -> bool {
+    acp::split(key).is_some_and(|(agent, _)| is_agy(agent))
+}
+fn is_agy(agent: &AcpAgent) -> bool {
+    agent.id == ANTIGRAVITY.id
+}
+fn agent_of(key: &str) -> Result<&'static AcpAgent, String> {
+    acp::split(key).map(|(agent, _)| agent).ok_or_else(|| "CONVERSATION_NOT_FOUND".into())
+}
+/// One place per app, so a slow start of one never holds up another.
 pub(crate) struct Service {
-    client: Mutex<Option<Arc<Client>>>,
+    slots: Vec<Mutex<Option<Arc<Client>>>>,
+}
+impl Default for Service {
+    fn default() -> Self {
+        Self { slots: acp::AGENTS.iter().map(|_| Mutex::new(None)).collect() }
+    }
+}
+impl Service {
+    fn slot(&self, agent: &AcpAgent) -> &Mutex<Option<Arc<Client>>> {
+        &self.slots[acp::AGENTS.iter().position(|row| row.id == agent.id).unwrap_or(0)]
+    }
 }
 struct Active {
     reply: String,
@@ -212,6 +239,7 @@ struct Permission {
     attempted: bool,
 }
 struct Client {
+    agent: &'static AcpAgent,
     host_session: Weak<Mutex<crate::host_application::Session>>,
     permission_mode: String,
     rpc: Arc<rpc::Rpc>,
@@ -253,7 +281,7 @@ pub(crate) fn executable() -> Result<PathBuf, String> {
     }
     for paths in paths {
         for p in std::env::split_paths(&paths) {
-            let candidate = p.join("agy.exe");
+            let candidate = p.join(if cfg!(windows) { "agy.exe" } else { "agy" });
             if p.is_absolute() && candidate.is_file() {
                 return std::fs::canonicalize(candidate)
                     .map_err(|_| "ANTIGRAVITY_CLI_NOT_INSTALLED".into());
@@ -263,6 +291,8 @@ pub(crate) fn executable() -> Result<PathBuf, String> {
     Err("ANTIGRAVITY_CLI_NOT_INSTALLED".into())
 }
 /// A fixed catalog for one test thread, so no test runs the installed agy.
+#[cfg(test)]
+thread_local!(static TEST_LAUNCH: std::cell::RefCell<Option<(PathBuf, Vec<String>)>> = const { std::cell::RefCell::new(None) });
 #[cfg(test)]
 thread_local!(static TEST_MODELS: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) });
 pub(crate) fn models() -> Result<Value, String> {
@@ -377,15 +407,15 @@ fn service(core: &RouterCore) -> Result<Arc<Service>, String> {
         .antigravity
         .clone())
 }
-fn observed_client(core:&RouterCore)->Result<Option<Arc<Client>>,String>{
+fn observed_client(core:&RouterCore,agent:&AcpAgent)->Result<Option<Arc<Client>>,String>{
  let service=service(core)?;
- let slot=service.client.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
+ let slot=service.slot(agent).lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
  Ok(slot.as_ref().filter(|c|!c.rpc.closed()).cloned())
 }
-fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
+fn client(core: &RouterCore, agent: &'static AcpAgent) -> Result<Arc<Client>, String> {
     let service = service(core)?;
     let mut slot = service
-        .client
+        .slot(agent)
         .lock()
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
     if let Some(c) = slot.as_ref().filter(|c| !c.rpc.closed()) {
@@ -393,16 +423,16 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     }
     // A failed startup must remain retryable, without leaving a live ACP client
     // whose native MCP tool discovery was cached while Host was restarting.
-    mcp_readiness::check(&native_mcp_servers()?)?;
+    if is_agy(agent) {
+        mcp_readiness::check(&native_mcp_servers()?)?;
+    }
     let target: Arc<Mutex<Weak<Client>>> = Arc::new(Mutex::new(Weak::new()));
     let weak = target.clone();
     let store = Arc::downgrade(&core.store);
-    let permission_mode = core.store.antigravity_permission_mode()?;
-    let mut cmd = Command::new(executable()?);
-    cmd.args(["acp", "--stdio", "--disable-telemetry", "--process-per-session"]);
-    configure_permissions(&mut cmd,&permission_mode)?;
-    let rpc = rpc::Rpc::start(
-        cmd,
+    let permission_mode = if is_agy(agent) { core.store.antigravity_permission_mode()? } else { "ASK".into() };
+    let start = if is_agy(agent) { rpc::Rpc::start } else { rpc::Rpc::start_owned };
+    let rpc = start(
+        launch(agent, &permission_mode)?,
         Arc::new(move |event| {
             let c = weak.lock().ok().and_then(|v| v.upgrade());
             if let (Some(c), Some(store)) = (c, store.upgrade()) {
@@ -414,8 +444,11 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
     if init["protocolVersion"] != 1 {
         return Err("ANTIGRAVITY_PROTOCOL_UNSUPPORTED".into());
     }
-    authenticate_cached(&rpc, &init)?;
+    if is_agy(agent) {
+        authenticate_cached(&rpc, &init)?;
+    }
     let c = Arc::new(Client {
+        agent,
         host_session:Arc::downgrade(&core.session),
         permission_mode,
         rpc,
@@ -442,6 +475,28 @@ fn client(core: &RouterCore) -> Result<Arc<Client>, String> {
         }
     });
     Ok(c)
+}
+/// The app's own ACP command, from the fixed table. Nothing a caller sends becomes part of it.
+fn launch(agent: &AcpAgent, permission_mode: &str) -> Result<Command, String> {
+    if is_agy(agent) {
+        let mut cmd = Command::new(executable()?);
+        cmd.args(agent.args);
+        configure_permissions(&mut cmd, permission_mode)?;
+        return Ok(cmd);
+    }
+    #[cfg(test)]
+    if let Some((program, args)) = TEST_LAUNCH.with(|v| v.borrow().clone()) {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        return Ok(cmd);
+    }
+    let mut cmd = crate::agent_setup::program(agent.program)?;
+    cmd.args(agent.args);
+    Ok(cmd)
+}
+/// `-32000` is the protocol's "sign in first". The sign-in itself stays in the app.
+fn explain(agent: &AcpAgent, code: String) -> String {
+    if !is_agy(agent) && code.ends_with(":-32000") { "AGENT_LOGIN_REQUIRED".into() } else { code }
 }
 // Initialize alone does not resolve native cached auth. AGY's first auth pass
 // may skip MCP reload before the account is ready; finish it before session
@@ -477,6 +532,70 @@ fn configured_mcp_servers(config:&Value)->Result<Value,String>{
     if !matches!(parsed.scheme(),"http"|"https") || !parsed.username().is_empty() || parsed.password().is_some() || parsed.query().is_some() || parsed.fragment().is_some(){return Err("ANTIGRAVITY_AGBRIO_MCP_ENDPOINT_INVALID".into())}
     Ok(json!([{"type":"http","name":"starling","url":url,"headers":[]}]))
 }
+/// The connection an app gets at the start of a session. The others keep the one in their own settings.
+fn mcp_servers(agent: &AcpAgent) -> Result<Value, String> {
+    if is_agy(agent) { native_mcp_servers() } else { Ok(json!([])) }
+}
+/// The protocol names what an option is for in `category`; the id is the app's own.
+fn config_option<'a>(config: &'a Value, category: &str) -> Option<&'a Value> {
+    let options = config["configOptions"].as_array()?;
+    options.iter().find(|o| o["category"] == category).or_else(|| options.iter().find(|o| o["id"] == category))
+}
+/// `(value, name)` of a select option, whose choices may be grouped.
+fn choices(option: &Value) -> Vec<(&str, &str)> {
+    let rows = option["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+    rows.iter()
+        .flat_map(|row| row["options"].as_array().map(Vec::as_slice).unwrap_or(std::slice::from_ref(row)))
+        .filter_map(|row| { let value = row["value"].as_str()?; Some((value, row["name"].as_str().unwrap_or(value))) })
+        .collect()
+}
+fn offered<'a>(config: &'a Value, category: &str) -> Vec<(&'a str, &'a str)> {
+    if let Some(option) = config_option(config, category) { return choices(option); }
+    let (list, id) = match category { "model" => ("/models/availableModels", "modelId"), "mode" => ("/modes/availableModes", "id"), _ => return Vec::new() };
+    config.pointer(list).and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|row| { let value = row[id].as_str()?; Some((value, row["name"].as_str().unwrap_or(value))) }).collect()
+}
+/// Asks the app for one of the choices it offered, and keeps only what it confirms.
+fn choose(rpc: &rpc::Rpc, sid: &str, config: &Value, category: &str, value: &str) -> Result<Value, String> {
+    if !offered(config, category).iter().any(|(id, _)| *id == value) { return Err("AGENT_OPTION_UNAVAILABLE".into()); }
+    let mut next;
+    if let Some(option) = config_option(config, category) {
+        if option["currentValue"] == value { return Ok(config.clone()); }
+        let changed = rpc.request("session/set_config_option", json!({"sessionId":sid,"configId":option["id"],"value":value}))?;
+        next = merge_native_configuration(config, &changed);
+        if config_option(&next, category).is_none_or(|option| option["currentValue"] != value) { return Err("AGENT_OPTION_UNCONFIRMED".into()); }
+    } else {
+        let (method, id) = if category == "model" { ("session/set_model", "modelId") } else { ("session/set_mode", "modeId") };
+        rpc.request(method, json!({"sessionId":sid,id:value}))?;
+        next = config.clone();
+    }
+    match category {
+        "model" if next["models"].is_object() => next["models"]["currentModelId"] = json!(value),
+        "mode" if next["modes"].is_object() => next["modes"]["currentModeId"] = json!(value),
+        _ => {}
+    }
+    Ok(next)
+}
+/// Working modes for the reply form, whichever of the two ways the app describes them.
+fn session_modes(config: &Value) -> Option<Value> {
+    if config["modes"].is_object() { return Some(config["modes"].clone()); }
+    let option = config_option(config, "mode")?;
+    Some(json!({"currentModeId":option["currentValue"],"availableModes":choices(option).into_iter().map(|(id,name)|json!({"id":id,"name":name})).collect::<Vec<_>>()}))
+}
+fn model_rows(config: &Value) -> Vec<Value> {
+    let efforts: Vec<_> = offered(config, "thought_level").into_iter().map(|(id, _)| json!({"reasoningEffort":id})).collect();
+    offered(config, "model").into_iter().map(|(id, name)| json!({"model":id,"displayName":name,"supportedReasoningEfforts":efforts})).collect()
+}
+/// What each app offers is only known from a conversation, so the newest one answers for the next.
+pub(crate) fn agent_models(core: &RouterCore, agent: &AcpAgent) -> Result<Value, String> {
+    if is_agy(agent) { return models(); }
+    let known = core.store.latest_managed_configuration(agent.id)?;
+    Ok(json!({"models":known.as_ref().map(model_rows).unwrap_or_default(),"selection":"NATIVE_SESSION_OPTIONS","knownAfterFirstConversation":known.is_none(),"startsModelTurn":false}))
+}
+/// Ready to take a new conversation. Looks for the installed program and starts nothing.
+pub(crate) fn available(agent: &AcpAgent) -> Result<(), String> {
+    if is_agy(agent) { executable().map(|_| ()) } else { crate::agent_setup::program(agent.program).map(|_| ()) }
+}
 // Native configuration is the only model identity source; never infer from text.
 fn config_model(config: &Value) -> Option<&str> {
     let options = config["configOptions"].as_array();
@@ -499,7 +618,7 @@ fn config_effort(config: &Value) -> Option<&str> {
     let effort = config["configOptions"]
         .as_array()?
         .iter()
-        .find(|o| o["id"] == "thought_level" || o["category"] == "thought_level")?["currentValue"]
+        .find(|o| o["category"] == "thought_level" || o["id"] == "thought_level")?["currentValue"]
         .as_str()?;
     if effort.is_empty() {
         None
@@ -585,19 +704,25 @@ fn apply_model_and_effort(
 fn runtime_configuration(config: &Value) -> Option<Value> {
     let model = config_model(config)?;
     let label = config.pointer("/models/availableModels").and_then(Value::as_array)
-        .and_then(|a| a.iter().find(|v| v["modelId"] == model)).and_then(|v| v["name"].as_str());
+        .and_then(|a| a.iter().find(|v| v["modelId"] == model)).and_then(|v| v["name"].as_str())
+        .or_else(|| offered(config, "model").into_iter().find(|(id, _)| *id == model).map(|(_, name)| name));
     let effort = config_effort(config);
     Some(json!({"model":model,"modelLabel":label,"effort":effort,"source":"NATIVE","observedAt":now()}))
 }
 pub(crate) fn observed_runtime(store: &RouterStore, key: &str) -> Option<Value> {
     let meta = store.managed_conversation(key).ok()?;
-    if meta.provider != "ANTIGRAVITY" || format!("{PREFIX}{}", meta.native_id) != key { return None; }
+    if acp::split(key).is_none_or(|(agent, native)| agent.id != meta.provider || native != meta.native_id) { return None; }
     runtime_configuration(&meta.configuration)
 }
 fn configuration(v: &Value) -> Value {
     json!({"models":v["models"],"configOptions":v["configOptions"],"modes":v["modes"]})
 }
 impl Client {
+    /// How this app reopens a conversation, or `None` when it only knows the ones it started itself.
+    fn reopen(&self) -> Option<&'static str> {
+        if is_agy(self.agent) || self.capabilities["loadSession"] == true { return Some("session/load"); }
+        self.capabilities.pointer("/sessionCapabilities/resume").filter(|v| !v.is_null()).map(|_| "session/resume")
+    }
     fn register(&self,store:&RouterStore,sid:&str,cwd:&str,config:Value)->Result<String,String>{self.register_mode(store,sid,cwd,config,true)}
     fn register_mode(
         &self,
@@ -607,13 +732,13 @@ impl Client {
         config: Value,
         watch:bool,
     ) -> Result<String, String> {
-        if sid.is_empty() || sid.len() > 256 || sid.chars().any(char::is_control) {
+        if !acp::valid_native(sid) {
             return Err("ANTIGRAVITY_NATIVE_IDENTITY_INVALID".into());
         }
-        let key = format!("{PREFIX}{sid}");
+        let key = format!("{}{sid}", self.agent.prefix);
         if watch{store.enable_codex_watch(
             &key,
-            "新 Antigravity 对话",
+            &format!("新 {} 对话", self.agent.label),
             cwd,
             &WatchSnapshot {
                 state: "IDLE".into(),
@@ -626,7 +751,7 @@ impl Client {
         store.register_managed_conversation(&ManagedConversation {
             thread_id: key.clone(),
             native_id: sid.into(),
-            provider: "ANTIGRAVITY".into(),
+            provider: self.agent.id.into(),
             cwd: cwd.into(),
             epoch: self.epoch.clone(),
             configuration: config.clone(),
@@ -654,6 +779,10 @@ impl Client {
         Ok(key)
     }
     fn unload_session(&self, store: &RouterStore, sid: &str) -> Result<bool, String> {
+        // Letting go of a conversation that cannot be opened again would end it.
+        if self.reopen().is_none() {
+            return Ok(false);
+        }
         let _gate = self
             .gate
             .lock()
@@ -690,14 +819,14 @@ impl Client {
             .remove(sid)
             .is_some();
         drop(_gate);
-        if removed {
+        if removed && (is_agy(self.agent) || self.capabilities.pointer("/sessionCapabilities/close").is_some_and(|v| !v.is_null())) {
             let _ = self.rpc.request("session/close", json!({"sessionId": sid}));
         }
         Ok(removed)
     }
     fn ensure(&self, core: &RouterCore, key: &str) -> Result<String, String> {
         let meta = core.store.managed_conversation(key)?;
-        if meta.provider != "ANTIGRAVITY" || format!("{PREFIX}{}", meta.native_id) != key {
+        if meta.provider != self.agent.id || format!("{}{}", self.agent.prefix, meta.native_id) != key {
             return Err("ANTIGRAVITY_TARGET_CHANGED".into());
         }
         let _gate = self
@@ -713,6 +842,7 @@ impl Client {
             live.last_used_at = now();
             return Ok(meta.native_id);
         }
+        let reopen = self.reopen().ok_or("AGENT_CANNOT_REOPEN")?;
         // Loading the exact native conversation replays its history, never a prompt.
         // Reject a native ownership/load failure; there is no takeover or clone path.
         let desired_model = config_model(&meta.configuration).map(str::to_owned);
@@ -726,27 +856,37 @@ impl Client {
             .ok_or("ANTIGRAVITY_TARGET_CHANGED")?
             .replay = Some(Vec::new());
         let loaded = match self.rpc.request(
-            "session/load",
-            json!({"sessionId":meta.native_id,"cwd":meta.cwd,"mcpServers":native_mcp_servers()?}),
+            reopen,
+            json!({"sessionId":meta.native_id,"cwd":meta.cwd,"mcpServers":mcp_servers(self.agent)?}),
         ) {
             Ok(v) => v,
-            Err(_) => {
+            Err(code) => {
                 self.sessions
                     .lock()
                     .ok()
                     .map(|mut s| s.remove(&meta.native_id));
-                return Err("ANTIGRAVITY_NATIVE_LOAD_UNAVAILABLE".into());
+                return Err(Some(explain(self.agent, code)).filter(|code| code == "AGENT_LOGIN_REQUIRED").unwrap_or_else(|| "ANTIGRAVITY_NATIVE_LOAD_UNAVAILABLE".into()));
             }
         };
         let observed_on_load = configuration(&loaded);
-        let confirmed_cfg = match apply_model_and_effort(
-            &self.rpc,
-            &meta.native_id,
-            &stored_config,
-            &observed_on_load,
-            desired_model.as_deref(),
-            desired_effort.as_deref(),
-        ) {
+        let restored = if is_agy(self.agent) {
+            apply_model_and_effort(
+                &self.rpc,
+                &meta.native_id,
+                &stored_config,
+                &observed_on_load,
+                desired_model.as_deref(),
+                desired_effort.as_deref(),
+            )
+        } else {
+            // A model the app no longer offers is not a reason to lose the conversation; what runs is shown.
+            let mut cfg = merge_native_configuration(&stored_config, &observed_on_load);
+            for (category, wanted) in [("model", desired_model.as_deref()), ("thought_level", desired_effort.as_deref())] {
+                if let Some(next) = wanted.and_then(|value| choose(&self.rpc, &meta.native_id, &cfg, category, value).ok()) { cfg = next; }
+            }
+            Ok(cfg)
+        };
+        let confirmed_cfg = match restored {
             Ok(cfg) => cfg,
             Err(err) => {
                 // Never silently fall back to the default model; record the actual native
@@ -787,6 +927,10 @@ impl Client {
             .get_mut(&meta.native_id)
             .map(|s| (s.replay.take(), s.replay_error))
             .ok_or("ANTIGRAVITY_NATIVE_HISTORY_UNCONFIRMED")?;
+        // Reopening does not have to replay. Without a replay the messages kept here stay.
+        if !is_agy(self.agent) && (invalid || replay.as_ref().is_none_or(Vec::is_empty)) {
+            return Ok(meta.native_id);
+        }
         if invalid {
             self.sessions
                 .lock()
@@ -959,6 +1103,27 @@ impl Client {
             return;
         };
         match update["sessionUpdate"].as_str() {
+            Some("config_option_update" | "current_mode_update") => {
+                let confirmed = self.sessions.lock().ok().and_then(|mut s| {
+                    let live = s.get_mut(sid)?;
+                    if update["configOptions"].is_array() {
+                        live.configuration = merge_native_configuration(&live.configuration, &json!({"configOptions":update["configOptions"]}));
+                    }
+                    if let Some(mode) = update["currentModeId"].as_str().filter(|_| live.configuration["modes"].is_object()) {
+                        live.configuration["modes"]["currentModeId"] = json!(mode);
+                    }
+                    Some(live.configuration.clone())
+                });
+                if let (Some(config), Ok(mut meta)) = (confirmed, store.managed_conversation(&key)) {
+                    if meta.epoch == self.epoch {
+                        if let Some(runtime) = runtime_configuration(&config) {
+                            router_core::store::codex_watch::record_runtime(&key, &cwd, runtime);
+                        }
+                        meta.configuration = config;
+                        let _ = store.register_managed_conversation(&meta);
+                    }
+                }
+            }
             Some("session_info_update") => {
                 if let Some(title) = update["title"].as_str().filter(|v| {
                     !v.trim().is_empty()
@@ -1066,7 +1231,20 @@ impl Client {
 pub(crate) fn catalog(
     core: &RouterCore,
 ) -> Result<crate::host_application::ExistingCodexThreadCatalog, String> {
-    let c = observed_client(core)?.ok_or("ANTIGRAVITY_SERVICE_UNAVAILABLE_READ_ONLY")?;
+    let mut all = crate::host_application::ExistingCodexThreadCatalog { threads: Vec::new(), complete: true };
+    let mut failure = "ANTIGRAVITY_SERVICE_UNAVAILABLE_READ_ONLY".to_string();
+    let mut read = false;
+    // Only the apps already running are asked; none is started to fill a list.
+    for agent in acp::AGENTS {
+        let Some(client) = observed_client(core, agent)? else { continue };
+        match client_catalog(&client) {
+            Ok(rows) => { read = true; all.complete &= rows.complete; all.threads.extend(rows.threads); }
+            Err(code) => failure = code,
+        }
+    }
+    if read { Ok(all) } else { Err(failure) }
+}
+fn client_catalog(c: &Client) -> Result<crate::host_application::ExistingCodexThreadCatalog, String> {
     if c.capabilities
         .pointer("/sessionCapabilities/list")
         .is_none()
@@ -1097,11 +1275,12 @@ pub(crate) fn catalog(
             let label = row["title"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or("未命名 Antigravity 对话");
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("未命名 {} 对话", c.agent.label));
             threads.push(crate::host_application::ExistingCodexThreadCandidate {
-                id: format!("{PREFIX}{sid}"),
+                id: format!("{}{sid}", c.agent.prefix),
                 label: label.chars().take(120).collect(),
-                preview: Some("Antigravity".into()),
+                preview: Some(c.agent.label.into()),
                 updated_at: None,
                 project_provenance: Some(cwd.into()),
                 recency_at: None,
@@ -1124,13 +1303,14 @@ pub(crate) fn catalog(
     })
 }
 pub(crate) fn enable(core: &RouterCore, key: &str) -> Result<(), String> {
+    let (agent, sid) = acp::split(key).ok_or("ANTIGRAVITY_NATIVE_IDENTITY_INVALID")?;
     if core.store.send_chat_context(key).is_ok() {
-        client(core)?.ensure(core, key)?;
+        client(core, agent)?.ensure(core, key)?;
         return Ok(());
     }
     if core.store.managed_conversation(key).is_ok() {
         let meta = core.store.managed_conversation(key)?;
-        let c = client(core)?;
+        let c = client(core, agent)?;
         c.register(&core.store, &meta.native_id, &meta.cwd, meta.configuration)?;
         c.sessions
             .lock()
@@ -1144,10 +1324,7 @@ pub(crate) fn enable(core: &RouterCore, key: &str) -> Result<(), String> {
         .into_iter()
         .find(|r| r.id == key)
         .ok_or("ANTIGRAVITY_NATIVE_SESSION_NOT_FOUND")?;
-    let c = client(core)?;
-    let sid = key
-        .strip_prefix(PREFIX)
-        .ok_or("ANTIGRAVITY_NATIVE_IDENTITY_INVALID")?;
+    let c = client(core, agent)?;
     let cwd = row
         .project_provenance
         .ok_or("ANTIGRAVITY_NATIVE_ROOT_INVALID")?;
@@ -1170,22 +1347,24 @@ fn apply_creation_label(store: &RouterStore, key: &str, label: Option<&str>) -> 
 pub(crate) fn progress(core: &RouterCore, key: &str) -> Option<Value> {
     // Observe the existing process only. No launch, native read or task mutation.
     let service=service(core).ok()?;
-    let client=service.client.lock().ok()?.clone()?;
+    let client=service.slot(agent_of(key).ok()?).lock().ok()?.clone()?;
     let sessions=client.sessions.lock().ok()?;
     let live=sessions.values().find(|v|v.key==key)?;
     Some(live.progress.view(live.is_busy(),!client.rpc.closed()))
 }
 pub(crate) fn create_empty(
     core: &RouterCore,
+    agent: &'static AcpAgent,
     request: &str,
     directory: &str,
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Value, String> {
-    create_empty_for(core, request, directory, model, effort, None, false)
+    create_empty_for(core, agent, request, directory, model, effort, None, false)
 }
 pub(crate) fn create_empty_for(
     core: &RouterCore,
+    agent: &'static AcpAgent,
     request: &str,
     directory: &str,
     model: Option<&str>,
@@ -1194,26 +1373,42 @@ pub(crate) fn create_empty_for(
     assistant: bool,
 ) -> Result<Value, String> {
     if label.is_some_and(|s|s.trim().is_empty()||s.chars().count()>120||s.chars().any(char::is_control)) { return Err("WATCH_LABEL_INVALID".into()); }
-    let owner_default=if model.is_none(){defaults::creation_model()?}else{None};
+    let owner_default=if model.is_none()&&is_agy(agent){defaults::creation_model()?}else{None};
     let model=model.or(owner_default.as_deref());
-    preflight(model, effort)?;
-    let c = client(core)?;
-    let created = c
-        .rpc
-        .request("session/new", json!({"cwd":directory,"mcpServers":native_mcp_servers()?}))?;
+    if is_agy(agent) {
+        preflight(model, effort)?;
+    }
+    let c = client(core, agent)?;
+    let created = match c.rpc.request("session/new", json!({"cwd":directory,"mcpServers":mcp_servers(agent)?})) {
+        Ok(created) => created,
+        Err(code) => {
+            let code = explain(agent, code);
+            drop(c);
+            // Signing in happens in the app itself; the next attempt starts it afresh and sees it.
+            if code == "AGENT_LOGIN_REQUIRED" { retire(&*service(core)?, agent); }
+            return Err(code);
+        }
+    };
     let sid = created["sessionId"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 256)
         .ok_or("ANTIGRAVITY_NATIVE_IDENTITY_UNCONFIRMED")?;
+    let mut offer = configuration(&created);
+    if !is_agy(agent) {
+        // Before anything is recorded: a model this app does not have never falls back to another.
+        for (category, wanted) in [("model", model), ("thought_level", effort)] {
+            if let Some(value) = wanted { offer = choose(&c.rpc, sid, &offer, category, value)?; }
+        }
+    }
     if assistant {
-        core.store.checkpoint_assistant_created_chat(request,&json!({"provider":"ANTIGRAVITY","threadId":format!("{PREFIX}{sid}"),"directory":directory,"firstMessageSent":false,"registration":"PENDING","automaticRetry":false}))?;
+        core.store.checkpoint_assistant_created_chat(request,&json!({"provider":agent.id,"threadId":format!("{}{sid}",agent.prefix),"directory":directory,"firstMessageSent":false,"registration":"PENDING","automaticRetry":false}))?;
     } else {
         core.store
             .checkpoint_owner_conversation_created(request, sid)?;
     }
-    let key = c.register(&core.store, sid, directory, configuration(&created))?;
+    let key = c.register(&core.store, sid, directory, offer)?;
     apply_creation_label(&core.store, &key, label)?;
-    if let Some(model) = model {
+    if let Some(model) = model.filter(|_| is_agy(agent)) {
         let selected = c.rpc.request(
             "session/set_model",
             json!({"sessionId":sid,"modelId":model}),
@@ -1249,13 +1444,13 @@ pub(crate) fn create_empty_for(
 }
 pub(crate) fn auto_continue_state(core:&RouterCore,key:&str)->Result<Value,String>{
  let svc=service(core)?;
- if !svc.client.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?.as_ref().is_some_and(|c|!c.rpc.closed()){return Err("AUTO_CONTINUE_ADAPTER_NOT_LOADED".into())}
+ if !svc.slot(agent_of(key)?).lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?.as_ref().is_some_and(|c|!c.rpc.closed()){return Err("AUTO_CONTINUE_ADAPTER_NOT_LOADED".into())}
  state(core,key)
 }
 // Observe only an existing ACP client. Calling client() here would start a
 // provider merely to render the watch list.
 pub(crate) fn observe_watch(core:&RouterCore,w:&mut router_core::store::codex_watch::CodexWatch){
- let client=core.session.try_lock().ok().and_then(|s|s.antigravity.client.try_lock().ok().and_then(|c|c.clone()));
+ let client=agent_of(&w.thread_id).ok().and_then(|agent|core.session.try_lock().ok().and_then(|s|s.antigravity.slot(agent).try_lock().ok().and_then(|c|c.clone())));
  let Some(c)=client.filter(|c|!c.rpc.closed())else{if w.snapshot.state=="RUNNING"{w.snapshot.state="UNKNOWN".into();}return};
  let Ok(sessions)=c.sessions.try_lock()else{return};
  let live=sessions.values().find(|s|s.key==w.thread_id);
@@ -1266,16 +1461,17 @@ pub(crate) fn observe_watch(core:&RouterCore,w:&mut router_core::store::codex_wa
 }
 fn ensure_send_context(core:&RouterCore,key:&str)->Result<(),String>{
  if core.store.managed_conversation(key).is_ok(){return Ok(())}
- let sid=key.strip_prefix(PREFIX).filter(|s|!s.is_empty()&&s.len()<=256&&!s.chars().any(char::is_control)).ok_or("CONVERSATION_NOT_FOUND")?;
+ let (agent,sid)=acp::split(key).ok_or("CONVERSATION_NOT_FOUND")?;
  let row=catalog(core)?.threads.into_iter().find(|r|r.id==key).ok_or("CONVERSATION_NOT_FOUND")?;
  let cwd=row.project_provenance.ok_or("ANTIGRAVITY_NATIVE_ROOT_INVALID")?;
- core.store.register_managed_conversation(&ManagedConversation{thread_id:key.into(),native_id:sid.into(),provider:"ANTIGRAVITY".into(),cwd,epoch:"native-catalog".into(),configuration:json!({})})
+ core.store.register_managed_conversation(&ManagedConversation{thread_id:key.into(),native_id:sid.into(),provider:agent.id.into(),cwd,epoch:"native-catalog".into(),configuration:json!({})})
 }
 pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
     ensure_send_context(core,key)?;
+    let agent = agent_of(key)?;
     let mut w = core.store.send_chat_context(key)?;
     let meta = core.store.managed_conversation(key)?;
-    let c = observed_client(core)?;
+    let c = observed_client(core, agent)?;
     let (loaded, live_runtime, active) = if let Some(c)=&c {
         let sessions = c
             .sessions
@@ -1293,11 +1489,11 @@ pub(crate) fn state(core: &RouterCore, key: &str) -> Result<Value, String> {
         .permissions
         .lock()
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
-    permissions.iter().filter(|(_,p)|p.session==meta.native_id&&p.generation==w.generation).map(|(id,p)|json!({"requestId":id,"revision":1,"kind":"APPROVAL","method":"session/request_permission","reason":if p.attempted{"权限答复送达未确认，请核对原生会话；不会重复发送"}else{"Antigravity 请求执行权限"},"deliveryStatus":if p.attempted{"UNKNOWN"}else{"READY"},"choices":p.options.iter().filter(|_|!p.attempted).filter(|o|matches!(o["kind"].as_str(),Some("allow_once"|"reject_once"))).map(|o|json!({"id":o["optionId"],"label":o["name"]})).collect::<Vec<_>>(),"questions":[],"isBlocking":true,"responseSent":false})).collect::<Vec<_>>() }else{Vec::new()};
+    permissions.iter().filter(|(_,p)|p.session==meta.native_id&&p.generation==w.generation).map(|(id,p)|json!({"requestId":id,"revision":1,"kind":"APPROVAL","method":"session/request_permission","reason":if p.attempted{"权限答复送达未确认，请核对原生会话；不会重复发送".into()}else{format!("{} 请求执行权限",agent.label)},"deliveryStatus":if p.attempted{"UNKNOWN"}else{"READY"},"choices":p.options.iter().filter(|_|!p.attempted).filter(|o|matches!(o["kind"].as_str(),Some("allow_once"|"reject_once"))).map(|o|json!({"id":o["optionId"],"label":o["name"]})).collect::<Vec<_>>(),"questions":[],"isBlocking":true,"responseSent":false})).collect::<Vec<_>>() }else{Vec::new()};
     let history = core.store.managed_public_history(key, None)?;
-    let task_tree = subagents::tree(&meta.native_id);
+    let task_tree = if is_agy(agent) { json!(subagents::tree(&meta.native_id)) } else { Value::Null };
     Ok(
-        json!({"provider":"ANTIGRAVITY","progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"inputBlocker":if loaded{None}else{Some("ANTIGRAVITY_SESSION_NOT_LOADED_READ_ONLY")},"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"taskTree":task_tree,"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":true,"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":"NATIVE_CONCURRENT_PROMPT"}}),
+        json!({"provider":agent.id,"progress":progress(core,key),"runtime":w.runtime,"watch":w,"host":std::env::var("COMPUTERNAME").unwrap_or_default(),"inputReady":loaded,"inputBlocker":if loaded{None}else{Some("ANTIGRAVITY_SESSION_NOT_LOADED_READ_ONLY")},"ownedTurnId":active,"controllableTurnId":active,"externalBusy":active.is_some(),"replies":core.store.watch_replies(key)?,"requests":requests,"goal":null,"publicMessages":history["messages"],"historyRevision":format!("acp:{}",meta.epoch),"taskTree":task_tree,"activity":active.as_ref().map(|_|if progress(core,key).is_some_and(|p|p["phase"]=="THINKING"){"THINKING"}else{"EXECUTING"}),"checkedAt":if loaded{now()}else{w.checked_at},"sendCapabilities":{"queue":true,"steer":is_agy(agent),"permissionBypass":false,"receiptBasis":"NATIVE_PROMPT_RESULT","nativeTurnIdExposed":false,"steerMechanism":if is_agy(agent){Some("NATIVE_CONCURRENT_PROMPT")}else{None}}}),
     )
 }
 fn now() -> i64 {
@@ -1331,7 +1527,17 @@ pub(crate) fn validate_send_with_turn(
     if !matches!(mode, "SEND" | "AUTO" | "QUEUE" | "STEER") {
         return Err("ANTIGRAVITY_SEND_OPTIONS_UNSUPPORTED".into());
     }
-    if options.model.is_some() || options.effort.is_some() {
+    if mode == "STEER" && !can_steer(key) {
+        return Err("AGENT_STEER_UNSUPPORTED".into());
+    }
+    if !can_steer(key) {
+        let known = core.store.managed_conversation(key)?.configuration;
+        for (category, wanted) in [("model", &options.model), ("thought_level", &options.effort)] {
+            if wanted.as_deref().is_some_and(|value| !offered(&known, category).iter().any(|(id, _)| *id == value)) {
+                return Err("AGENT_OPTION_UNAVAILABLE".into());
+            }
+        }
+    } else if options.model.is_some() || options.effort.is_some() {
         preflight(options.model.as_deref(), options.effort.as_deref())?;
     }
     let view = state(core, key)?;
@@ -1403,7 +1609,7 @@ pub(crate) fn send_with_turn(
     let options: ReplyOptions =
         serde_json::from_value(input.options.clone()).map_err(|_| "REPLY_OPTIONS_INVALID")?;
     validate_send_with_turn(core, key, generation, mode, expected_turn_id.as_deref(), &options)?;
-    let c = client(core)?;
+    let c = client(core, agent_of(key)?)?;
     let sid = c.ensure(core, key)?;
     // Validate attachments before acquiring c.gate to prevent AB-BA deadlock with pump().
     {
@@ -1637,14 +1843,14 @@ pub(crate) fn send_with_turn(
     Ok(json!(core.store.watch_reply(&input.id)?))
 }
 pub(crate) fn notice_preflight(core:&RouterCore,key:&str,idle_only:bool)->Result<(router_core::store::codex_watch::CodexWatch,String,Option<String>),String>{
- let c=client(core)?;let sid=c.ensure(core,key)?;let view=state(core,key)?;
+ let c=client(core,agent_of(key)?)?;let sid=c.ensure(core,key)?;let view=state(core,key)?;
  if view["requests"].as_array().is_some_and(|v|!v.is_empty()){return Err("ANTIGRAVITY_PERMISSION_PENDING".into());}
  let busy=c.sessions.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?.get(&sid).is_none_or(|l|l.active.is_some());
  if idle_only&&busy{return Err("PATROL_ROOT_CHANGED_NOT_SENT".into());}
  let w=core.store.send_chat_context(key)?;core.store.record_codex_watch(key,w.generation,&w.snapshot)?;let w=core.store.send_chat_context(key)?;let turn=w.snapshot.turn_id.clone();Ok((w,if busy{"QUEUE"}else{"SEND"}.into(),turn))
 }
-pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>{let c=client(core)?;let sid=c.ensure(core,&r.thread_id)?;pump(core.store.clone(),c,sid);Ok(())}
-pub(crate) fn active_in(service:&Service,key:&str)->bool{service.client.lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.is_busy())))).unwrap_or(false)}
+pub(crate) fn submit_prepared(core:&RouterCore,r:&WatchReply)->Result<(),String>{let c=client(core,agent_of(&r.thread_id)?)?;let sid=c.ensure(core,&r.thread_id)?;pump(core.store.clone(),c,sid);Ok(())}
+pub(crate) fn active_in(service:&Service,key:&str)->bool{let Ok(agent)=agent_of(key)else{return false};service.slot(agent).lock().ok().and_then(|c|c.as_ref().map(|c|c.sessions.lock().ok().is_none_or(|s|s.values().any(|l|l.key==key&&l.is_busy())))).unwrap_or(false)}
 #[derive(Clone, Debug)]
 pub(crate) struct ActiveInfo {
     pub control_token: Option<String>,
@@ -1653,7 +1859,7 @@ pub(crate) struct ActiveInfo {
     pub has_pending_permission: bool,
 }
 pub(crate) fn active_info_in(service: &Service, key: &str) -> Option<ActiveInfo> {
-    let client = service.client.try_lock().ok()?.as_ref()?.clone();
+    let client = service.slot(agent_of(key).ok()?).try_lock().ok()?.as_ref()?.clone();
     if client.rpc.closed() {
         return None;
     }
@@ -1672,12 +1878,12 @@ pub(crate) fn active_info_in(service: &Service, key: &str) -> Option<ActiveInfo>
     })
 }
 pub(crate) fn unload_session(core: &RouterCore, key: &str) -> Result<bool, String> {
-    let Some(sid) = key.strip_prefix(PREFIX) else {
+    let Some((agent, sid)) = acp::split(key) else {
         return Ok(false);
     };
     let svc = service(core)?;
     let existing = svc
-        .client
+        .slot(agent)
         .lock()
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
         .as_ref()
@@ -1686,12 +1892,39 @@ pub(crate) fn unload_session(core: &RouterCore, key: &str) -> Result<bool, Strin
     let Some(c) = existing else {
         return Ok(false);
     };
-    c.unload_session(&core.store, sid)
+    let removed = c.unload_session(&core.store, sid)?;
+    drop(c);
+    retire(&svc, agent);
+    Ok(removed)
+}
+/// Ends an app's process once Starling holds none of its conversations. Antigravity runs one
+/// process per conversation itself, so closing the conversation is already enough there.
+fn retire(service: &Service, agent: &AcpAgent) {
+    if is_agy(agent) {
+        return;
+    }
+    let ended = service.slot(agent).lock().ok().and_then(|mut slot| {
+        // Anyone still using the client holds a reference of its own; the next pass tries again.
+        slot.take_if(|c| Arc::strong_count(c) == 1 && c.sessions.lock().is_ok_and(|s| s.is_empty()))
+    });
+    drop(ended);
 }
 pub(crate) fn unload_idle_sessions(core: &RouterCore, max_idle_ms: i64) -> Result<Value, String> {
+    let mut total = json!({"unloadedCount":0,"unloadedThreadIds":[],"remainingLoadedCount":0,"clientRunning":false});
+    for agent in acp::AGENTS {
+        let part = unload_idle(core, agent, max_idle_ms)?;
+        for key in ["unloadedCount", "remainingLoadedCount"] {
+            total[key] = json!(total[key].as_u64().unwrap_or(0) + part[key].as_u64().unwrap_or(0));
+        }
+        if let (Some(all), Some(ids)) = (total["unloadedThreadIds"].as_array_mut(), part["unloadedThreadIds"].as_array()) { all.extend(ids.iter().cloned()); }
+        total["clientRunning"] = json!(total["clientRunning"] == true || part["clientRunning"] == true);
+    }
+    Ok(total)
+}
+fn unload_idle(core: &RouterCore, agent: &AcpAgent, max_idle_ms: i64) -> Result<Value, String> {
     let svc = service(core)?;
     let existing = svc
-        .client
+        .slot(agent)
         .lock()
         .map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?
         .as_ref()
@@ -1720,6 +1953,8 @@ pub(crate) fn unload_idle_sessions(core: &RouterCore, max_idle_ms: i64) -> Resul
         .lock()
         .map(|s| s.len())
         .unwrap_or(0);
+    drop(c);
+    retire(&svc, agent);
     Ok(json!({
         "unloadedCount": unloaded.len(),
         "unloadedThreadIds": unloaded,
@@ -1755,7 +1990,10 @@ pub(crate) fn maintain(core: &RouterCore) {
         .name("agy-idle-unload".into())
         .spawn(move || {
             let _reset = Reset;
-            let _ = unload_idle_sessions(&core, 60 * 60_000);
+            for agent in acp::AGENTS {
+                // The others keep one whole process alive, and reopening them costs no tokens.
+                let _ = unload_idle(&core, agent, if is_agy(agent) { 60 } else { 15 } * 60_000);
+            }
         })
         .is_err()
     {
@@ -1772,14 +2010,17 @@ pub(crate) fn reconcile_orphaned_sending(core: &RouterCore, at: i64) -> usize {
     reconcile_orphaned_sending_now(core, at)
 }
 fn reconcile_orphaned_sending_now(core: &RouterCore, at: i64) -> usize {
-    let Ok(stale) = core.store.stale_sending_watch_replies(PREFIX, at.saturating_sub(60_000)) else {
+    acp::AGENTS.iter().map(|agent| reconcile_agent(core, agent, at)).sum()
+}
+fn reconcile_agent(core: &RouterCore, agent: &AcpAgent, at: i64) -> usize {
+    let Ok(stale) = core.store.stale_sending_watch_replies(agent.prefix, at.saturating_sub(60_000)) else {
         return 0;
     };
     if stale.is_empty() {
         return 0;
     }
     let live_client = service(core).ok().and_then(|s| {
-        s.client
+        s.slot(agent)
             .lock()
             .ok()
             .and_then(|slot| slot.as_ref().filter(|c| !c.rpc.closed()).cloned())
@@ -1808,11 +2049,11 @@ fn reconcile_orphaned_sending_now(core: &RouterCore, at: i64) -> usize {
     reconciled
 }
 pub(crate) fn dispatch_queue(core: &RouterCore, rows: &[WatchReply]) {
-    for r in rows.iter().filter(|r| r.thread_id.starts_with(PREFIX)) {
+    for (r, agent) in rows.iter().filter_map(|r| Some((r, agent_of(&r.thread_id).ok()?))) {
         if core.store.watch_failure_breaker_tripped(&r.thread_id) == Ok(true) {
             continue;
         }
-        if let Ok(c) = client(core) {
+        if let Ok(c) = client(core, agent) {
             if let Ok(sid) = c.ensure(core, &r.thread_id) {
                 pump(core.store.clone(), c, sid);
             }
@@ -1854,6 +2095,23 @@ fn pump(store: Arc<RouterStore>, c: Arc<Client>, sid: String) {
             let _cache = crate::attachment_cache::guard()?;
             crate::watch_chat::acp_attachment_blocks(&w, &r.text, &options, native_images)?
         };
+        if !is_agy(c.agent) {
+            let mut meta = store.managed_conversation(&key)?;
+            let mut cfg = c.sessions.lock().map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?.get(&sid).map(|l| l.configuration.clone()).unwrap_or_else(|| meta.configuration.clone());
+            for (category, wanted) in [("mode", &options.mode), ("model", &options.model), ("thought_level", &options.effort)] {
+                if let Some(value) = wanted.as_deref() { cfg = choose(&c.rpc, &sid, &cfg, category, value)?; }
+            }
+            if cfg != meta.configuration {
+                if let Some(runtime) = runtime_configuration(&cfg) {
+                    router_core::store::codex_watch::record_runtime(&key, &w.cwd, runtime);
+                }
+                if let Some(live) = c.sessions.lock().map_err(|_| "ANTIGRAVITY_SERVICE_UNAVAILABLE")?.get_mut(&sid) { live.configuration = cfg.clone(); }
+                meta.configuration = cfg;
+                store.register_managed_conversation(&meta)?;
+            }
+            let claimed = store.claim_watch_reply(&r.id)?;
+            return Ok((text, prompt_blocks, claimed, options.model));
+        }
         if let Some(requested_mode) = options.mode.as_deref() {
             let mut meta = store.managed_conversation(&key)?;
             let current_mode = meta
@@ -2049,7 +2307,7 @@ pub(crate) fn validate_response(
 ) -> Result<(), String> {
     let w = core.store.send_chat_context(key)?;
     let sid = core.store.managed_conversation(key)?.native_id;
-    let c = client(core)?;
+    let c = client(core, agent_of(key)?)?;
     let permissions = c
         .permissions
         .lock()
@@ -2075,6 +2333,7 @@ pub(crate) fn validate_response(
 }
 pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String> {
     let key = c.thread_id().to_string();
+    let agent = agent_of(&key)?;
     match c {
         ChatCommand::History { cursor, .. } => {
             let before = cursor
@@ -2121,7 +2380,7 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
             if w.generation != generation {
                 return Err("REPLY_TARGET_CHANGED_REFRESH".into());
             }
-            let c = client(core)?;
+            let c = client(core, agent)?;
             c.ensure(core, &key)?;
             state(core, &key)
         }
@@ -2146,10 +2405,13 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
             Ok(json!({"ok":true,"deliveryConfirmed":false}))
         }
         ChatCommand::Options { .. } => {
-            let list = models()
-                .ok()
-                .and_then(|v| v["models"].as_array().cloned())
-                .unwrap_or_default()
+            let known = core.store.managed_conversation(&key).ok().map(|m| m.configuration);
+            let rows = if is_agy(agent) {
+                models().ok().and_then(|v| v["models"].as_array().cloned()).unwrap_or_default()
+            } else {
+                known.as_ref().map(model_rows).unwrap_or_default()
+            };
+            let list = rows
                 .into_iter()
                 .filter_map(|m| {
                     let id = m["model"].as_str()?;
@@ -2161,14 +2423,11 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
                     }))
                 })
                 .collect::<Vec<_>>();
-            let session_modes = core.store.managed_conversation(&key).ok().and_then(|m| {
-                let modes = &m.configuration["modes"];
-                modes.is_object().then(|| modes.clone())
-            });
-            Ok(json!({"models":list,"modes":session_modes,"permissions":"NATIVE_REQUESTS","modelSelection":"NATIVE_MODEL_VARIANT"}))
+            let session_modes = known.as_ref().and_then(session_modes);
+            Ok(json!({"models":list,"modes":session_modes,"permissions":"NATIVE_REQUESTS","modelSelection":if is_agy(agent){"NATIVE_MODEL_VARIANT"}else{"NATIVE_SESSION_OPTIONS"}}))
         }
         ChatCommand::Stop { turn_id, .. } => {
-            let c = client(core)?;
+            let c = client(core, agent)?;
             let sid = core.store.managed_conversation(&key)?.native_id;
             let valid = c
                 .sessions
@@ -2185,7 +2444,7 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
         ChatCommand::Respond {
             request_id, input, ..
         } => {
-            let c = client(core)?;
+            let c = client(core, agent)?;
             let w = core.store.send_chat_context(&key)?;
             let sid = core.store.managed_conversation(&key)?.native_id;
             if input.revision != 1 || input.answers.is_some() {
@@ -2231,7 +2490,7 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
             generation,
             child_id,
             ..
-        } => {
+        } if is_agy(agent) => {
             let w = core.store.send_chat_context(&key)?;
             if w.generation != generation {
                 return Err("REPLY_TARGET_CHANGED_REFRESH".into());
@@ -2245,11 +2504,13 @@ pub(crate) fn command(core: &RouterCore, c: ChatCommand) -> Result<Value, String
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod acp_tests;
 
 /// Owner setting is durable. Never terminate an old process to change permissions.
 pub(crate) fn permissions(core:&RouterCore)->Result<Value,String>{
  let configured=core.store.antigravity_permission_mode()?;let service=service(core)?;
- let slot=service.client.lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
+ let slot=service.slot(ANTIGRAVITY).lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
  let effective=slot.as_ref().filter(|c|!c.rpc.closed()).map(|c|c.permission_mode.as_str());
  let queued=defaults::queued_messages().unwrap_or_else(|_|"queue".into());
  Ok(json!({"defaultMode":configured,"runningMode":effective,"pendingNextLaunch":effective.is_some_and(|m|m!=configured),"queuedMessages":queued,"automaticRestart":false,"scope":"LOCAL_AGY_PROCESS","administrator":false}))

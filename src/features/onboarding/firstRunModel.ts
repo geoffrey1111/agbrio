@@ -1,13 +1,14 @@
 import type {CodexConnectionStatus} from '../workbench/CodexConnection';
 import type {HostedStatus} from '../workbench/HostedConnection';
+import {acpAgent} from '../workbench/acpAgents';
 export type SetupAgent='CODEX'|'CLAUDE_CODE'|'ANTIGRAVITY';
 export const SETUP_AGENTS:SetupAgent[]=['CLAUDE_CODE','CODEX','ANTIGRAVITY'];
 export const agentName:Record<SetupAgent,string>={CODEX:'Codex',CLAUDE_CODE:'Claude Code',ANTIGRAVITY:'Antigravity'};
-export const agentOf=(id:string):SetupAgent|null=>id.startsWith('claude_code:')?'CLAUDE_CODE':id.startsWith('antigravity:')?'ANTIGRAVITY':id.includes(':')?null:'CODEX';
+export const agentOf=(id:string):string|null=>id.startsWith('claude_code:')?'CLAUDE_CODE':acpAgent(id)?.id??(id.includes(':')?null:'CODEX');
 /** One screen per user goal; background actions inside a goal run in place. */
 export type SetupStep='CHOOSE'|'CONNECT'|'RULES'|'TEAM'|'PHONE'|'DONE';
-export type SetupSnapshot={shared?:CodexConnectionStatus;claudeLoaded?:boolean;mcpUrl?:string|null;hasGrant?:boolean;hosted?:HostedStatus;origin?:string|null;publicReady?:boolean;devices?:{id:string;label:string}[];existingUse?:boolean};
-export type SetupPreference={version:1;disposition:'PENDING'|'SKIPPED'|'COMPLETED'|'EXISTING';agents:SetupAgent[];/** Other CLIs the owner uses. They follow the rules but cannot be given work yet. */extras?:string[];manager?:SetupAgent;step:SetupStep;needsCheck?:SetupStep};
+export type SetupSnapshot={platform?:string;shared?:CodexConnectionStatus;claudeLoaded?:boolean;mcpUrl?:string|null;hasGrant?:boolean;hosted?:HostedStatus;origin?:string|null;publicReady?:boolean;devices?:{id:string;label:string}[];existingUse?:boolean};
+export type SetupPreference={version:1;disposition:'PENDING'|'SKIPPED'|'COMPLETED'|'EXISTING';agents:SetupAgent[];/** Other apps the owner uses. They follow the rules and take work, but are not offered as the main agent. */extras?:string[];manager?:SetupAgent;step:SetupStep;needsCheck?:SetupStep};
 export const SETUP_STORAGE_KEY='agbrio.desktop-first-run.v1';
 export const OPEN_SETUP_EVENT='agbrio:open-first-run';
 export const setupStorage:Pick<Storage,'getItem'|'setItem'>={getItem:key=>{try{return window.localStorage.getItem(key);}catch{return null;}},setItem:(key,value)=>{try{window.localStorage.setItem(key,value);}catch{/* A blocked preference store must not block the owner. */}}};

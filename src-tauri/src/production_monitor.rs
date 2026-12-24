@@ -209,7 +209,7 @@ pub(crate) fn notify(core:&RouterCore,c:&Config,key:&str,target:&str,text:String
  if core.store.watch_failure_breaker_tripped(target)==Ok(true){return Err("TARGET_FAILURE_BREAKER_TRIPPED".into())}
  let event=json!({"id":request,"key":key,"target":target,"text":text,"at":at,"state":"CLAIMED_NO_REPLAY"});
  if !core.store.production_monitor_claim(&request,&event)?{return Ok(request)}
- let expected_turn_id=if target.starts_with(crate::antigravity::PREFIX){None}else{watch.snapshot.turn_id};
+ let expected_turn_id=if crate::antigravity::owns(&target){None}else{watch.snapshot.turn_id};
  let command=crate::watch_chat::ChatCommand::Send{thread_id:target.into(),id:request.clone(),generation:watch.generation,source_sequence:None,expected_turn_id,mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
  let result=crate::watch_chat::command(core,command);
  let mut event=event;event["result"]=match result{Ok(v)=>v,Err(e)=>json!({"errorCode":e,"automaticRetry":false})};
@@ -296,7 +296,7 @@ fn check_members(core:&RouterCore,c:&Config,_revision:i64,at:i64)->Result<(),Str
  let report=crate::chain_autosync::invoke_adapter(json!({"queryPatrol":true,"config":{"cli":cli,"zoneIds":c.zone_ids}}).to_string())?;
  if report["focusWork"]["complete"]!=true{return Err("PRODUCTION_FOCUS_OBSERVATION_INCOMPLETE".into())}
  let focused:std::collections::HashSet<String>=report["focusWork"]["items"].as_array().into_iter().flatten().filter_map(|i|i["threadId"].as_str()).map(canonical_thread_uuid).collect();
- check_members_with(core,c,at,&|thread|{if !focused.contains(&canonical_thread_uuid(thread)){return Err("NOT_CURRENT_FOCUS_EXECUTOR".into())}if thread.starts_with(crate::antigravity::PREFIX){crate::antigravity::state(core,thread)}else{crate::watch_chat::read_value(core,thread)}},&|key,target,text,at|notify(core,c,key,target,text,at))
+ check_members_with(core,c,at,&|thread|{if !focused.contains(&canonical_thread_uuid(thread)){return Err("NOT_CURRENT_FOCUS_EXECUTOR".into())}if crate::antigravity::owns(&thread){crate::antigravity::state(core,thread)}else{crate::watch_chat::read_value(core,thread)}},&|key,target,text,at|notify(core,c,key,target,text,at))
 }
 fn check_members_with(core:&RouterCore,c:&Config,at:i64,observe:&impl Fn(&str)->Result<Value,String>,send:&impl Fn(&str,&str,String,i64)->Result<String,String>)->Result<(),String>{
  let members=resolve_members(core,c)?;

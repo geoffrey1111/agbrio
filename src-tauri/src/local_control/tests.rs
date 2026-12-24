@@ -1,11 +1,11 @@
 ﻿use super::*;
 use std::sync::{Arc,Mutex,atomic::{AtomicUsize,Ordering}};
-fn fixture()->(tempfile::TempDir,RouterCore,HostRuntime){
+pub(super) fn fixture()->(tempfile::TempDir,RouterCore,HostRuntime){
     let temp=tempfile::tempdir().unwrap();let store=Arc::new(crate::RouterStore::open_at(temp.path().join("router.db")).unwrap());
     let core=RouterCore{store,session:Arc::new(Mutex::new(Default::default()))};
     (temp,core,HostRuntime::default())
 }
-fn request(command:&str,expected:Option<&str>)->Vec<u8>{serde_json::to_vec(&json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4().to_string(),"command":command,"expectedInstance":expected})).unwrap()}
+pub(super) fn request(command:&str,expected:Option<&str>)->Vec<u8>{serde_json::to_vec(&json!({"apiVersion":1,"requestId":uuid::Uuid::new_v4().to_string(),"command":command,"expectedInstance":expected})).unwrap()}
 #[test]fn owner_operation_receipt_reads_original_config_rejection_without_replaying_or_reconfiguring(){
  let(_d,core,host)=fixture();let mut seen=ReplayStore::new().unwrap();
  let mut invalid:Value=serde_json::from_slice(&request("PRODUCTION_MONITOR_CONFIGURE",Some(host.instance_id()))).unwrap();
@@ -99,9 +99,9 @@ fn reserved_unknown_requests_are_fenced_and_disk_receipts_have_a_fixed_page_cach
     assert!(core.session.lock().unwrap().adapter.is_none());assert!(core.store.codex_watches().unwrap().is_empty());
 }
 #[test]fn diagnostic_reads_do_not_disclose_private_rows_or_invent_provider_health(){
-    let(_temp,core,host)=fixture();core.store.enable_codex_watch("private-native-id","private-conversation-title","C:/private-path",&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("private-turn".into()),item_id:Some("private-item".into()),text:"PRIVATE-CHAT-CONTENT".into()}).unwrap();
+    let(_temp,core,host)=fixture();let private_root=_temp.path().to_string_lossy().replace('\\',"/");core.store.enable_codex_watch("private-native-id","private-conversation-title",private_root.as_str(),&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("private-turn".into()),item_id:Some("private-item".into()),text:"PRIVATE-CHAT-CONTENT".into()}).unwrap();
     let value=app_control::diagnostics(&core,Some(&host)).unwrap();let text=value.to_string();
-    for secret in ["private-native-id","private-conversation-title","C:/private-path","private-turn","PRIVATE-CHAT-CONTENT"]{assert!(!text.contains(secret));}
+    for secret in ["private-native-id","private-conversation-title",private_root.as_str(),"private-turn","PRIVATE-CHAT-CONTENT"]{assert!(!text.contains(secret));}
     assert_eq!(value["providerProbePerformed"],false);assert_eq!(value["watches"]["total"],1);assert_eq!(value["codex"]["connected"],false);
     let lock=core.session.lock().unwrap();assert_eq!(app_control::diagnostics(&core,Some(&host)).unwrap()["codex"]["observation"],"BUSY");drop(lock);
 }

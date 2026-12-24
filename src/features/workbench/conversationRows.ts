@@ -1,3 +1,4 @@
+import {acpAgent} from './acpAgents';
 import type {CodexWatch} from './CodexNotifications';
 import type {WorkbenchItem} from './models';
 import type {BridgeActivity} from './bridgeActivity';
@@ -17,12 +18,12 @@ const folder=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??'';
 const messageTime=(value:number|null|undefined)=>typeof value==='number'&&Number.isFinite(value)&&value>0?value:0;
 export type Row={tree?:ChildTreeModel;key:string;kind:"BRIDGE"|"WATCH";title:string;meta:string;source:string;preview:string;at:number;tone:Tone;state:string;unread:boolean;newResult?:boolean;bridge?:WorkbenchItem;watch?:CodexWatch};
 export function watchTone(w:CodexWatch,now=Date.now()):[Tone,string]{
- if(w.threadId.startsWith('antigravity:')&&w.progress?.transportConnected&&w.progress.promptPending){
+ if(acpAgent(w.threadId)&&w.progress?.transportConnected&&w.progress.promptPending){
   if(w.pending?.some(p=>p.canRespond)||w.snapshot.state==='ACTION_REQUIRED')return['wait',uiText(w.enabled?'等你确认':'等你确认 · 监听已暂停')];
   return['run',uiText(w.enabled?'执行中':'执行中 · 监听已暂停')];
  }
  if(!w.enabled&&!w.threadId.startsWith("pi:"))return["done",uiText("监听已暂停")];
- if(w.threadId.startsWith('antigravity:')&&w.progress&&!w.progress.promptPending&&w.snapshot.state==='RUNNING')return['done',uiText('本轮状态待确认')];
+ if(acpAgent(w.threadId)&&w.progress&&!w.progress.promptPending&&w.snapshot.state==='RUNNING')return['done',uiText('本轮状态待确认')];
  // A classified upstream account problem (balance, quota, auth) is the owner's to fix, not a read failure.
  if(w.threadId.startsWith("pi:")&&providerOwnerAttention(w.errorCode))return["wait",uiText("需要你处理")];
  if(w.threadId.startsWith("pi:")&&w.snapshot.state==="FAILED")return["wait",uiText("执行失败")];

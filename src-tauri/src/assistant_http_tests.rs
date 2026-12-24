@@ -15,7 +15,7 @@ const INSTANCE_MCP_TOOLS:&[&str]=&[
 ];
 fn assert_instance_mcp_tools(tools:&Value){
  let mut actual:Vec<_>=tools.as_array().unwrap().iter().map(|t|t["name"].as_str().unwrap()).collect();actual.sort_unstable();
- let mut expected=INSTANCE_MCP_TOOLS.to_vec();expected.sort_unstable();assert_eq!(actual,expected);
+ let mut expected=INSTANCE_MCP_TOOLS.to_vec();expected.retain(|name|!cfg!(target_os="macos")||*name!="starling_list_pi_models");expected.sort_unstable();assert_eq!(actual,expected);
 }
 #[test]
 fn mcp_new_chat_first_message_needs_no_notification_and_has_exactly_one_native_send(){
@@ -43,7 +43,7 @@ fn mcp_new_chat_first_message_needs_no_notification_and_has_exactly_one_native_s
 fn mcp_send_notification_anchor_rejects_another_thread_before_preparing(){
  let(_dir,core,legacy,_)=fixture();let old=core.store.assistant_grant(&legacy).unwrap();let g=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Anchor fixture".into(),rules:old.rules,expires_at:now_ms()+600000}).unwrap();
  let idle=router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
- for id in ["anchor-first","anchor-other"]{core.store.enable_codex_watch(id,id,"C:/fixture",&idle).unwrap();let w=core.store.codex_chat_context(id).unwrap();core.store.record_codex_watch(id,w.generation,&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("fixture-turn".into()),item_id:Some("item".into()),text:"fixture result".into()}).unwrap();}
+ for id in ["anchor-first","anchor-other"]{core.store.enable_codex_watch(id,id,_dir.path().to_str().unwrap(),&idle).unwrap();let w=core.store.codex_chat_context(id).unwrap();core.store.record_codex_watch(id,w.generation,&router_core::store::codex_watch::WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("fixture-turn".into()),item_id:Some("item".into()),text:"fixture result".into()}).unwrap();}
  let events=core.store.codex_watch_feed(0).unwrap().events;let target=core.store.codex_chat_context("anchor-first").unwrap();
  for e in events{let result=crate::assistant_mcp::call(&core,&g.id,"starling_prepare_action",json!({"requestId":format!("event-{}",e.sequence),"operation":"SEND_CHAT","input":{"threadId":target.thread_id,"generation":target.generation,"sourceSequence":e.sequence,"text":"fixture"}}));if e.thread_id==target.thread_id{assert!(result.is_ok());}else{assert!(result.unwrap_err().contains("SEND_CHAT.sourceSequence"));}}
  assert!(core.store.watch_replies(&target.thread_id).unwrap().is_empty());core.shutdown_owned_adapter();
@@ -647,7 +647,7 @@ fn agent_model_discovery_matches_capabilities_and_keeps_legacy_scope_closed() {
  assert_eq!(listed["result"]["tools"],caps["tools"]);
  let rows=listed["result"]["tools"].as_array().unwrap();
  let models=rows.iter().filter(|v|v["name"]=="starling_list_agent_models").collect::<Vec<_>>();assert_eq!(models.len(),1);
- assert_eq!(models[0]["inputSchema"]["properties"]["provider"]["enum"],json!(["CLAUDE_CODE","ANTIGRAVITY"]));
+ assert_eq!(models[0]["inputSchema"]["properties"]["provider"]["enum"],json!(["CLAUDE_CODE","ANTIGRAVITY","OPENCODE","GEMINI","COPILOT","QWEN","KIMI","CODEBUDDY","GROK","CURSOR","GOOSE","KIRO","HERMES"]));
  let legacy=crate::assistant_mcp::rpc(&core,&old_gid,json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
  assert!(!legacy["result"]["tools"].as_array().unwrap().iter().any(|v|v["name"]=="starling_list_agent_models"));
 }

@@ -204,7 +204,8 @@ mod service {
   }
  }
 }
-#[cfg(not(windows))] mod service {use super::*;pub(super) fn can_restart()->bool{false}pub(super) fn recover_dead(_: &AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super) fn can_recover()->bool{false}pub(super) fn recover(_: &AtomicBool)->Result<ServiceRecovery,()>{Err(())}}
+#[cfg(target_os="macos")]mod service{use super::*;pub(super)fn can_restart()->bool{false}pub(super)fn recover_dead(_:&AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super)fn can_recover()->bool{crate::platform::macos_web_recovery::can_recover()}pub(super)fn recover(stop:&AtomicBool)->Result<ServiceRecovery,()>{crate::platform::macos_web_recovery::recover(stop).map(|_|ServiceRecovery::Started).map_err(|_|())}}
+#[cfg(not(any(windows,target_os="macos")))] mod service {use super::*;pub(super) fn can_restart()->bool{false}pub(super) fn recover_dead(_: &AtomicBool,_:impl FnOnce()->bool)->Result<DeadRecovery,()>{Err(())}pub(super) fn can_recover()->bool{false}pub(super) fn recover(_: &AtomicBool)->Result<ServiceRecovery,()>{Err(())}}
 #[cfg(test)] mod tests {
  use super::*;
  #[test]fn rc224_restart_requires_continuous_same_connector_and_keeps_budget_after_recovery(){
@@ -298,7 +299,8 @@ fn verify_setup_script(script:&std::path::Path)->Result<(),String>{
 fn setup_parameters(script:&std::path::Path,evidence:&std::path::Path,owner:&str)->String{
  format!("-NoProfile -NonInteractive -File \"{}\" -OwnerSid \"{}\" -EvidenceDirectory \"{}\"",script.display(),owner,evidence.display())
 }
-#[cfg(not(windows))]pub(crate) fn request_setup(_:std::path::PathBuf)->Result<(),String>{Err("WEB_RECOVERY_SETUP_UNAVAILABLE".into())}
+#[cfg(target_os="macos")]pub(crate)fn request_setup(_:std::path::PathBuf)->Result<(),String>{crate::platform::macos_web_recovery::setup()}
+#[cfg(not(any(windows,target_os="macos")))]pub(crate) fn request_setup(_:std::path::PathBuf)->Result<(),String>{Err("WEB_RECOVERY_SETUP_UNAVAILABLE".into())}
 
 #[cfg(test)]mod setup_launch_tests{
  use super::*;

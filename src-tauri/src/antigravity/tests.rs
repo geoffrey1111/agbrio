@@ -63,7 +63,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
     .unwrap();
     rpc.request("initialize", json!({"protocolVersion":1}))
         .unwrap();
-    let c = Arc::new(Client {
+    let c = Arc::new(Client {agent:ANTIGRAVITY,
         host_session:Arc::downgrade(&core.session),
         permission_mode: "ASK".into(),
         rpc,
@@ -74,7 +74,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
         capabilities: json!({}),
     });
     *target.lock().unwrap() = Arc::downgrade(&c);
-    *service(&core).unwrap().client.lock().unwrap() = Some(c.clone());
+    *service(&core).unwrap().slot(ANTIGRAVITY).lock().unwrap() = Some(c.clone());
     let key = c
         .register(
             &store,
@@ -402,6 +402,8 @@ fn long_silent_task_retains_pending_receipt_and_progress_checks_never_resend() {
     let (_dir,core,c,key)=fixture();let id=uuid::Uuid::new_v4().to_string();
     let generation=core.store.codex_chat_context(&key).unwrap().generation;
     send(&core,&key,&id,generation,"SEND","slow".into(),Default::default(),false).unwrap();
+    // The fictional agent echoes the prompt at once; only what follows is the silence being tested.
+    let until=Instant::now()+Duration::from_secs(2);while progress(&core,&key).unwrap()["lastNativeEventAt"].is_null(){assert!(Instant::now()<until);std::thread::sleep(Duration::from_millis(5));}
     {let mut sessions=c.sessions.lock().unwrap();let l=sessions.get_mut("fixture-native").unwrap();l.progress.last_native_event_at=Some(now()-60*60*1000);}
     let old=progress(&core,&key).unwrap()["lastNativeEventAt"].clone();
     for _ in 0..3 {c.refresh_pending_observations(&core.store);}
@@ -618,13 +620,13 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
   if let (Some(c), Some(store)) = (weak.lock().unwrap().upgrade(), db.upgrade()) { c.event(&store, event); }
  })).unwrap();
  rpc.request("initialize", json!({"protocolVersion":1})).unwrap();
- let c = Arc::new(Client {
+ let c = Arc::new(Client {agent:ANTIGRAVITY,
   host_session: Arc::downgrade(&core.session), permission_mode: "ASK".into(), rpc,
   epoch: "restore-epoch".into(), sessions: Mutex::new(HashMap::new()),
   permissions: Mutex::new(HashMap::new()), gate: Mutex::new(()), capabilities: json!({}),
  });
  *target.lock().unwrap() = Arc::downgrade(&c);
- *service(&core).unwrap().client.lock().unwrap() = Some(c.clone());
+ *service(&core).unwrap().slot(ANTIGRAVITY).lock().unwrap() = Some(c.clone());
  let cwd = dir.path().to_string_lossy().to_string();
 
  // 1. Hydrogen and Carbon sessions: unload, reload via ensure(), verify model & effort restored.
@@ -689,13 +691,13 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
   if let (Some(c), Some(store)) = (weak.lock().unwrap().upgrade(), db.upgrade()) { c.event(&store, event); }
  })).unwrap();
  rpc.request("initialize", json!({"protocolVersion":1})).unwrap();
- let c = Arc::new(Client {
+ let c = Arc::new(Client {agent:ANTIGRAVITY,
   host_session: Arc::downgrade(&core.session), permission_mode: "ASK".into(), rpc,
   epoch: "live-epoch".into(), sessions: Mutex::new(HashMap::new()),
   permissions: Mutex::new(HashMap::new()), gate: Mutex::new(()), capabilities: json!({}),
  });
  *target.lock().unwrap() = Arc::downgrade(&c);
- *service(&core).unwrap().client.lock().unwrap() = Some(c.clone());
+ *service(&core).unwrap().slot(ANTIGRAVITY).lock().unwrap() = Some(c.clone());
  let cwd = dir.path().to_string_lossy().to_string();
  let key = c.register(&store, "drift-sid", &cwd, json!({"models":{"currentModelId":"gemini-4-hydrogen-high"}})).unwrap();
  // Simulate live native drifting to neon-high while stored meta still says hydrogen-high.
@@ -769,7 +771,7 @@ fn exact_agy_read_send_and_receipts_do_not_require_or_restore_a_watch(){
 #[test]
 fn offline_read_and_receipt_never_start_or_load_an_acp_client(){
  let(dir,core,c,key)=fixture();let meta=core.store.managed_conversation(&key).unwrap();let no_watch=c.register_mode(&core.store,"offline-native",&dir.path().to_string_lossy(),json!({}),false).unwrap();
- *service(&core).unwrap().client.lock().unwrap()=None;
+ *service(&core).unwrap().slot(ANTIGRAVITY).lock().unwrap()=None;
  for thread in [&key,&no_watch]{let before=core.store.codex_watches().unwrap().len();let state=state(&core,thread).unwrap();assert_eq!(state["inputReady"],false);assert_eq!(state["inputBlocker"],"ANTIGRAVITY_SESSION_NOT_LOADED_READ_ONLY");assert!(command(&core,ChatCommand::History{thread_id:thread.clone(),cursor:None}).unwrap()["messages"].is_array());assert!(command(&core,ChatCommand::Receipt{thread_id:thread.clone(),id:"unknown-receipt".into()}).unwrap().is_null());assert_eq!(core.store.codex_watches().unwrap().len(),before);}
- assert_eq!(catalog(&core).err().unwrap(),"ANTIGRAVITY_SERVICE_UNAVAILABLE_READ_ONLY");assert!(service(&core).unwrap().client.lock().unwrap().is_none());assert_eq!(core.store.managed_conversation(&key).unwrap().native_id,meta.native_id);
+ assert_eq!(catalog(&core).err().unwrap(),"ANTIGRAVITY_SERVICE_UNAVAILABLE_READ_ONLY");assert!(service(&core).unwrap().slot(ANTIGRAVITY).lock().unwrap().is_none());assert_eq!(core.store.managed_conversation(&key).unwrap().native_id,meta.native_id);
 }

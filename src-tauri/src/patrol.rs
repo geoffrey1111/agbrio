@@ -78,7 +78,7 @@ impl Config {
         let root_thread_valid = if self.root_thread_id.is_empty() {
             !self.wake_zone_ids.is_empty() || self.root_zone_id.is_some()
         } else {
-            uuid::Uuid::parse_str(self.root_thread_id.strip_prefix(crate::antigravity::PREFIX).unwrap_or(&self.root_thread_id)).is_ok()
+            uuid::Uuid::parse_str(&self.root_thread_id).is_ok()||crate::antigravity::owns(&self.root_thread_id)
         };
         if self.chain_root.as_ref().is_some_and(|p|!std::path::Path::new(p).is_absolute()||!(30..=60).contains(&self.interval_minutes)){return Err("PATROL_CHAIN_CONFIG_INVALID".into())}
         if !root_thread_valid
@@ -192,7 +192,7 @@ fn resolve(core: &RouterCore, c: &Config, wakes: &[&Wake]) -> Result<(Config, Ve
         for zone_id in &wake_zones {
             let z = zones.iter().find(|z| z["id"] == *zone_id).ok_or("PATROL_ZONE_NOT_FOUND")?;
             let manager = &z["manager"];
-            if manager["provider"] != "CODEX" && manager["provider"] != "ANTIGRAVITY" {
+            if !manager["provider"].as_str().is_some_and(router_core::acp::can_be_woken) {
                 return Err("PATROL_CODEX_MANAGER_REQUIRED".into());
             }
             let tid = manager["threadId"].as_str().ok_or("PATROL_MANAGER_UNAVAILABLE")?.to_string();
@@ -431,11 +431,11 @@ fn observe(core: &RouterCore, c: &Config) -> Result<Observation, String> {
                 .or(core.store.conversation_message_at(id, cwd)?)
                 .unwrap_or(0);
             (state, s.turn_id, activity)
-        } else if row["provider"] == "CODEX" || row["provider"] == "ANTIGRAVITY" {
+        } else if row["provider"].as_str().is_some_and(router_core::acp::can_be_woken) {
             if core.session.try_lock().is_err() {
                 return Err("PATROL_BACKEND_BUSY".into());
             }
-            let v = if row["provider"] == "ANTIGRAVITY" {
+            let v = if crate::antigravity::owns(id) {
                 crate::antigravity::notice_preflight(core,id,false)?;
                 crate::antigravity::state(core,id)?
             } else { crate::watch_chat::read_value(core, id)? };
@@ -582,7 +582,7 @@ fn send(core: &RouterCore, c: &Config, o: &Observation, id: &str) -> Result<Valu
     if core.store.watch_failure_breaker_tripped(&c.root_thread_id) == Ok(true) {
         return Err("PATROL_TARGET_FAILURE_BREAKER_TRIPPED".into());
     }
-    let (mode, turn) = if c.root_thread_id.starts_with(crate::antigravity::PREFIX) {
+    let (mode, turn) = if crate::antigravity::owns(&c.root_thread_id) {
         let (watch,mode,turn)=crate::antigravity::notice_preflight(core,&c.root_thread_id,true)?;
         if watch.generation!=o.root_generation{return Err("PATROL_ROOT_CHANGED_NOT_SENT".into())}
         (mode,turn)
@@ -990,7 +990,7 @@ pub(crate) fn guard(
                         return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
                     }
                 }
-                if s.adapter.as_ref().is_some_and(|a| a.is_turn_active(id)) || (row["provider"]=="ANTIGRAVITY" && crate::antigravity::active_in(&s.antigravity,id)) {
+                if s.adapter.as_ref().is_some_and(|a| a.is_turn_active(id)) || crate::antigravity::active_in(&s.antigravity,id) {
                     return Err("PATROL_ZONE_BECAME_BUSY_NOT_SENT".into());
                 }
                 let state = view["zones"]

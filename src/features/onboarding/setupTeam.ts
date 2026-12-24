@@ -1,8 +1,8 @@
 import type {ManagementApi,ManagementSnapshot} from '../workbench/managementZoneApi';
-import {agentOf,type SetupAgent} from './firstRunModel';
+import {SETUP_AGENTS,agentOf,type SetupAgent} from './firstRunModel';
 import type {FirstRunApi} from './firstRunApi';
 
-export type TeamRow={id:string;label:string;agent:SetupAgent;folder:string;at:number};
+export type TeamRow={id:string;label:string;agent:string;folder:string;at:number};
 export type TeamDirectory={rows:TeamRow[];zones:{id:string;name:string}[]};
 const folderName=(path?:string|null)=>path?.split(/[\\/]/).filter(Boolean).at(-1)??'';
 
@@ -18,7 +18,7 @@ export async function readTeamDirectory(api:FirstRunApi,agents:SetupAgent[]):Pro
  const rows=new Map<string,TeamRow>();
  for(const row of found.status==='fulfilled'?found.value:[]){const agent=agentOf(row.id);if(agent)rows.set(row.id,{id:row.id,label:row.label,agent,folder:row.projectLabel??folderName(row.projectProvenance),at:millis(row.recencyAt)});}
  for(const row of snapshot?.candidates??[]){const agent=agentOf(row.threadId);if(agent&&!rows.has(row.threadId))rows.set(row.threadId,{id:row.threadId,label:row.label,agent,folder:folderName(row.cwd),at:millis(row.lastActivityAt)});}
- return {rows:[...rows.values()].filter(row=>agents.includes(row.agent)&&!taken.has(row.id)).sort((a,b)=>b.at-a.at),zones:snapshot?.zones.map(zone=>({id:zone.id,name:zone.name}))??[]};
+ return {rows:[...rows.values()].filter(row=>((agents as string[]).includes(row.agent)||!(SETUP_AGENTS as string[]).includes(row.agent))&&!taken.has(row.id)).sort((a,b)=>b.at-a.at),zones:snapshot?.zones.map(zone=>({id:zone.id,name:zone.name}))??[]};
 }
 
 export type TeamPlan={name:string;managerId:string;memberIds:string[]};

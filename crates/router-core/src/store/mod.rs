@@ -39,6 +39,8 @@ pub mod codex_watch;
 mod watch_groups;
 pub mod conversation_message_time;
 pub mod watch_delivery;
+pub mod native_secrets;
+pub mod mcp_native_secrets;
 pub mod child_results;
 pub mod claude_owner_requests;
 pub mod claude_child_contexts;
@@ -119,6 +121,8 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("management-zones-v1", include_str!("../../migrations/normal/036_management_zones.sql")),
     ("inline-task-notices-v1", include_str!("../../migrations/normal/037_inline_task_notices.sql")),
     ("watch-group-removals-v1", include_str!("../../migrations/normal/039_watch_group_removals.sql")),
+    ("native-secret-references-v1", include_str!("../../migrations/normal/038_native_secret_references.sql")),
+    ("mcp-native-secret-references-v1", include_str!("../../migrations/normal/039_mcp_native_secret_refs.sql")),
     ("management-desktop-identity-v1", include_str!("../../migrations/normal/040_management_desktop_identity.sql")),
     ("claude-connection-policy-v1", include_str!("../../migrations/normal/041_claude_connection_policy.sql")),
     ("management-reminders-v1", include_str!("../../migrations/normal/042_management_reminders.sql")),
@@ -816,7 +820,7 @@ impl RouterStore {
     }
 
     pub fn open_default() -> Result<Self, String> {
-        let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?;
+        let local = crate::platform::local_data_base()?;
         Self::open_at(
             PathBuf::from(local)
                 .join("AIWorkRouter")
@@ -4007,8 +4011,10 @@ mod tests {
                         "mcp_event_request_tombstones",
                         "mcp_event_subscriptions",
                         "mcp_events",
+                        "mcp_native_secret_refs",
                         "mobile_chatgpt_inbound_reviews",
                         "mobile_codex_outbound_reviews",
+                        "native_secret_references",
                         "owner_conversation_creations", "owner_question_closures", "patrol_alerts", "patrol_audit", "patrol_state",
                         "pi_command_tombstones", "pi_commands", "pi_directory_scopes",
                         "pi_owner_questions", "pi_public_items", "pi_scope_policies", "pi_task_access", "pi_tasks", "pi_tool_decisions",
@@ -7713,3 +7719,8 @@ mod completion_tests;
 #[cfg(test)]
 #[path="instance_tests.rs"]
 mod instance_tests;
+
+
+/// Absolute metadata-only test root; never relax production path admission.
+#[cfg(test)]
+pub(crate) fn test_cwd() -> String { std::env::temp_dir().to_string_lossy().into_owned() }

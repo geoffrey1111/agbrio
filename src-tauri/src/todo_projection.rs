@@ -171,7 +171,7 @@ pub(crate) fn watches(core: &RouterCore) -> Result<Vec<Value>, String> {
         .map(|row| {
             let w = &row.watch;
             let mut out = serde_json::to_value(&row).map_err(|_| "WATCH_RESPONSE_INVALID")?;
-            if w.thread_id.starts_with(crate::antigravity::PREFIX) { out["progress"] = json!(crate::antigravity::progress(core,&w.thread_id)); }
+            if crate::antigravity::owns(&w.thread_id) { out["progress"] = json!(crate::antigravity::progress(core,&w.thread_id)); }
             out["unreadResult"] = json!(core.store.todo_unread_result(&w.thread_id)?);
             out["management"] = json!(core.store.management_assignment(&w.thread_id)?);
             let (mut pending, mut available) = (vec![], true);
@@ -266,7 +266,7 @@ pub(crate) fn computer_identity() -> Value {
     identity(std::env::var("COMPUTERNAME").ok().as_deref())
 }
 fn identity(name: Option<&str>) -> Value {
-    json!({"hostName":name.filter(|s|!s.trim().is_empty()).map(|s|s.chars().filter(|c|!c.is_control()).take(255).collect::<String>())})
+    json!({"platform":std::env::consts::OS,"features":{"pi":crate::platform::pi_offered()},"hostName":name.filter(|s|!s.trim().is_empty()).map(|s|s.chars().filter(|c|!c.is_control()).take(255).collect::<String>())})
 }
 
 pub(crate) fn bridge_activity(core: &RouterCore, ids: &[String]) -> Result<Vec<Value>, String> {

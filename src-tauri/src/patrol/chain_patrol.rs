@@ -197,7 +197,7 @@ fn evaluate_observed(core:&RouterCore,at:i64,read:&impl Fn(&Config)->Result<Repo
 pub(super) fn send(core:&RouterCore,p:&Plan)->Result<Value,String>{
  let context=core.store.codex_chat_context(&p.target)?;if context.generation!=p.generation||!context.enabled{return Err("PATROL_PM_CHANGED_NOT_SENT".into())}
  if core.store.watch_failure_breaker_tripped(&p.target)?{return Err("PATROL_PM_FAILURE_BREAKER".into())}
- let view=if p.target.starts_with(crate::antigravity::PREFIX){crate::antigravity::state(core,&p.target)?}else{crate::watch_chat::read_value(core,&p.target)?};
+ let view=if crate::antigravity::owns(&p.target){crate::antigravity::state(core,&p.target)?}else{crate::watch_chat::read_value(core,&p.target)?};
  if view["externalBusy"]!=true&&view["ownedTurnId"].is_null()&&view["watch"]["snapshot"]["text"].as_str().is_some_and(|s|s.lines().next().is_some_and(|l|l.starts_with("【停：等用户】")||l.starts_with("【停：等决策】"))){return Err("PATROL_PM_STOPPED_NOT_SENT".into())}
  crate::watch_chat::command(core,crate::watch_chat::ChatCommand::Send{thread_id:p.target.clone(),id:p.id.clone(),generation:p.generation,source_sequence:None,expected_turn_id:None,mode:"QUEUE".into(),queue_requested:true,text:p.text.clone(),options:Default::default()})
 }

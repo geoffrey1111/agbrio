@@ -17,7 +17,7 @@ export const desktopAgentSetup:AgentSetupApi={
 export const NODE='NODE';
 const names:Record<string,string>={...agentName,OPENCODE:'OpenCode',GEMINI:'Gemini CLI',COPILOT:'GitHub Copilot CLI',QWEN:'Qwen Code',KIMI:'Kimi Code',CODEBUDDY:'CodeBuddy',GROK:'Grok Build',PI:'Pi',CURSOR:'Cursor CLI',GOOSE:'goose',KIRO:'Kiro CLI',HERMES:'Hermes Agent'};
 export const nameOf=(id:string)=>names[id]??id;
-/** Starling can hand work to these; the others can use Starling and follow the rules. */
+/** Starling is connected to these as a main agent. Every app in the ACP table can be handed work too. */
 export const isLead=(id:string):id is SetupAgent=>SETUP_AGENTS.includes(id as SetupAgent);
 export const siteOf=(page:string)=>{try{const url=new URL(page);return url.host.replace(/^www\./,'')+url.pathname.replace(/\/$/,'');}catch{return page;}};
 export const rulesWritten=(row:RulesRow)=>row.state==='CURRENT';

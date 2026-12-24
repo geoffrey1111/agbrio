@@ -48,7 +48,7 @@ export function AgentPicker({api,found,onFound,picked,onToggle,lead,onLead}:{api
  async function rescan(){setLooking(true);try{onFound(await api.scan());}catch{/* The last list stays. */}finally{setLooking(false);}}
  return <div className="agent-picker">
   {ready.length>0&&<div className="first-run-agent-options" role="group" aria-label={t('你有哪些 Agent')}>{ready.map(row=>{const on=picked.includes(row.id),main=lead===row.id,signedOut=row.signedIn===false;return <div key={row.id} className="first-run-agent" data-on={on||undefined}>
-   <label><input type="checkbox" checked={on} onChange={()=>onToggle(row.id,!on)}/><span className="first-run-tick" aria-hidden><Check size={14}/></span><AgentMark id={row.id}/><span><strong>{nameOf(row.id)}</strong><small>{[row.version,signedOut?t('还没登录'):isLead(row.id)?t('可以用'):t(row.id==='PI'?'能接子任务，先在设置里选好它能动的文件夹':'能用 Starling，暂时不能被派活')].filter(Boolean).join(' · ')}</small></span></label>
+   <label><input type="checkbox" checked={on} onChange={()=>onToggle(row.id,!on)}/><span className="first-run-tick" aria-hidden><Check size={14}/></span><AgentMark id={row.id}/><span><strong>{nameOf(row.id)}</strong><small>{[row.version,signedOut?t('还没登录'):isLead(row.id)?t('可以用'):t(row.id==='PI'?'能接子任务，先在设置里选好它能动的文件夹':'可以派活')].filter(Boolean).join(' · ')}</small></span></label>
    {signedOut?<button type="button" className="first-run-lead" onClick={()=>void api.open(row.id,false).catch(()=>{})}><LogIn size={14} aria-hidden/>{t('登录')}</button>:null}
    {on&&isLead(row.id)&&<button type="button" role="radio" aria-checked={main} className="first-run-lead" onClick={()=>onLead(row.id as SetupAgent)}>{t(main?'主 Agent':'设为主 Agent')}</button>}
   </div>;})}</div>}

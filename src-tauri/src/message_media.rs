@@ -38,8 +38,7 @@ fn resolve_documents(mut root:String,mut text:String,documents:&[String],source:
  if !file.filename.to_ascii_lowercase().ends_with(".md") {return Err("MEDIA_TYPE_UNAVAILABLE".into());}
  let bytes=Base64::decode_vec(&file.data).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  let content=String::from_utf8(bytes).map_err(|_|"MEDIA_TYPE_UNAVAILABLE")?;
- let decoded=decode_reference(document.split('#').next().unwrap_or(document));let raw=local_reference(&decoded);
- let path=Path::new(raw);let path=std::fs::canonicalize(if path.is_absolute(){path.to_owned()}else{Path::new(&root).join(path)}).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
+ let path=reference_path(document)?;let path=std::fs::canonicalize(if path.is_absolute(){path}else{Path::new(&root).join(path)}).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  root=path.parent().ok_or("MEDIA_ROOT_UNAVAILABLE")?.to_string_lossy().into_owned();
  // canonicalize returns a verbatim drive path on Windows; retain local-drive semantics.
  if let Some(local)=root.strip_prefix(r"\\?\"){if !local.starts_with("UNC"){root=local.to_owned();}}
@@ -49,7 +48,7 @@ fn resolve_documents(mut root:String,mut text:String,documents:&[String],source:
 }
 fn public_original(core:&RouterCore,w:&router_core::store::codex_watch::CodexWatch,turn:&Option<String>,item:&Option<String>)->Result<(String,String),String>{
  let turn=turn.as_deref().ok_or("MEDIA_SOURCE_MISMATCH")?;let item=item.as_deref().ok_or("MEDIA_SOURCE_MISMATCH")?;
- if w.thread_id.starts_with("antigravity:") {
+ if crate::antigravity::owns(&w.thread_id) {
   let mut before=None;
   for _ in 0..32 {let page=core.store.managed_public_history(&w.thread_id,before)?;
    if let Some(m)=page["messages"].as_array().and_then(|a|a.iter().find(|m|m["turnId"]==turn&&m["id"]==item)){return Ok((w.cwd.clone(),m["text"].as_str().ok_or("MEDIA_SOURCE_MISMATCH")?.to_owned()));}
@@ -85,6 +84,64 @@ fn transcript_item(path:&Path,sid:&str,turn:&str,item:&str)->Result<String,Strin
 fn decode_reference(source:&str)->String{
  fn hex(v:u8)->Option<u8>{match v{b'0'..=b'9'=>Some(v-b'0'),b'a'..=b'f'=>Some(v-b'a'+10),b'A'..=b'F'=>Some(v-b'A'+10),_=>None}}
  let mut out=Vec::new();let bytes=source.as_bytes();let mut i=0;while i<bytes.len(){if bytes[i]==b'%'&&i+2<bytes.len(){if let(Some(a),Some(b))=(hex(bytes[i+1]),hex(bytes[i+2])){out.push(a*16+b);i+=3;continue;}}out.push(bytes[i]);i+=1;}String::from_utf8(out).unwrap_or_else(|_|source.into())
+}
+fn reference_path(source:&str)->Result<std::path::PathBuf,String>{
+ let source=source.split('#').next().unwrap_or(source);
+ fn local_drive(s:&str)->&str{match s.strip_prefix(r"\\?\"){Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)&&rest.as_bytes().get(1)==Some(&b':')&&rest.as_bytes().get(2).is_some_and(|b|matches!(*b,b'/'|b'\\'))=>rest,_=>s}}
+ let path=if source.get(..5).is_some_and(|s|s.eq_ignore_ascii_case("file:")){
+  // The URL parser normalizes file://localhost into an empty host. Preserve
+  // the explicit no-authority rule before that normalization occurs.
+  let remainder=&source[5..];
+  if !remainder.starts_with("///")||remainder.starts_with("////"){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
+  let url=url::Url::parse(source).map_err(|_|"MEDIA_NONLOCAL_REFERENCE")?;
+  if decode_reference(url.path()).starts_with("//"){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
+  // Preserve the existing local-only boundary; even file://localhost is not a
+  // source-authorized filesystem alias. URL decoding occurs exactly once.
+  if url.host_str().is_some()||url.query().is_some(){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
+  let path=url.to_file_path().map_err(|_|"MEDIA_NONLOCAL_REFERENCE")?;
+  // The same line and column suffixes as in any other reference.
+  std::path::PathBuf::from(local_reference(&path.to_string_lossy()))
+ }else{std::path::PathBuf::from(local_drive(&decode_reference(local_reference(source))))};
+ let text=path.to_string_lossy();
+ if text.starts_with("\\\\")||text.starts_with("//")||text.contains('\0'){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
+ Ok(path)
+}
+#[cfg(test)]
+mod file_url_tests {
+ use super::*;
+ #[test]
+ fn localhost_rejection_uses_an_otherwise_valid_path_on_this_os(){
+  let root=tempfile::tempdir().unwrap();let file=root.path().join("image.gif");
+  let local=url::Url::from_file_path(&file).unwrap().to_string();assert_eq!(reference_path(&local).unwrap(),file);
+  let invalid=local.replacen("file:///","file://localhost/",1);
+  // Url normalizes localhost away. This control prevents a Windows-only
+  // invalid POSIX path from making a missing authority guard look correct.
+  assert_eq!(url::Url::parse(&invalid).unwrap().to_file_path().unwrap(),file);
+  assert_eq!(reference_path(&invalid).unwrap_err(),"MEDIA_NONLOCAL_REFERENCE");
+ }
+ #[test]
+ fn absolute_file_urls_keep_the_root_and_decode_filename_bytes_once(){
+  let root=tempfile::tempdir().unwrap();
+  let file=root.path().join("图 #100%20.gif");std::fs::write(&file,b"GIF89a exact bytes").unwrap();
+  let source=url::Url::from_file_path(&file).unwrap().to_string();
+  let media=read_file(root.path().to_str().unwrap(),&format!("![图](<{source}>)"),&source,false).unwrap();
+  assert_eq!(media.filename,"图 #100%20.gif");
+  assert_eq!(reference_path(&format!("{source}#L3")).unwrap(),file);
+  assert!(read_file(root.path().to_str().unwrap(),"unrelated",&source,true).is_err());
+ }
+ #[test]
+ fn file_url_authorities_and_encoded_network_paths_are_rejected(){
+  for source in ["file://server.invalid/share/a.gif","file://localhost/tmp/a.gif","FILE://server.invalid/a.gif","file:////server.invalid/a.gif","file:///%2Fserver.invalid/a.gif","file:/tmp/a.gif","%2F%2Fserver.invalid/a.gif","file:///tmp/a.gif?token=secret"]{
+   assert_eq!(reference_path(source).unwrap_err(),"MEDIA_NONLOCAL_REFERENCE", "{source}");
+  }
+ }
+ #[test]
+ fn nested_markdown_file_urls_keep_the_document_parent(){
+  let root=tempfile::tempdir().unwrap();let docs=root.path().join("docs");std::fs::create_dir(&docs).unwrap();
+  let file=docs.join("guide.md");std::fs::write(&file,"[data](data.csv)").unwrap();std::fs::write(docs.join("data.csv"),"a,b").unwrap();
+  let source=url::Url::from_file_path(&file).unwrap().to_string();
+  assert_eq!(read_documents(root.path().to_string_lossy().into_owned(),format!("[guide](<{source}>)"),&[source],"data.csv",true).unwrap().filename,"data.csv");
+ }
 }
 fn read_file(root:&str,text:&str,source:&str,user_requested:bool)->Result<MediaFile,String>{
  read_bytes(&resolve_reference(root,text,source,user_requested)?)
@@ -132,16 +189,12 @@ fn resolve_relative_in_root(root:&Path,text:&str,raw:&Path)->Option<std::path::P
 pub(crate) fn resolve_reference(root:&str,text:&str,source:&str,user_requested:bool)->Result<std::path::PathBuf,String>{
  let decoded=decode_reference(source);
  if source.len()>4096||(!referenced(text,source)&&!referenced(text,&decoded)){return Err("MEDIA_SOURCE_MISMATCH".into());}
- // A literal URL fragment is not part of the file, but percent-encoded # is.
- let decoded_path=decode_reference(source.split('#').next().unwrap_or(source));
- // Windows canonical paths may use the local extended-length drive prefix.
- // Admit only that drive form, never verbatim UNC/device namespaces.
  fn local_drive(s:&str)->&str{match s.strip_prefix(r"\\?\"){Some(rest) if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)&&rest.as_bytes().get(1)==Some(&b':')&&rest.as_bytes().get(2).is_some_and(|b|matches!(*b,b'/'|b'\\'))=>rest,_=>s}}
- let local=local_drive(local_reference(&decoded_path));let root=local_drive(root);
- if local.starts_with("\\\\")||local.starts_with("//")||root.starts_with("\\\\")||root.starts_with("//")||(decoded.starts_with("file://")&&!decoded.starts_with("file:///")){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
+ let raw=reference_path(source)?;
+ let root=local_drive(root);
+ if root.starts_with("\\\\")||root.starts_with("//"){return Err("MEDIA_NONLOCAL_REFERENCE".into());}
  let root=std::fs::canonicalize(root).map_err(|_|"MEDIA_ROOT_UNAVAILABLE")?;
- let raw=Path::new(local);
- let path=std::fs::canonicalize(if raw.is_absolute(){raw.to_owned()}else{root.join(raw)}).or_else(|_|resolve_relative_in_root(&root,text,raw).ok_or(())).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
+ let path=std::fs::canonicalize(if raw.is_absolute(){raw.clone()}else{root.join(&raw)}).or_else(|_|resolve_relative_in_root(&root,text,&raw).ok_or(())).map_err(|_|"MEDIA_FILE_UNAVAILABLE")?;
  let ext=path.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();
  // A source-declared raster is previewable even when its original cwd differs.
  if (!path.is_file()&&!(path.is_dir()&&user_requested))||(!path.starts_with(&root)&&!user_requested&&!matches!(ext.as_str(),"png"|"jpg"|"jpeg"|"gif"|"webp")){return Err("MEDIA_OUTSIDE_PROJECT".into());}

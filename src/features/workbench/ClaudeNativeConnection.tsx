@@ -1,3 +1,4 @@
+import claudeManualInstallMacOS from './claudeManualInstall.macos.sh?raw';
 import {useEffect,useRef,useState} from "react";
 import {Link2,LoaderCircle} from "lucide-react";
 import {t,getLanguage,useLanguage} from "../../i18n";
@@ -10,6 +11,7 @@ import {claudeCompletionInstructions,claudeFailureStage,claudeManualInstallPower
 export type ClaudeConnectionPolicy={days:number;options:number[];latestExpiresAt:number|null};
 export type ClaudePolicyControl={value:ClaudeConnectionPolicy;save:(days:number)=>Promise<void>;busy:boolean};
 export function ClaudeNativeConnection({connect,mcpUrl=null,policy}:{connect?:()=>Promise<ClaudeConnectionResult>;mcpUrl?:string|null;policy?:ClaudePolicyControl}){
+ const onMac=navigator.platform.startsWith("Mac"),manualInstall=onMac?claudeManualInstallMacOS:claudeManualInstallPowerShell;
  useLanguage();
  const completion=claudeManualConnectionInstructions(mcpUrl,getLanguage())+"\n\n"+claudeCompletionInstructions(getLanguage());
  const[busy,setBusy]=useState(false),[phase,setPhase]=useState<string|null>(null),[error,setError]=useState<string|null>(null);
@@ -40,7 +42,7 @@ export function ClaudeNativeConnection({connect,mcpUrl=null,policy}:{connect?:()
    <p role="alert">{connectionError(error)}</p>
    {claudeFailureStage(error)&&<p className="assistant-guide-note">{t("失败步骤")}: {claudeFailureStage(error)}</p>}
    {claudeRecoveryKind(error)==='manual'?<><ol><li>{t("保持已安装的 Windows Starling 客户端运行。在同一台电脑的普通 PowerShell 中执行手动安装命令；遇到失败会停止，请保留原始报错。")}</li><li>{t("手动安装成功后，回到这里再次点击安装连接按钮，完成连接配置。安装插件不会替你完成登录或填写连接凭据。")}</li></ol>
-   <div className="assistant-guide-prompt"><CopyAction showLabel text={claudeManualInstallPowerShell} label={t("复制手动安装命令")}/><details><summary>{t("查看 PowerShell 命令")}</summary><pre>{claudeManualInstallPowerShell}</pre></details></div>
+   <div className="assistant-guide-prompt"><CopyAction showLabel text={manualInstall} label={t("复制手动安装命令")}/><details><summary>{t(onMac?"查看 macOS 终端命令":"查看 PowerShell 命令")}</summary><pre>{manualInstall}</pre></details></div>
    <p>{t("配置完成后，等管理会话空闲执行 /reload-plugins；仍未加载时，保存工作后自行完整退出并重开 Claude，再检查连接。")}</p></>:claudeRecoveryKind(error)==='configuration'?<><p>{t("插件已找到，失败发生在连接配置。保持 Starling 运行，再点击连接按钮；仍失败时保留上方步骤和退出码，请助手排查。不要反复安装或手动填写令牌。")}</p><CopyAction showLabel text={completion} label={t("复制给管理助手的后续指令")}/></>:<p>{t(claudeRecoveryKind(error)==='wait'?"等待当前配置操作结束，再检查本机连接；不要同时重复安装。":claudeRecoveryKind(error)==='host'?"先核对并保留原 Starling 连接地址，不要用重新安装来覆盖另一台电脑的连接。":"先更新 Claude 桌面应用，打开 Code 本地会话确认 /status 版本，再回到这里安装连接。")}</p>}
   </div>}
   {!phase&&!error&&connect&&<details className="assistant-native-help"><summary>{t("已手动安装，或重载后仍没有通知？")}</summary><p>{t("手动安装后仍需点击上方按钮完成连接配置。配置成功后，先在空闲会话重载插件；无效时保存工作并完整退出、重新打开 Claude。最后复制后续指令，检查实际工具和任务通知登记。")}</p><CopyAction showLabel text={completion} label={t("复制给管理助手的后续指令")}/></details>}

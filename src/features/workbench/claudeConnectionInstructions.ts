@@ -6,7 +6,7 @@ export function claudeCodeAddCommand(url:string|null):string|null{
  return `claude mcp add --transport http --scope user starling '${url!.replaceAll("'","''")}'`;
 }
 
-export function claudeManualConnectionInstructions(url:string|null,language:Language):string{
+export function claudeManualConnectionInstructions(url:string|null,language:Language,mac=false):string{
  if(!assistantMcpConfig(url))return missingMcpInstructions(language);
  const command=claudeCodeAddCommand(url);
  if(language==='en')return `Connect this exact Claude Desktop Code conversation to Starling. Endpoint: ${url}.
@@ -32,7 +32,7 @@ export function originalChatWorkflow(language:Language):string{
  return `只读验收后，只处理本人明确委托的任务。CREATE_CHAT 返回已注册的空 Codex 对话，不会自动发首个任务。发送已授权的首个任务：复制 result.nextActionInput、补入 text，再 starling_prepare_action(SEND_CHAT) → 审阅精确 input/payloadHash → 按真实 grant.approvalMode 调用 starling_execute_action → starling_action_receipt。不需要先产生通知，也不要求本人先手动贴第一条消息。已有对话先读 starling_read_chat.sendContext。sourceSequence 可省略或填 null；不可把 0、generation、turnId 或猜测的消息序号填进去。WATCH_EVENT_NOT_FOUND 是通知引用错误，不证明 OAuth 坏了。先查精确回执，证实未送达后才能修正参数重新准备，保留原回执引用；UNKNOWN/SENDING/EXECUTING 不盲目重发。不为连接验收创建测试对话或发测试任务。`;
 }
 
-export function claudeCodeSetupInstructions(url:string|null,language:Language):string{
+export function claudeCodeSetupInstructions(url:string|null,language:Language,mac=false):string{
  if(!assistantMcpConfig(url))return missingMcpInstructions(language);
  const command=claudeCodeAddCommand(url);
  const endpoint=url!;

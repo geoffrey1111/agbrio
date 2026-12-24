@@ -196,7 +196,7 @@ pub(crate) fn candidates(core:&RouterCore)->Result<ExistingCodexThreadCatalog,St
  }
 }
 pub(crate) fn enable(core: &RouterCore, thread_id: &str) -> Result<(), String> {
-    if thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::enable(core,thread_id);}
+    if crate::antigravity::owns(&thread_id){return crate::antigravity::enable(core,thread_id);}
     if thread_id.starts_with(router_core::store::claude_manual::PREFIX){return crate::claude_chat::enable(core,thread_id);}
     let mut s = core
         .session
@@ -217,7 +217,7 @@ pub(crate) fn poll(
     watch: &CodexWatch,
     epoch: u64,
 ) -> Result<bool, String> {
-    if watch.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||watch.thread_id.starts_with("pi:")||watch.thread_id.starts_with(crate::antigravity::PREFIX){return Ok(false);}
+    if watch.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||watch.thread_id.starts_with("pi:")||crate::antigravity::owns(&watch.thread_id){return Ok(false);}
      let outcome = (|| {
         source_availability(&watch.thread_id,&watch.cwd)?;
         let mut s = session.lock().map_err(|_| "Router session unavailable")?;

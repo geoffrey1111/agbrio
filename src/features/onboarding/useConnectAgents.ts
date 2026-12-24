@@ -51,6 +51,8 @@ export function useConnectAgents({api,agents,active,read,accept}:{api:FirstRunAp
  async function connectClaude(snapshot:SetupSnapshot){
   opened.current='';setRequests([]);
   try{
+   // Automatic plug-in setup is Windows-only; on a Mac the owner signs in from the app itself.
+   if(snapshot.platform==='macos'){if(!snapshot.hasGrant)await api.grant();return put('CLAUDE_CODE',{state:'OWNER',note:t('Mac 上要自己连一次，步骤在下面。'),fix:'MANUAL'});}
    if(!snapshot.claudeLoaded){
     running('CLAUDE_CODE',t('正在装连接插件…'));
     const result=await api.installClaude();if(!['CONNECTED','WAITING_SESSION'].includes(result.phase))throw Error('SETUP_NOT_READY');

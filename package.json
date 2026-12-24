@@ -10,7 +10,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "build:windows": "tauri build --bundles nsis",
-    "build:node-runtime": "node scripts/stage-node-runtime.mjs"
+    "build:node-runtime": "node scripts/stage-node-runtime.mjs",
+    "build:macos": "tauri build --target aarch64-apple-darwin --bundles app,dmg"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.23",

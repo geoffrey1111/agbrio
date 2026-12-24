@@ -1,8 +1,10 @@
 import {NewConversationForm} from './NewConversationForm';
 import {useObservationClock} from './observationFreshness';
 import {useDismissedAttention} from './attentionDismissals';
+import {usePiAvailable} from './HostPiAvailability';
 import {piDelegations} from './piDelegations';
 import {PullToRefresh} from './PullToRefresh';
+import {acpAgent} from './acpAgents';
 import {isQuietWatch,watchStartError,threadProviderLabel,threadAvatarKind} from './watchPresentation';
 import {t as uiText,tc,useLanguage,getLanguage} from "../../i18n";
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
@@ -60,9 +62,10 @@ export function ConversationHome({selectedKey,watchApi,quotaPanel,addRequest,onO
  const seen=useSeenResults();
  const [hiddenWatches,setHiddenWatches]=useState<string[]>([]);
  const [watched,refreshWatches,watchReadFailed]=useWatches(watchApi);
+ const piAvailable=usePiAvailable();
  const locallyHiddenChildren=piDelegations(watched).children;
  const hiddenIds=new Set(hiddenWatches.flatMap(id=>[id,...(locallyHiddenChildren.get(id)??[]).map(w=>w.threadId)]));
- const watches=watched.filter(w=>!hiddenIds.has(w.threadId));
+ const watches=watched.filter(w=>!hiddenIds.has(w.threadId)&&(piAvailable||!w.threadId.startsWith('pi:')));
  const [undo,setUndo]=useState<CodexWatch|null>(null);
  useEffect(()=>{if(!undo)return;const timer=setTimeout(()=>setUndo(null),6000);return()=>clearTimeout(timer);},[undo]);
  // Swiping a watched conversation only stops Starling's tracking; the chat itself is untouched and can be restored.
@@ -149,7 +152,7 @@ export function ConversationHome({selectedKey,watchApi,quotaPanel,addRequest,onO
 }
 
 function AddSheet({mode,setMode,watchApi,watched,quietIds,onWatched}:{mode:"CHOOSE"|"WATCH"|"NEW"|null;setMode:(m:"CHOOSE"|"WATCH"|"NEW"|null)=>void;watchApi?:NotificationApi;watched:CodexWatch[];quietIds:Set<string>;onWatched:(w:CodexWatch)=>void}){
- useLanguage();
+ useLanguage();const piAvailable=usePiAvailable();
  const [threads,setThreads]=useState<ExistingCodexThreadCandidate[]|null>(null),[query,setQuery]=useState(""),[kind,setKind]=useState<"ALL"|"CODEX"|"CLAUDE"|"ANTIGRAVITY">("ALL");
  const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
  const [reload,setReload]=useState(0);
@@ -161,7 +164,7 @@ function AddSheet({mode,setMode,watchApi,watched,quietIds,onWatched}:{mode:"CHOO
  },[mode,watchApi,reload]);
  const enabled=new Set(watched.filter(w=>w.enabled&&!(watchApi?.show&&quietIds.has(w.threadId))).map(w=>w.threadId));
  const q=query.trim().toLocaleLowerCase();
- const list=(threads??[]).filter(t=>!enabled.has(t.id)&&(kind==="ALL"||kind==="CLAUDE"&&isClaude(t.id)||kind==="ANTIGRAVITY"&&t.id.startsWith("antigravity:")||kind==="CODEX"&&!isClaude(t.id)&&!t.id.startsWith("antigravity:"))&&(!q||`${t.id} ${t.label} ${t.projectProvenance??""} ${t.projectLabel??""}`.toLocaleLowerCase().includes(q.replace(/^codex:\/\/threads\//,''))))
+ const list=(threads??[]).filter(t=>!enabled.has(t.id)&&(kind==="ALL"||kind==="CLAUDE"&&isClaude(t.id)||kind==="ANTIGRAVITY"&&t.id.startsWith("antigravity:")||kind==="CODEX"&&!isClaude(t.id)&&!acpAgent(t.id))&&(!q||`${t.id} ${t.label} ${t.projectProvenance??""} ${t.projectLabel??""}`.toLocaleLowerCase().includes(q.replace(/^codex:\/\/threads\//,''))))
   .sort((a,b)=>(b.recencyAt??0)-(a.recencyAt??0));
  async function watch(t:ExistingCodexThreadCandidate){
   if(!watchApi||busy)return;setBusy(true);setError(null);
@@ -186,7 +189,7 @@ function AddSheet({mode,setMode,watchApi,watched,quietIds,onWatched}:{mode:"CHOO
    <button type="button" className="v6-choice" disabled={!watchApi?.creation} onClick={()=>setMode("NEW")}><span className="v6-glyph"><MessageSquare size={22}/></span><span><strong>{uiText("新建对话")}</strong><small>{uiText("选 AI 和项目，写第一句话。")}</small></span></button>
    <motion.button type="button" initial={{opacity:0,y:12}} animate={{opacity:1,y:0}} transition={{...spring,delay:.04}} whileTap={{scale:.97}} className="v6-choice" disabled={!watchApi} onClick={()=>setMode("WATCH")}><span className="v6-glyph"><Bell size={22}/></span><span><strong>{uiText("监听一个对话")}</strong><small>{uiText("选电脑上已有的对话，有回复时通知你。")}</small></span></motion.button>
   </div>}
-  {mode==="WATCH"&&<p className="v7-sheet-note">{uiText("Pi 子任务会出现在派单的主对话下面，可以用搜索找到。")}</p>}{mode==="WATCH"&&<>
+  {mode==="WATCH"&&piAvailable&&<p className="v7-sheet-note">{uiText("Pi 子任务会出现在派单的主对话下面，可以用搜索找到。")}</p>}{mode==="WATCH"&&<>
    <label className="v6-search"><Search size={16} aria-hidden/><input type="search" aria-label={uiText("搜索标题或项目")} placeholder={uiText("搜索标题或项目")} value={query} onChange={e=>setQuery(e.target.value)}/></label>
    <div className="v6-chips">{([["ALL",uiText("全部")],["CODEX","Codex"],["CLAUDE","Claude Code"],["ANTIGRAVITY","Antigravity"]] as const).map(([id,label])=><button key={id} type="button" aria-pressed={kind===id} onClick={()=>setKind(id)}>{label}</button>)}</div>
    {error&&<div className="v6-watch-error"><p role="alert" className="v6-error">{error}</p><button type="button" disabled={busy||threads===null} onClick={()=>setReload(n=>n+1)}>{uiText("刷新列表")}</button></div>}

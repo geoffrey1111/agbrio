@@ -234,10 +234,9 @@ pub(super) fn send_context(c:&Connection,id:&str)->Result<CodexWatch,String>{
   let row:Option<(String,String,Option<String>,i64)>=c.query_row("SELECT cwd,state,turn_id,checked_at FROM claude_sessions WHERE session_id=?1",[sid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(db_error)?;
   let (cwd,state,turn,at)=if let Some(row)=row{row}else{let cwd:Option<String>=c.query_row("SELECT cwd FROM management_claude_desktop WHERE session_id=?1",[sid],|r|r.get(0)).optional().map_err(db_error)?;(cwd.ok_or("CONVERSATION_NOT_FOUND")?,"UNKNOWN".into(),None,0)};
   (cwd,format!("Claude Code · {}",&sid[..8]),state,turn,at,String::new())
- }else if let Some(sid)=id.strip_prefix("antigravity:"){
-  if sid.is_empty()||sid.len()>256||sid.chars().any(char::is_control){return Err("CONVERSATION_NOT_FOUND".into())}
-  let row:Option<(String,String)>=c.query_row("SELECT cwd,epoch FROM managed_conversations WHERE thread_id=?1 AND native_id=?2 AND provider='ANTIGRAVITY'",params![id,sid],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
-  let (cwd,epoch)=row.ok_or("CONVERSATION_NOT_FOUND")?;(cwd,format!("Antigravity · {}",sid.chars().take(8).collect::<String>()),"UNKNOWN".into(),None,0,epoch)
+ }else if let Some((agent,sid))=crate::acp::split(id){
+  let row:Option<(String,String)>=c.query_row("SELECT cwd,epoch FROM managed_conversations WHERE thread_id=?1 AND native_id=?2 AND provider=?3",params![id,sid,agent.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error)?;
+  let (cwd,epoch)=row.ok_or("CONVERSATION_NOT_FOUND")?;(cwd,format!("{} · {}",agent.label,sid.chars().take(8).collect::<String>()),"UNKNOWN".into(),None,0,epoch)
  }else if let Some(sid)=id.strip_prefix("pi:"){
   let row:Option<(String,String,i64,String)>=c.query_row("SELECT directory,label,generation,state FROM pi_tasks WHERE native_session_id=?1",[sid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(db_error)?;
   let (cwd,label,generation,state)=row.ok_or("CONVERSATION_NOT_FOUND")?;
@@ -392,8 +391,8 @@ impl RouterStore {
             ).map_err(db_error)?;
             let rows = stmt.query_map([], |r| {
                 let thread_id: String = r.get(0)?;
-                let provider = if thread_id.starts_with("antigravity:") {
-                    "ANTIGRAVITY"
+                let provider = if let Some((agent, _)) = crate::acp::split(&thread_id) {
+                    agent.id
                 } else if thread_id.starts_with("claude_code:") {
                     "CLAUDE_CODE"
                 } else if thread_id.starts_with("pi:") {
@@ -617,7 +616,7 @@ mod tests {
     }
     #[test]
     fn unavailable_source_marks_unknown_preserves_history_and_recovery_does_not_repeat_completion(){
-        let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("router.db")).unwrap();let snap=WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("t".into()),item_id:Some("final".into()),text:"previous result".into()};s.enable_codex_watch("one","one","D:/fixture",&snap).unwrap();let generation=s.registered_codex_watch("one").unwrap().generation;let count=s.codex_watch_feed(0).unwrap().events.len();s.codex_watch_unavailable_reason("one",generation,"WATCH_READ_UNAVAILABLE").unwrap();let w=s.registered_codex_watch("one").unwrap();assert_eq!(w.snapshot.state,"UNKNOWN");assert_eq!(w.snapshot.text,snap.text);assert_eq!(w.error_code.as_deref(),Some("WATCH_READ_UNAVAILABLE"));assert!(!s.record_codex_watch("one",generation,&snap).unwrap());assert_eq!(s.codex_watch_feed(0).unwrap().events.len(),count);assert!(s.registered_codex_watch("one").unwrap().error_code.is_none());
+        let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("router.db")).unwrap();let snap=WatchSnapshot{state:"RESULT_READY".into(),turn_id:Some("t".into()),item_id:Some("final".into()),text:"previous result".into()};s.enable_codex_watch("one","one",&crate::store::test_cwd(),&snap).unwrap();let generation=s.registered_codex_watch("one").unwrap().generation;let count=s.codex_watch_feed(0).unwrap().events.len();s.codex_watch_unavailable_reason("one",generation,"WATCH_READ_UNAVAILABLE").unwrap();let w=s.registered_codex_watch("one").unwrap();assert_eq!(w.snapshot.state,"UNKNOWN");assert_eq!(w.snapshot.text,snap.text);assert_eq!(w.error_code.as_deref(),Some("WATCH_READ_UNAVAILABLE"));assert!(!s.record_codex_watch("one",generation,&snap).unwrap());assert_eq!(s.codex_watch_feed(0).unwrap().events.len(),count);assert!(s.registered_codex_watch("one").unwrap().error_code.is_none());
     }
     #[test]fn a_reserved_creation_slot_cannot_be_stolen_by_enable_or_restore_and_drop_releases_it(){
         let d=tempfile::tempdir().unwrap();let s=RouterStore::open_at(d.path().join("slots.db")).unwrap();let cwd=d.path().to_str().unwrap();let baseline=snapshot("IDLE","t","");
@@ -725,12 +724,19 @@ mod tests {
             final_reply.text
         );
         assert!(s.codex_watch_feed(f.next_cursor).unwrap().events.is_empty());
+        let checked_before_failure=s.codex_watches().unwrap().remove(0).checked_at;
+        let unavailable_started_at=now();
         s.codex_watch_unavailable("thread-a", 3).unwrap();
+        let unavailable_finished_at=now();
         let after_failure = s.codex_watches().unwrap().remove(0);
-        assert!(after_failure.checked_at <= now() && now() - after_failure.checked_at < 10_000);
+        // A failed read does not make the last successful observation fresher.
+        assert_eq!(after_failure.checked_at,checked_before_failure);
+        // Bound the scheduling instant by the call, not by later database reads
+        // or runner scheduling. This tests the 30s policy, not an IO/CPU SLA.
         assert!(
-            after_failure.retry_after >= now() + 29_000
-                && after_failure.retry_after <= now() + 30_000
+            after_failure.retry_after >= unavailable_started_at + 30_000
+                && after_failure.retry_after <= unavailable_finished_at + 30_000,
+            "retry={} outside call [{},{}] +30s",after_failure.retry_after,unavailable_started_at,unavailable_finished_at
         );
         assert_eq!(s.codex_watches().unwrap()[0].snapshot.state, "UNKNOWN");
         assert_eq!(s.codex_watches().unwrap()[0].snapshot.text,final_reply.text);

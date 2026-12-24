@@ -9,8 +9,9 @@ import {buildTeam,readManagerCreation,readTeamDirectory,writeManagerCreation,typ
 import type {HarnessChoice} from './starterHarness';
 import {teamSetupOpening,teamSetupPrompt} from './teamSetupPrompt';
 import type {TeamNode} from './SetupTeamMap';
+import {nameOf} from './agentSetup';
+import {threadAvatarKind} from '../workbench/watchPresentation';
 
-const kind={CODEX:'codex',CLAUDE_CODE:'claude',ANTIGRAVITY:'antigravity'} as const;
 export type SetupTeam=ReturnType<typeof useSetupTeam>;
 /** TALK: the owner's own AI app asks the questions and builds the team. PICK: join conversations that exist. */
 export function useSetupTeam({api,agents,managerAgent,active,watching,harness,cliPath,skillReady,setError}:{api:FirstRunApi;agents:SetupAgent[];managerAgent:SetupAgent|null;active:boolean;/** Stays on after this step, until the setup is closed. */watching:boolean;harness:HarnessChoice;cliPath:string|null;skillReady:boolean;setError:(text:string)=>void}){
@@ -29,7 +30,7 @@ export function useSetupTeam({api,agents,managerAgent,active,watching,harness,cl
  useEffect(()=>{if(!watching||!api.management)return;let live=true,reading=false;const look=()=>{if(reading||document.hidden||own.current)return;reading=true;void api.management!.read().then(({zones})=>{if(!live||own.current)return;
    if(!known.current){known.current=new Set(zones.map(zone=>zone.id));return;}
    const zone=zones.find(item=>!known.current!.has(item.id)&&item.managerId),lead=zone?.managerId?agentOf(zone.managerId):null;if(!zone||!lead)return;
-   const now={name:zone.name,manager:{id:zone.managerId!,label:zone.manager?.label??zone.name,agent:lead},members:zone.members.flatMap(row=>{const agent=agentOf(row.threadId);return agent?[{id:row.threadId,label:row.conversation?.label??agentName[agent],agent}]:[];})};
+   const now={name:zone.name,manager:{id:zone.managerId!,label:zone.manager?.label??zone.name,agent:lead},members:zone.members.flatMap(row=>{const agent=agentOf(row.threadId);return agent?[{id:row.threadId,label:row.conversation?.label??nameOf(agent),agent}]:[];})};
    setBuilt(old=>JSON.stringify(old)===JSON.stringify(now)?old:now);
   }).catch(()=>{}).finally(()=>{reading=false;});};look();const timer=setInterval(look,4000);return()=>{live=false;clearInterval(timer);};},[watching,api]);
 
@@ -77,7 +78,7 @@ export function useSetupTeam({api,agents,managerAgent,active,watching,harness,cl
 const FIRST=5;
 function Rows({rows,type,name,checked,onToggle}:{rows:TeamRow[];type:'radio'|'checkbox';name:string;checked:(id:string)=>boolean;onToggle:(id:string)=>void}){
  const [all,setAll]=useState(false),shown=all?rows:rows.filter((row,index)=>index<FIRST||checked(row.id));
- return <>{shown.map(row=><label key={row.id} className="team-row"><input type={type} name={name} checked={checked(row.id)} onChange={()=>onToggle(row.id)}/><ConversationAvatar id={row.id} kind={kind[row.agent]}/><span><strong>{row.label}</strong><small>{[agentName[row.agent],row.folder].filter(Boolean).join(' · ')}</small></span><Check size={17} className="team-check" aria-hidden/></label>)}
+ return <>{shown.map(row=><label key={row.id} className="team-row"><input type={type} name={name} checked={checked(row.id)} onChange={()=>onToggle(row.id)}/><ConversationAvatar id={row.id} kind={threadAvatarKind(row.id)}/><span><strong>{row.label}</strong><small>{[nameOf(row.agent),row.folder].filter(Boolean).join(' · ')}</small></span><Check size={17} className="team-check" aria-hidden/></label>)}
   {shown.length<rows.length&&<button type="button" className="first-run-text" onClick={()=>setAll(true)}>{t('显示全部 {0} 条',rows.length)}</button>}</>;
 }
 const TOPICS=['平时让 Agent 做什么','有没有现成的规范和 Skill','哪个平台做哪类事','经验记在哪','什么时候来找你'];

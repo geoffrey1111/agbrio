@@ -13,6 +13,8 @@ import {IssuePill,useIssueReadings} from './managementIssues';
 import type {CodexWatch,NotificationApi} from './CodexNotifications';
 import {managementZoneApi,type ManagementApi,type ManagementChange,type ManagementSnapshot,type ManagementZone,type ManagedConversation} from './managementZoneApi';
 import {t} from '../../i18n';
+import {usePiAvailable} from './HostPiAvailability';
+import {canBeWoken} from './acpAgents';
 import {useBackLayer} from './navigationHistory';
 import {ManagementZoneTabs} from './ManagementZoneTabs';
 import {readModels} from './readModelCache';
@@ -85,6 +87,7 @@ function Graph({zone,view,narrow,focus,onFocus,onAdd,disabled,checking,showAll,t
 }
 
 export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{api?:ManagementApi;watchApi?:NotificationApi;onOpenWatch:(watch:CodexWatch)=>void}){
+ const piAvailable=usePiAvailable();
  const [data,setData]=useState<ManagementSnapshot|null>(null),[selected,setSelected]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [editor,setEditor]=useState<Editor|null>(null),[name,setName]=useState(''),[nameTouched,setNameTouched]=useState(false),[choice,setChoice]=useState(''),[query,setQuery]=useState('');
  const [patrolOpen,setPatrolOpen]=useState(false);
@@ -97,7 +100,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
  const setView=(next:ZoneView)=>{setViewState(next);try{localStorage.setItem(VIEW_KEY,next);}catch{/* Keeps working for this page. */}};
  const [scope,setScopeState]=useState<Scope>(initialScope),overview=scope==='ALL';
  const setScope=(next:Scope)=>{setScopeState(next);setFocus(null);setOpenError('');try{localStorage.setItem(SCOPE_KEY,next);}catch{/* Keeps working for this page. */}};
- const read=useCallback(async(preferred?:string,refreshTitles=false)=>{const version=++epoch.current;try{const view=await api.read(refreshTitles);if(alive.current&&version===epoch.current){setReadFailures(0);setData(view);setSelected(old=>view.zones.some(z=>z.id===preferred)?preferred!:view.zones.some(z=>z.id===old)?old:view.zones[0]?.id??'');}}catch(error){if(alive.current&&version===epoch.current)setReadFailures(n=>n+1);throw error;}finally{if(alive.current&&version===epoch.current)setLoading(false);}},[api]);
+ const read=useCallback(async(preferred?:string,refreshTitles=false)=>{const version=++epoch.current;try{const view=await api.read(refreshTitles);if(alive.current&&version===epoch.current){setReadFailures(0);setData(piAvailable?view:{...view,candidates:view.candidates.filter(r=>r.provider!=='PI'),zones:view.zones.map(z=>({...z,members:z.members.filter(m=>!m.threadId.startsWith('pi:'))})),legacyAssignments:view.legacyAssignments.filter(l=>!l.threadId.startsWith('pi:'))});setSelected(old=>view.zones.some(z=>z.id===preferred)?preferred!:view.zones.some(z=>z.id===old)?old:view.zones[0]?.id??'');}}catch(error){if(alive.current&&version===epoch.current)setReadFailures(n=>n+1);throw error;}finally{if(alive.current&&version===epoch.current)setLoading(false);}},[api,piAvailable]);
  useEffect(()=>{
   alive.current=true;if(savedPending())setError(errorLabel('UNCONFIRMED'));
   let disposed=false,reading=false,refreshOnSettle=false;
@@ -189,8 +192,8 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
  const pickingManager=editor?.kind==='CREATE'||editor?.kind==='APPOINT';
  const candidates=data?.candidates.filter(row=>(pickingManager?row.provider!=='PI'&&!membership.has(row.threadId)&&row.threadId!==editor?.zone?.managerId:!membership.has(row.threadId)&&!managers.has(row.threadId))&&`${row.label} ${provider(row)} ${row.cwd} ${row.threadId} ${row.localSessionId??""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))??[];
  const title=editor?.kind==='REPORTING'?t('向上报告设置'):editor?.kind==='CREATE'?t('新建管理区'):editor?.kind==='APPOINT'?t('更换管理对话'):editor?.kind==='MOVE'?t('转移执行对话'):editor?.kind==='ADD'?t('添加执行对话'):editor?.kind==='ADOPT'?t('接管现有分工'):editor?.kind==='REMOVE'?t('移出管理区'):editor?.kind==='DELETE'?t('删除管理区'):t('重命名管理区');
- const valid=editor&&(editor.kind!=='REPORTING'||reportMode==='OFF'||Boolean(choice)&&['CODEX','ANTIGRAVITY'].includes(editor.zone?.manager?.provider??''))&&(['CREATE','APPOINT','ADD','MOVE'].includes(editor.kind)?Boolean(choice):true)&&(!['CREATE','ADOPT','RENAME'].includes(editor.kind)||Boolean(name.trim()));
- const canReport=(z:ManagementZone)=>Boolean(z.reporting?.state==='PAUSED'||(z.reporting?.mode&&z.reporting.mode!=='OFF')||['CODEX','ANTIGRAVITY'].includes(z.manager?.provider??''));
+ const valid=editor&&(editor.kind!=='REPORTING'||reportMode==='OFF'||Boolean(choice)&&canBeWoken(editor.zone?.manager?.provider))&&(['CREATE','APPOINT','ADD','MOVE'].includes(editor.kind)?Boolean(choice):true)&&(!['CREATE','ADOPT','RENAME'].includes(editor.kind)||Boolean(name.trim()));
+ const canReport=(z:ManagementZone)=>Boolean(z.reporting?.state==='PAUSED'||(z.reporting?.mode&&z.reporting.mode!=='OFF')||canBeWoken(z.manager?.provider));
  const focusRow=(f:Focus)=>{if(focus?.threadId===f.threadId&&focus.zoneId===f.zoneId){closeInspector();return;}inspectorOpener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setOpenError('');setFocus(f);};
  const openZone=(z:ManagementZone)=>{setSelected(z.id);setScope('ZONE');};
  const zoneMenu=(z:ManagementZone,inOverview=false)=><Menu label={inOverview?t('{0} 的操作',shortZoneName(z.name)):t('管理区操作')}>{close=><>
@@ -263,7 +266,7 @@ export function ManagementZones({api=managementZoneApi,watchApi,onOpenWatch}:{ap
     {editor&&<form className="management-editor" onSubmit={e=>void submit(e)} aria-label={title} aria-busy={busy}>
      <div className="management-editor-title"><Dialog.Title asChild><h2>{title}</h2></Dialog.Title><button type="button" className="management-icon" disabled={locked} aria-label={t('关闭')} onClick={()=>setEditor(null)}><X size={18}/></button></div>
      {editor.kind==='REPORTING'&&<div className="mz-report-fields">
-      <p>{t('跟随管理区的当前负责人，换对话后不用重新订阅。支持 Codex 和 Antigravity 负责人发起自动报告；Claude 负责人会暂停此规则。')}</p>
+      <p>{t('跟随管理区的当前负责人，换对话后不用重新订阅。除 Claude Code 外的负责人都能自动报告；Claude 负责人会暂停此规则。')}</p>
       <label className="management-field">{t('报告方式')}<select value={reportMode} disabled={locked} onChange={e=>setReportMode(e.target.value as typeof reportMode)}><option value="IMPORTANT">{t('只推要事（推荐）')}</option><option value="ALL">{t('每轮完成都报告')}</option><option value="OFF">{t('关闭向上报告')}</option></select></label>
       <label className="management-field">{t('接收管理区')}<select value={choice} disabled={locked||reportMode==='OFF'} onChange={e=>setChoice(e.target.value)}><option value="">{t('选择接收管理区')}</option>{data?.zones.filter(z=>z.id!==editor.zone?.id).map(z=><option key={z.id} value={z.id}>{z.name} · {z.manager?.label??t('还没有管理对话')}</option>)}</select></label>
       <p>{t('提问、失败和不确定状态仍会通知。普通完成回合按空行/消息分段识别：任一段段首以【找总管理】开头时向上报告（成员要事通知支持段首【交付】【待审】【卡住】【找总管理】，另兼容【阻塞】【停…】）；正文中间引用不算，不转发回复正文，同一回合只通知一次。')}</p>

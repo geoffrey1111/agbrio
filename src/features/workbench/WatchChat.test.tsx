@@ -582,8 +582,8 @@ it('AGY renders pending native echo and cached snapshot once and displays the na
  expect(screen.getByRole('region',{name:'当前执行计划'})).toHaveTextContent('Native public plan step');
  expect(screen.getAllByText('only one instruction')).toHaveLength(1);
  expect(screen.getByText('gemini-native · high')).toBeVisible();
- expect(screen.getByLabelText('AGY 已开始处理，等待本轮结果')).toBeVisible();
- expect(screen.getByText('AGY 正在使用工具 · 2 项进行中')).toBeVisible();
+ expect(screen.getByLabelText('已开始处理，等待本轮结果')).toBeVisible();
+ expect(screen.getByText('Antigravity 正在使用工具 · 2 项进行中')).toBeVisible();
  expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);
 });
 
@@ -595,8 +595,8 @@ it('keeps unsent AGY queue messages outside the running native transcript',async
  const current:WatchChatState={...state,provider:'ANTIGRAVITY',watch,ownedTurnId:'active',externalBusy:true,publicMessages:[answer],replies:[queued]};
  const command=vi.fn(async(_input:Record<string,unknown>)=>({messages:[answer],nextCursor:null,order:'OLDEST_FIRST'}));
  const view=render(<WatchChat original={watch} api={{state:async()=>current,command:command as WatchChatApi['command']}} onBack={()=>{}}/>);
- await screen.findByLabelText('AGY 待发送队列');
- expect(screen.getByText(queued.text).closest('details')).toHaveAttribute('aria-label','AGY 待发送队列');
+ await screen.findByLabelText('Antigravity 待发送队列');
+ expect(screen.getByText(queued.text).closest('details')).toHaveAttribute('aria-label','Antigravity 待发送队列');
  expect([...view.container.querySelectorAll('.v4-chat-message')].map(e=>e.textContent)).toEqual([expect.stringContaining(answer.text)]);
  expect(screen.getByText('这些消息尚未发送；等当前回合结束后依次投递，不会打断当前回复。')).toBeVisible();
  expect(command.mock.calls.some(args=>(args[0] as Record<string,unknown>)?.action==='SEND')).toBe(false);

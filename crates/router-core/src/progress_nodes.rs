@@ -13,6 +13,7 @@ pub struct DueNode {
  #[serde(default)]pub budget:Option<String>,
 }
 fn valid_thread(s:&str)->bool {
+ if crate::acp::split(s).is_some_and(|(agent,_)|agent.id!="ANTIGRAVITY"){return true}
  let raw=s.strip_prefix("codex:").or_else(||s.strip_prefix("claude_code:")).or_else(||s.strip_prefix("antigravity:")).unwrap_or(s);
  uuid::Uuid::parse_str(raw).is_ok()
 }

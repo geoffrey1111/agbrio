@@ -19,11 +19,30 @@ pub(super) struct Rpc {
     child: Mutex<Child>,
     admitted: AtomicBool,
     listener: Arc<dyn Fn(Value) + Send + Sync>,
+    patience: Duration,
+    /// Starling ends this process, and everything it started, when the connection goes.
+    owned: bool,
+    #[cfg(windows)]
+    _job: Option<crate::pi::windows_job::OwnedJob>,
 }
 impl Rpc {
     pub fn start(
+        command: Command,
+        listener: Arc<dyn Fn(Value) + Send + Sync>,
+    ) -> Result<Arc<Self>, String> {
+        Self::open(command, listener, false)
+    }
+    /// An npm command is a shell file around the real program, so the whole tree is held together.
+    pub fn start_owned(
+        command: Command,
+        listener: Arc<dyn Fn(Value) + Send + Sync>,
+    ) -> Result<Arc<Self>, String> {
+        Self::open(command, listener, true)
+    }
+    fn open(
         mut command: Command,
         listener: Arc<dyn Fn(Value) + Send + Sync>,
+        owned: bool,
     ) -> Result<Arc<Self>, String> {
         command
             .stdin(Stdio::piped())
@@ -35,6 +54,8 @@ impl Rpc {
             command.creation_flags(0x08000000);
         }
         let mut child = command.spawn().map_err(|_| "ANTIGRAVITY_CLI_UNAVAILABLE")?;
+        #[cfg(windows)]
+        let _job = if owned { crate::pi::windows_job::OwnedJob::attach(&child).ok() } else { None };
         let input = child.stdin.take().ok_or("ANTIGRAVITY_CLI_UNAVAILABLE")?;
         let output = child.stdout.take().ok_or("ANTIGRAVITY_CLI_UNAVAILABLE")?;
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
@@ -54,6 +75,10 @@ impl Rpc {
                     Ok(0) | Err(_) => break,
                     Ok(_) if line.len() > 32 * 1024 * 1024 => break,
                     _ => {}
+                }
+                // A greeting or warning on the same stream is not part of the conversation.
+                if owned && line.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+                    continue;
                 }
                 let Ok(value) = serde_json::from_slice::<Value>(&line) else {
                     break;
@@ -97,6 +122,11 @@ impl Rpc {
             child: Mutex::new(child),
             admitted: AtomicBool::new(false),
             listener: callback,
+            // The first answer of a Node or Python app waits for the whole program to load.
+            patience: Duration::from_secs(if owned { 90 } else { 20 }),
+            owned,
+            #[cfg(windows)]
+            _job,
         }))
     }
     fn write(&self, v: &Value) -> Result<(), String> {
@@ -152,7 +182,7 @@ impl Rpc {
     pub fn request(&self, method: &str, params: Value) -> Result<Value, String> {
         let (id, rx) = self.begin(method, params)?;
         let result = rx
-            .recv_timeout(Duration::from_secs(20))
+            .recv_timeout(self.patience)
             .map_err(|_| "ANTIGRAVITY_NATIVE_READ_UNCONFIRMED".to_string())
             .and_then(|v| v);
         if let Ok(mut p) = self.pending.lock() {
@@ -175,7 +205,7 @@ impl Rpc {
 }
 impl Drop for Rpc {
     fn drop(&mut self) {
-        if !self.admitted.load(Ordering::SeqCst) {
+        if self.owned || !self.admitted.load(Ordering::SeqCst) {
             if let Ok(child) = self.child.get_mut() {
                 let _ = child.kill();
                 let _ = child.wait();

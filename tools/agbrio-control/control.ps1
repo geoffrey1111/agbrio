@@ -5,7 +5,7 @@ param(
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
  [string]$ZoneId='',
- [ValidateSet('CLAUDE_CODE','CODEX','ANTIGRAVITY')][string]$Provider='CLAUDE_CODE',
+ [ValidateSet('CLAUDE_CODE','CODEX','ANTIGRAVITY','OPENCODE','GEMINI','COPILOT','QWEN','KIMI','CODEBUDDY','GROK','CURSOR','GOOSE','KIRO','HERMES')][string]$Provider='CLAUDE_CODE',
  [string]$SessionId='',
  [string]$GoalObjective='',
  [string]$ExpectedGoalFingerprint='',

@@ -84,7 +84,7 @@ fn send_idle_claimable_notice(core:&RouterCore,key:&str,manager_id:&str,text:Str
  if !watch.enabled{return Err("CHAIN_IDLE_NOTICE_MANAGER_PAUSED".into())}
  let event=json!({"id":request,"key":key,"target":manager_id,"text":text,"at":at,"kind":"CHAIN_IDLE_CLAIMABLE","state":"CLAIMED_NO_REPLAY"});
  if !core.store.production_monitor_claim(&request,&event)?{return Ok(request)}
- let expected_turn_id=if manager_id.starts_with(crate::antigravity::PREFIX){None}else{watch.snapshot.turn_id};
+ let expected_turn_id=if crate::antigravity::owns(&manager_id){None}else{watch.snapshot.turn_id};
  let command=crate::watch_chat::ChatCommand::Send{thread_id:manager_id.into(),id:request.clone(),generation:watch.generation,source_sequence:None,expected_turn_id,mode:"QUEUE".into(),queue_requested:true,text,options:Default::default()};
  let result=crate::watch_chat::command(core,command);
  let mut event=event;event["result"]=match result{Ok(v)=>v,Err(e)=>json!({"errorCode":e,"automaticRetry":false})};

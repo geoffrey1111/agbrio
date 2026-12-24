@@ -48,7 +48,7 @@ fn fallback(core:&RouterCore,id:&str,thread:&str,text:String,queue:bool,prior:Pr
  }
  let attempt=(||{
   let view=read(core,thread)?;if !queue&&!thread.starts_with("claude_code:")&&(view["externalBusy"]==true||view["ownedTurnId"].is_string()){return Err("REPLY_TARGET_ALREADY_RUNNING".into())}let watch=core.store.send_chat_context(thread)?;
-  let expected_turn_id = if thread.starts_with(crate::antigravity::PREFIX) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
+  let expected_turn_id = if crate::antigravity::owns(&thread) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
   let cmd=ChatCommand::Send{thread_id:thread.into(),id:id.into(),generation:watch.generation,source_sequence:None,expected_turn_id,mode:if queue{"QUEUE"}else if thread.starts_with("claude_code:"){"AUTO"}else{"SEND"}.into(),queue_requested:queue,text,options:Default::default()};
   if thread.starts_with("claude_code:"){crate::claude_chat::command(core,cmd)}else{watch_chat::command(core,cmd)}
  })();
@@ -144,7 +144,7 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    if !matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"|"STEER")|| (mode=="QUEUE")!=queue_requested{return Err("REPLY_EXPLICIT_MODE_REQUIRED".into())}
    let (mode,expected_turn_id)=if mode=="AUTO"&&uuid::Uuid::parse_str(&thread_id).is_ok(){crate::watch_chat::automatic_reply_target(core,&thread_id,generation,expected_turn_id)?}else{(mode,expected_turn_id)};
    let mut expected_turn_id=expected_turn_id;
-   if mode=="SEND"&&expected_turn_id.is_none()&&!thread_id.starts_with("antigravity:")&&!thread_id.starts_with("claude_code:"){
+   if mode=="SEND"&&expected_turn_id.is_none()&&!crate::antigravity::owns(&thread_id)&&!thread_id.starts_with("claude_code:"){
     if let Some(r)=core.store.watch_reply(request_id)?{
      if r.thread_id!=thread_id||r.generation!=generation||r.mode!="SEND"||r.text!=text||r.options!=serde_json::to_value(&options).map_err(|_|"REPLY_OPTIONS_INVALID")?{return Err("REPLY_ID_REUSED_WITH_DIFFERENT_CONTENT".into())}
      return serde_json::to_value(r).map_err(|_|"REPLY_RESPONSE_INVALID".into())
@@ -175,7 +175,7 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    if generation.is_some_and(|g|g!=w.generation){return Err("REPLY_TARGET_CHANGED_REFRESH".into())}
    if view["externalBusy"]==true||view["ownedTurnId"].is_string(){return Ok(json!({"state":"ALREADY_RUNNING","threadId":thread_id,"nativeSendPerformed":false}));}
    let queue=core.store.watch_replies(&thread_id)?.iter().any(|r|r.status=="QUEUED");
-   let expected_turn_id = if thread_id.starts_with(crate::antigravity::PREFIX) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
+   let expected_turn_id = if crate::antigravity::owns(&thread_id) { None } else { view["watch"]["snapshot"]["turnId"].as_str().map(str::to_owned) };
    let command=ChatCommand::Send{thread_id:thread_id.clone(),id:request_id.into(),generation:w.generation,source_sequence:None,expected_turn_id,mode:if queue{"QUEUE"}else{"SEND"}.into(),queue_requested:queue,text:"继续".into(),options:Default::default()};
    if thread_id.starts_with("claude_code:"){crate::claude_chat::command(core,command)}else{watch_chat::command(core,command)}
   },
@@ -195,7 +195,7 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    let after=core.store.watch_replies(&thread_id)?;
    let remaining_unknown=after.iter().filter(|r|r.status=="UNKNOWN").count();
    let queued_count=after.iter().filter(|r|r.status=="QUEUED").count();
-   if remaining_unknown==0&&thread_id.starts_with(crate::antigravity::PREFIX){
+   if remaining_unknown==0&&crate::antigravity::owns(&thread_id){
     if queued_count>0{
      let core_bg=core.clone();
      let tid_bg=thread_id.clone();
@@ -229,7 +229,7 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    let mut seen=std::collections::HashSet::new();
    for (tid,_,_) in &rows{if seen.insert(tid.clone()){threads.push(tid.clone());}}
    for tid in &threads{
-    if tid.starts_with(crate::antigravity::PREFIX){
+    if crate::antigravity::owns(&tid){
      if let Ok(w)=core.store.codex_chat_context(tid){
       if w.snapshot.state=="RUNNING"&&!core.session.try_lock().is_ok_and(|s|crate::antigravity::active_in(&s.antigravity,tid)){
        let mut snap=w.snapshot;
@@ -263,13 +263,13 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
    for tid in thread_ids{
     let tid=tid.trim().to_owned();
     if tid.is_empty(){continue}
-    if tid.starts_with(crate::antigravity::PREFIX)&&core.session.try_lock().is_ok_and(|s|crate::antigravity::active_in(&s.antigravity,&tid)){
+    if crate::antigravity::owns(&tid)&&core.session.try_lock().is_ok_and(|s|crate::antigravity::active_in(&s.antigravity,&tid)){
      skipped.push(json!({"threadId":tid,"reason":"CURRENTLY_RUNNING"}));
      continue;
     }
     match core.store.set_watch_item_removed("WATCH",&tid,true){
      Ok(())=>{
-      if tid.starts_with(crate::antigravity::PREFIX)&&crate::antigravity::unload_session(core,&tid).unwrap_or(false){
+      if crate::antigravity::owns(&tid)&&crate::antigravity::unload_session(core,&tid).unwrap_or(false){
        unloaded.push(tid.clone());
       }
       archived.push(tid);

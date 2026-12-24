@@ -15,9 +15,10 @@ it('lists every installed app once, by what it can do, and offers the rest',asyn
  expect(await screen.findByText('OpenCode')).toBeVisible();
  expect(section('能派活的 Agent').getByText('Claude Code')).toBeVisible();
  expect(section('能派活的 Agent').getByText('未安装')).toBeVisible();
- expect(section('能用 Starling 的 Agent').getByText('还没登录')).toBeVisible();
+ expect(section('能派活的 Agent').getByText('还没登录')).toBeVisible();
  expect(section('可以添加').getByText('Kimi Code')).toBeVisible();
  expect(section('可以添加').queryByText('Codex')).toBeNull();
+ expect(section('能派活的 Agent').getByText('可以派活')).toBeVisible();
  fireEvent.click(screen.getByText('OpenCode'));
  fireEvent(screen.getByText('OpenCode').closest('details')!,new Event('toggle'));
  await waitFor(()=>expect(screen.getByRole('button',{name:'复制连接提示词'})).toBeEnabled());

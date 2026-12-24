@@ -47,8 +47,8 @@ pub(super) fn conversation(c:&Connection,id:&str)->Result<Conversation,String>{
             Ok(Conversation{thread_id:id.into(),label:if label.is_empty(){format!("Claude Code · {}",&sid[..8])}else{label},provider:"CLAUDE_CODE".into(),cwd:r.get(0)?,state:r.get(1)?,checked_at:r.get(2)?,available:r.get::<_,i64>(3)?>now(),generation:r.get(4)?,watch_enabled:r.get(6)?})
         }).map_err(|_|"MANAGEMENT_CONVERSATION_UNAVAILABLE".into());
     }
-    if id.starts_with("antigravity:"){
-      return c.query_row("SELECT w.label,w.cwd,w.generation,COALESCE(json_extract(w.snapshot_json,'$.state'),'UNKNOWN'),w.checked_at,w.enabled,w.error_code FROM codex_watches w JOIN managed_conversations m ON m.thread_id=w.thread_id AND m.cwd=w.cwd AND m.provider='ANTIGRAVITY' WHERE w.thread_id=?1",[id],|r|Ok(Conversation{thread_id:id.into(),label:r.get(0)?,provider:"ANTIGRAVITY".into(),cwd:r.get(1)?,generation:r.get(2)?,state:r.get(3)?,checked_at:r.get(4)?,available:r.get::<_,bool>(5)?&&r.get::<_,Option<String>>(6)?.is_none(),watch_enabled:r.get(5)?})).map_err(|_|"MANAGEMENT_CONVERSATION_UNAVAILABLE".into());
+    if let Some((agent,_))=crate::acp::split(id){
+      return c.query_row("SELECT w.label,w.cwd,w.generation,COALESCE(json_extract(w.snapshot_json,'$.state'),'UNKNOWN'),w.checked_at,w.enabled,w.error_code FROM codex_watches w JOIN managed_conversations m ON m.thread_id=w.thread_id AND m.cwd=w.cwd AND m.provider=?2 WHERE w.thread_id=?1",[id,agent.id],|r|Ok(Conversation{thread_id:id.into(),label:r.get(0)?,provider:agent.id.into(),cwd:r.get(1)?,generation:r.get(2)?,state:r.get(3)?,checked_at:r.get(4)?,available:r.get::<_,bool>(5)?&&r.get::<_,Option<String>>(6)?.is_none(),watch_enabled:r.get(5)?})).map_err(|_|"MANAGEMENT_CONVERSATION_UNAVAILABLE".into());
     }
     let provider=if id.starts_with("pi:"){"PI"}else{"CODEX"};
     let native=id.strip_prefix("pi:").unwrap_or(id);
@@ -111,7 +111,7 @@ pub(super) fn validate_reply_route(c:&Connection,reply:&str)->Result<(),String>{
         validate_subscription(c,&subscription)?;
         super::management_reminders::validate_native_kind(&kind)?;
         let options:Value=serde_json::from_str(&options).map_err(|_|"MANAGEMENT_RECEIPT_INVALID")?;
-        if !matches!(subscription.receiver_provider.as_str(),"CODEX"|"ANTIGRAVITY")||fixed!=attempted||status!="UNKNOWN"||!(if subscription.receiver_provider=="ANTIGRAVITY"{matches!(mode.as_str(),"SEND"|"QUEUE")}else{matches!(mode.as_str(),"SEND"|"STEER")})||options!=json!({"model":null,"effort":null,"attachments":[]}){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
+        if !crate::acp::can_be_woken(&subscription.receiver_provider)||fixed!=attempted||status!="UNKNOWN"||!(if crate::acp::is_provider(&subscription.receiver_provider){matches!(mode.as_str(),"SEND"|"QUEUE")}else{matches!(mode.as_str(),"SEND"|"STEER")})||options!=json!({"model":null,"effort":null,"attachments":[]}){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
     }Ok(())
 }
 fn rehome_ready(c:&Connection)->Result<(),String>{
@@ -232,11 +232,11 @@ impl RouterStore {
     })}
     pub fn management_codex_deliveries(&self)->Result<Vec<(codex_notices::Notice,codex_notices::Subscription,Option<String>,i64)>,String>{self.with_connection(|c|{
         let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;
-        let routes={let mut q=tx.prepare("SELECT DISTINCT receiver_provider,receiver_sid,receiver_cwd FROM claude_codex_subscriptions WHERE receiver_provider IN ('CODEX','ANTIGRAVITY') AND status='ACTIVE' AND management_zone_id IS NOT NULL").map_err(db_error)?;let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;rows};
+        let routes={let mut q=tx.prepare("SELECT DISTINCT receiver_provider,receiver_sid,receiver_cwd FROM claude_codex_subscriptions WHERE receiver_provider NOT IN ('CLAUDE_CODE','PI') AND status='ACTIVE' AND management_zone_id IS NOT NULL").map_err(db_error)?;let rows=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;rows};
         for(provider,sid,cwd)in routes{super::notice_batches::prepare(&tx,&provider,&sid,&cwd,now())?;}
         tx.commit().map_err(db_error)?;
 
-        let mut q=c.prepare("SELECT n.id,a.reply_id,COALESCE(a.attempt,1) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id LEFT JOIN management_codex_attempts a ON a.notice_id=n.id WHERE s.receiver_provider IN ('CODEX','ANTIGRAVITY') AND s.management_zone_id IS NOT NULL AND ((n.status='READY' AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM management_notice_pending pending WHERE pending.notice_id=n.id)) OR n.status='UNKNOWN') AND COALESCE(a.retry_at,0)<=?1 ORDER BY CASE n.kind WHEN 'QUESTION' THEN 0 ELSE 1 END,n.created_at LIMIT 16").map_err(db_error)?;
+        let mut q=c.prepare("SELECT n.id,a.reply_id,COALESCE(a.attempt,1) FROM claude_codex_notices n JOIN claude_codex_subscriptions s ON s.id=n.subscription_id LEFT JOIN management_codex_attempts a ON a.notice_id=n.id WHERE s.receiver_provider NOT IN ('CLAUDE_CODE','PI') AND s.management_zone_id IS NOT NULL AND ((n.status='READY' AND s.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM management_notice_pending pending WHERE pending.notice_id=n.id)) OR n.status='UNKNOWN') AND COALESCE(a.retry_at,0)<=?1 ORDER BY CASE n.kind WHEN 'QUESTION' THEN 0 ELSE 1 END,n.created_at LIMIT 16").map_err(db_error)?;
         let rows=q.query_map([now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;drop(q);
         rows.into_iter().map(|(id,reply,attempt)|{let n=c.query_row("SELECT * FROM claude_codex_notices WHERE id=?1",[id],codex_notices::notice).map_err(db_error)?;let s=c.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],codex_notices::subscription).map_err(db_error)?;Ok((n,s,reply,attempt))}).collect()
     })}
@@ -246,11 +246,11 @@ impl RouterStore {
         let n=tx.query_row("SELECT * FROM claude_codex_notices WHERE id=?1",[id],codex_notices::notice).map_err(db_error)?;
         let s=tx.query_row("SELECT * FROM claude_codex_subscriptions WHERE id=?1",[&n.subscription_id],codex_notices::subscription).map_err(db_error)?;
         super::notice_batches::validate(&tx,id)?;super::notice_batches::require_idle(&tx,id)?;
-        if !matches!(s.receiver_provider.as_str(),"CODEX"|"ANTIGRAVITY")||n.status!="READY"{return Ok(false);}validate_subscription(&tx,&s)?;super::management_reminders::validate_native_kind(&n.kind)?;
+        if !crate::acp::can_be_woken(&s.receiver_provider)||n.status!="READY"{return Ok(false);}validate_subscription(&tx,&s)?;super::management_reminders::validate_native_kind(&n.kind)?;
         let receiver=conversation(&tx,&s.binding.receiver_sid)?;
         if !receiver.available||now()-receiver.checked_at>30000{return Ok(false);}
-        if intent.thread_id!=s.binding.receiver_sid||intent.cwd!=receiver.cwd||intent.generation!=receiver.generation||intent.text!=n.text||!(if s.receiver_provider=="ANTIGRAVITY"{matches!(intent.mode.as_str(),"SEND"|"QUEUE")}else{intent.mode=="SEND"})||intent.source_sequence.is_some(){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
-        super::watch_reply::prepare_watch_reply_queue_at(&tx,intent,s.receiver_provider=="ANTIGRAVITY"&&intent.mode=="QUEUE")?;
+        if intent.thread_id!=s.binding.receiver_sid||intent.cwd!=receiver.cwd||intent.generation!=receiver.generation||intent.text!=n.text||!(if crate::acp::is_provider(&s.receiver_provider){matches!(intent.mode.as_str(),"SEND"|"QUEUE")}else{intent.mode=="SEND"})||intent.source_sequence.is_some(){return Err("MANAGEMENT_RECEIPT_INVALID".into());}
+        super::watch_reply::prepare_watch_reply_queue_at(&tx,intent,crate::acp::is_provider(&s.receiver_provider)&&intent.mode=="QUEUE")?;
         if tx.execute("UPDATE claude_codex_notices SET status='UNKNOWN' WHERE id=?1 AND status='READY'",[id]).map_err(db_error)?!=1{return Ok(false);}
         tx.execute("INSERT INTO management_codex_attempts(notice_id,reply_id) VALUES(?1,?2) ON CONFLICT(notice_id) DO UPDATE SET reply_id=excluded.reply_id",params![id,intent.id]).map_err(db_error)?;
         tx.commit().map_err(db_error)?;Ok(true)
@@ -421,7 +421,7 @@ impl RouterStore {
                     let mut requests=c.prepare("SELECT q.runtime_epoch,q.request_id,q.observed_at FROM pi_owner_questions q JOIN pi_tasks t ON t.id=q.task_id WHERE t.native_session_id=?1 AND q.generation=?2 AND q.runtime_epoch=t.runtime_epoch ORDER BY q.observed_at LIMIT 32").map_err(db_error)?;
                     let requests=requests.query_map(params![native,generation],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?))).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;
                     for(epoch,request,at)in requests{codex_notices::enqueue(c,&sub,&epoch,"PI_QUESTION","NATIVE_UI_UNAVAILABLE",Some(&request),at)?;}
-                }else if thread.starts_with("antigravity:") {
+                }else if crate::acp::is_thread(&thread) {
                     if matches!(state.as_str(),"RESULT_READY"|"INTERRUPTED") {
                         let latest:Option<(String,String,i64)>=c.query_row("SELECT id,status,updated_at FROM watch_replies WHERE thread_id=?1 AND generation=?2 ORDER BY updated_at DESC,rowid DESC LIMIT 1",params![thread,generation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(db_error)?;
                         if let Some((id,status,completed_at))=latest.filter(|(_,status,_)|status=="SENT") {

@@ -57,7 +57,7 @@ pub(crate) struct PersistedMobileRuntimeConfig {
 }
 
 pub(crate) fn mobile_runtime_config_path() -> Result<PathBuf, String> {
-    let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?;
+    let local = router_core::platform::local_data_base()?;
     Ok(PathBuf::from(local).join("AIWorkRouter").join("data").join("mobile-runtime.json"))
 }
 
@@ -671,7 +671,7 @@ async fn codex_watch_command(State(state):State<MobileHttpState>,headers:HeaderM
             WatchCommand::Show{thread_id}=>Ok(serde_json::json!({"shownAt":core.store.show_codex_watch(&thread_id)?})),
             WatchCommand::Remove{kind,id,removed}=>{
                 core.store.set_watch_item_removed(&kind,&id,removed)?;
-                if kind=="WATCH"&&removed&&id.starts_with(crate::antigravity::PREFIX){
+                if kind=="WATCH"&&removed&&crate::antigravity::owns(&id){
                     let c=core.clone();
                     let _=std::thread::Builder::new().name("agy-archive-unload".into()).spawn(move||{let _=crate::antigravity::unload_session(&c,&id);});
                 }

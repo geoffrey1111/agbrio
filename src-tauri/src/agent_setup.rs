@@ -54,6 +54,9 @@ fn search_path() -> Vec<PathBuf> {
     folders.extend(std::env::var_os("APPDATA").map(|path| PathBuf::from(path).join("npm")));
     folders.extend(std::env::var_os("ProgramFiles").map(|path| PathBuf::from(path).join("nodejs")));
     folders.extend(home().ok().map(|path| path.join(".local/bin")));
+    // An app opened from the Dock is not given the PATH a terminal has.
+    #[cfg(target_os = "macos")]
+    folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     let mut seen = HashSet::new();
     folders.retain(|folder| folder.is_absolute() && seen.insert(folder.clone()));
     folders
@@ -61,6 +64,15 @@ fn search_path() -> Vec<PathBuf> {
 fn find(folders: &[PathBuf], name: &str) -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) { &["exe", "cmd"] } else { &[""] };
     folders.iter().flat_map(|folder| names.iter().map(move |extension| folder.join(name).with_extension(extension))).find(|path| path.is_file())
+}
+/// An installed app, ready to be started with the same search path it was found on.
+pub(crate) fn program(name: &str) -> Result<Command, String> {
+    let folders = search_path();
+    let mut command = Command::new(find(&folders, name).ok_or("AGENT_NOT_INSTALLED")?);
+    // An npm command starts `node` by name, and it may have been installed a moment ago.
+    if let Ok(path) = std::env::join_paths(&folders) { command.env("PATH", path); }
+    command.current_dir(home()?);
+    Ok(command)
 }
 fn locate(agent: &Agent, folders: &[PathBuf]) -> Option<PathBuf> {
     match agent.id {
@@ -187,7 +199,7 @@ pub(crate) async fn agent_setup_install(id: String) -> Result<Found, String> {
 /// Opens the app's own sign-in in a window of its own, or its official page. Starling never sees the account.
 fn open(id: &str, page: bool) -> Result<(), String> {
     let agent = agent(id)?;
-    if !cfg!(windows) { return Err("PLATFORM_NOT_YET_SUPPORTED".into()); }
+    if !cfg!(any(windows, target_os = "macos")) { return Err("PLATFORM_NOT_YET_SUPPORTED".into()); }
     let program = if page { None } else { locate(agent, &search_path()) };
     let sign_in = agent.id == "CODEX" && program.as_deref().and_then(codex_signed_in) == Some(false);
     #[cfg(windows)]
@@ -209,6 +221,11 @@ fn open(id: &str, page: bool) -> Result<(), String> {
             }
         };
         command.spawn().map_err(|_| "AGENT_SETUP_OPEN_FAILED")?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let target = if agent.id == "CLAUDE_CODE" && !page { "claude://code/new" } else { agent.page };
+        hidden(Path::new("/usr/bin/open")).arg(target).spawn().map_err(|_| "AGENT_SETUP_OPEN_FAILED")?;
     }
     #[cfg(not(windows))]
     let _ = (program, sign_in);

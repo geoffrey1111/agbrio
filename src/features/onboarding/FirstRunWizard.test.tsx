@@ -184,3 +184,17 @@ it('serializes rapid clicks on a mutating action',async()=>{
  const button=primary();act(()=>{fireEvent.click(button);fireEvent.click(button);});await waitFor(()=>expect(f.api.connect).toHaveBeenCalledOnce());expect(screen.getByRole('button',{name:'跳过引导'})).toBeDisabled();
  await act(async()=>{finish();});expect(f.api.connect).toHaveBeenCalledOnce();
 });
+
+it('on a Mac a chosen Codex says plainly that it cannot be connected, and setup can go on',async()=>{
+ const f=setupFixture(true);f.state.platform='macos';f.state.shared={enabled:false,ready:false,desktopConnected:false,state:'UNSUPPORTED'};
+ render(<FirstRunWizard api={f.api} initial={f.state} preference={{version:1,disposition:'PENDING',agents:['CODEX'],step:'CONNECT'}} storage={storage()} onExit={vi.fn()}/>);
+ await clickPrimary();expect(await screen.findByText('这台电脑的系统暂时不支持。')).toBeVisible();
+ expect(screen.getByRole('button',{name:'跳过引导'})).toBeEnabled();
+});
+
+it('on a Mac Claude Code gets the manual steps, never the Windows-only automatic setup',async()=>{
+ const f=setupFixture();f.state.platform='macos';f.api.setupMcp=vi.fn();f.api.mcpStatus=vi.fn();
+ render(<FirstRunWizard api={f.api} initial={f.state} preference={{version:1,disposition:'PENDING',agents:['CLAUDE_CODE'],step:'CONNECT'}} storage={storage()} onExit={vi.fn()}/>);
+ await clickPrimary();expect(await screen.findByText('手动连 Claude Code')).toBeVisible();
+ expect(f.api.installClaude).not.toHaveBeenCalled();expect(f.api.setupMcp).not.toHaveBeenCalled();expect(f.api.mcpStatus).not.toHaveBeenCalled();
+});

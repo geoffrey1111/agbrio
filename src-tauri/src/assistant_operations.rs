@@ -52,7 +52,11 @@ fn normalize_pi_control(operation:&str,input:&mut Value)->Result<(),String>{
   let object=input.as_object_mut().ok_or("ASSISTANT_ARGUMENTS_INVALID")?;object.remove("runtimeEpoch");object.insert("turnId".into(),json!(epoch));
  }Ok(())
 }
+fn reject_unoffered_pi(input:&Value)->Result<(),String>{
+ if !crate::platform::pi_offered()&&(input["provider"]=="PI"||input["threadId"].as_str().is_some_and(|s|s.starts_with("pi:"))||input.get("pi").is_some_and(|v|!v.is_null())||input.get("piAccess").is_some_and(|v|!v.is_null())){return Err("PI_NOT_OFFERED_ON_MAC".into());}Ok(())
+}
 pub(crate) fn normalize(input:&mut router_core::store::assistant_actions::ActionInput)->Result<(),String>{
+ reject_unoffered_pi(&input.input)?;
  normalize_pi_control(&input.operation,&mut input.input)?;
  let op=decode(&input.operation,input.input.clone())?;
  match op {
@@ -63,6 +67,7 @@ pub(crate) fn normalize(input:&mut router_core::store::assistant_actions::Action
  }Ok(())
 }
 pub(crate) fn decode(operation:&str,mut input:Value)->Result<Operation,String>{
+ reject_unoffered_pi(&input)?;
  normalize_pi_control(operation,&mut input)?;
  if operation=="RESPOND_CHAT"&&input.pointer("/input/closeOptional").is_some(){
   #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]struct Close{thread_id:String,request_id:String,input:Body}
@@ -128,16 +133,16 @@ fn watch(core:&RouterCore,id:&str,generation:i64)->Result<(),String>{
 }
 fn chat_context(core:&RouterCore,id:&str,generation:i64)->Result<(),String>{if crate::watch_chat::send_context(core,id)?.generation!=generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into());}Ok(())}
 pub(crate) fn validate(core:&RouterCore,op:&Operation)->Result<(),String>{
- if matches!(op,Operation::CreateChat{provider,..} if matches!(provider.as_str(),"CODEX"|"ANTIGRAVITY")){core.store.require_watch_capacity()?;}
+ if matches!(op,Operation::CreateChat{provider,..} if router_core::acp::can_be_woken(provider)){core.store.require_watch_capacity()?;}
  match op{
-  Operation::CreateChat{provider,directory,label,model,effort,service_tier,pi}=>{if label.as_ref().is_some_and(|s|s.trim().is_empty()||s.chars().count()>120||s.chars().any(char::is_control)){return Err("WATCH_LABEL_INVALID".into());}if provider=="PI"{if model.is_some()||effort.is_some()||service_tier.is_some(){return Err("PI_SETTINGS_USE_PI_OBJECT".into());}crate::pi::application::validate_create(core,directory,pi.as_ref().ok_or("PI_CREATE_INPUT_REQUIRED")?)?;return Ok(());}if pi.is_some(){return Err("PI_SETTINGS_REQUIRE_PI_PROVIDER".into());}if provider=="ANTIGRAVITY"{if service_tier.is_some(){return Err("ANTIGRAVITY_SERVICE_TIER_UNSUPPORTED".into());}if create_directory(directory)?!=*directory{return Err("ASSISTANT_CREATE_DIRECTORY_CHANGED".into());}return crate::antigravity::preflight(model.as_deref(),effort.as_deref());}if provider!="CODEX"{return Err("ASSISTANT_CREATE_PROVIDER_UNSUPPORTED".into());}if create_directory(directory)?!=*directory{return Err("ASSISTANT_CREATE_DIRECTORY_CHANGED".into());}if label.as_ref().is_some_and(|s|s.trim().is_empty()||s.chars().count()>120||s.chars().any(char::is_control)){return Err("WATCH_LABEL_INVALID".into());}core.validate_codex_creation_settings(&crate::codex::creation::Settings{model:model.clone(),effort:effort.clone(),service_tier:service_tier.clone()})?;},
+  Operation::CreateChat{provider,directory,label,model,effort,service_tier,pi}=>{if label.as_ref().is_some_and(|s|s.trim().is_empty()||s.chars().count()>120||s.chars().any(char::is_control)){return Err("WATCH_LABEL_INVALID".into());}if provider=="PI"{if model.is_some()||effort.is_some()||service_tier.is_some(){return Err("PI_SETTINGS_USE_PI_OBJECT".into());}crate::pi::application::validate_create(core,directory,pi.as_ref().ok_or("PI_CREATE_INPUT_REQUIRED")?)?;return Ok(());}if pi.is_some(){return Err("PI_SETTINGS_REQUIRE_PI_PROVIDER".into());}if let Some(agent)=router_core::acp::by_id(provider){if service_tier.is_some(){return Err("ANTIGRAVITY_SERVICE_TIER_UNSUPPORTED".into());}if create_directory(directory)?!=*directory{return Err("ASSISTANT_CREATE_DIRECTORY_CHANGED".into());}return if agent.id=="ANTIGRAVITY"{crate::antigravity::preflight(model.as_deref(),effort.as_deref())}else{crate::antigravity::available(agent)};}if provider!="CODEX"{return Err("ASSISTANT_CREATE_PROVIDER_UNSUPPORTED".into());}if create_directory(directory)?!=*directory{return Err("ASSISTANT_CREATE_DIRECTORY_CHANGED".into());}if label.as_ref().is_some_and(|s|s.trim().is_empty()||s.chars().count()>120||s.chars().any(char::is_control)){return Err("WATCH_LABEL_INVALID".into());}core.validate_codex_creation_settings(&crate::codex::creation::Settings{model:model.clone(),effort:effort.clone(),service_tier:service_tier.clone()})?;},
   Operation::CreateBridge{name}=>if name.trim().is_empty()||name.chars().count()>100{return Err("BRIDGE_NAME_INVALID".into());},
   Operation::RenameBridge{workstream_id,binding_revision,name}=>{bridge(core,workstream_id,*binding_revision)?;if name.trim().is_empty()||name.chars().count()>100{return Err("BRIDGE_NAME_INVALID".into());}},
   Operation::BindBridge{workstream_id,binding_revision,..}|Operation::PinBridge{workstream_id,binding_revision,..}=>bridge(core,workstream_id,*binding_revision)?,
   Operation::BridgeLifecycle{workstream_id,binding_revision,lifecycle}=>{bridge(core,workstream_id,*binding_revision)?;if !matches!(lifecycle.as_str(),"ACTIVE"|"TRASHED"){return Err("ASSISTANT_LIFECYCLE_INVALID".into());}},
   Operation::PauseGoal{target,expected_goal_fingerprint}|Operation::ResumeGoal{target,expected_goal_fingerprint}=>crate::goal_control::validate(core,&crate::goal_control::GoalInput{target:target.clone(),expected_goal_fingerprint:expected_goal_fingerprint.clone()},if matches!(op,Operation::PauseGoal{..}){"PAUSE_GOAL"}else{"RESUME_GOAL"})?,
   Operation::PauseWatch{thread_id,generation}=>watch(core,thread_id,*generation)?,
-  Operation::SendChat{thread_id,generation,source_sequence,mode,queue_requested,expected_turn_id,options,..}=>{if thread_id.starts_with(crate::antigravity::PREFIX){if source_sequence.is_some()||(mode!="STEER"&&expected_turn_id.is_some())||*queue_requested!=(mode=="QUEUE"){return Err("ANTIGRAVITY_SEND_CONTEXT_CHANGED".into());}return crate::antigravity::validate_send_with_turn(core,thread_id,*generation,mode,expected_turn_id.as_deref(),options);}if thread_id.starts_with("pi:"){let t=core.store.pi_task(thread_id)?;if t.generation!=*generation{return Err("PI_TASK_GENERATION_CHANGED".into());}if source_sequence.is_some()||expected_turn_id.is_some()||options.model.is_some()||options.effort.is_some(){return Err("PI_SEND_OPTIONS_UNSUPPORTED".into());}if !matches!(mode.as_str(),"AUTO"|"SEND"|"STEER"|"QUEUE")||(*queue_requested&&mode!="QUEUE"){return Err("PI_SEND_MODE_INVALID".into());}return Ok(());}if thread_id.starts_with(router_core::store::claude_manual::PREFIX){crate::assistant_claude::validate(core,thread_id,*generation,mode,*queue_requested,expected_turn_id.as_deref(),options)?;}else{if !matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"|"STEER")||(*queue_requested&&mode!="QUEUE"){return Err("REPLY_INPUT_INVALID".into());}chat_context(core,thread_id,*generation)?;}
+  Operation::SendChat{thread_id,generation,source_sequence,mode,queue_requested,expected_turn_id,options,..}=>{if crate::antigravity::owns(&thread_id){if source_sequence.is_some()||(mode!="STEER"&&expected_turn_id.is_some())||*queue_requested!=(mode=="QUEUE"){return Err("ANTIGRAVITY_SEND_CONTEXT_CHANGED".into());}return crate::antigravity::validate_send_with_turn(core,thread_id,*generation,mode,expected_turn_id.as_deref(),options);}if thread_id.starts_with("pi:"){let t=core.store.pi_task(thread_id)?;if t.generation!=*generation{return Err("PI_TASK_GENERATION_CHANGED".into());}if source_sequence.is_some()||expected_turn_id.is_some()||options.model.is_some()||options.effort.is_some(){return Err("PI_SEND_OPTIONS_UNSUPPORTED".into());}if !matches!(mode.as_str(),"AUTO"|"SEND"|"STEER"|"QUEUE")||(*queue_requested&&mode!="QUEUE"){return Err("PI_SEND_MODE_INVALID".into());}return Ok(());}if thread_id.starts_with(router_core::store::claude_manual::PREFIX){crate::assistant_claude::validate(core,thread_id,*generation,mode,*queue_requested,expected_turn_id.as_deref(),options)?;}else{if !matches!(mode.as_str(),"AUTO"|"SEND"|"QUEUE"|"STEER")||(*queue_requested&&mode!="QUEUE"){return Err("REPLY_INPUT_INVALID".into());}chat_context(core,thread_id,*generation)?;}
    if let Some(sequence)=source_sequence{
     let invalid=||"ASSISTANT_ARGUMENTS_INVALID: SEND_CHAT.sourceSequence must be an existing positive notification sequence for this exact thread; omit it or use null for a new conversation or a direct message. It is not generation, turnId or a message index. Read starling_read_chat.sendContext before preparing again.".to_string();
     if *sequence<=0{return Err(invalid());}
@@ -159,7 +164,7 @@ pub(crate) fn execute(core:&RouterCore,aid:&str,op:Operation)->Result<Value,Stri
   Operation::CreateChat{provider,directory,label,model,effort,service_tier,pi}=>{
    if provider!="PI"{core.store.require_watch_capacity()?;}
    if provider=="PI"{return crate::pi::application::create(core,aid,&directory,label.as_deref().unwrap_or("新 Pi 对话"),pi.ok_or("PI_CREATE_INPUT_REQUIRED")?);}
-   if provider=="ANTIGRAVITY"{let mut result=crate::antigravity::create_empty_for(core,aid,&directory,model.as_deref(),effort.as_deref(),label.as_deref(),true)?;result["nextAction"]=json!("SEND_CHAT");result["nextActionInput"]=json!({"threadId":result["threadId"],"generation":result["watch"]["generation"],"mode":"AUTO","sourceSequence":null,"expectedTurnId":null});return Ok(result);}
+   if let Some(agent)=router_core::acp::by_id(&provider){let mut result=crate::antigravity::create_empty_for(core,agent,aid,&directory,model.as_deref(),effort.as_deref(),label.as_deref(),true)?;result["nextAction"]=json!("SEND_CHAT");result["nextActionInput"]=json!({"threadId":result["threadId"],"generation":result["watch"]["generation"],"mode":"AUTO","sourceSequence":null,"expectedTurnId":null});return Ok(result);}
    let directory=create_directory(&directory)?;
    let requested=crate::codex::creation::Settings{model,effort,service_tier};
    let mut slot=core.store.reserve_watch_slot()?;
@@ -184,7 +189,7 @@ pub(crate) fn execute(core:&RouterCore,aid:&str,op:Operation)->Result<Value,Stri
   Operation::RemoveWatchItem{kind,id,removed,..}=>{core.store.set_watch_item_removed(&kind,&id,removed)?;Ok(json!({"ok":true}))},
   Operation::MarkNotificationRead{sequence}=>{core.store.mark_codex_watch_event_seen(sequence)?;Ok(json!({"ok":true}))},
   Operation::SendChat{thread_id,generation,source_sequence,expected_turn_id,mode,queue_requested,text,options}=>{
-   if thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::send_with_turn(core,&thread_id,aid,generation,&mode,expected_turn_id,text,options,true);}
+   if crate::antigravity::owns(&thread_id){return crate::antigravity::send_with_turn(core,&thread_id,aid,generation,&mode,expected_turn_id,text,options,true);}
    if thread_id.starts_with("pi:"){return crate::pi::application::send(core,&thread_id,aid,generation,&mode,queue_requested,text,&options);}
    if thread_id.starts_with(router_core::store::claude_manual::PREFIX){return crate::assistant_claude::send(core,aid,thread_id,generation,source_sequence,mode,queue_requested,expected_turn_id,text,options);}
    let (mode,expected_turn_id)=if matches!(mode.as_str(),"SEND"|"STEER")||(mode=="QUEUE"&&queue_requested){(mode,expected_turn_id)}else{

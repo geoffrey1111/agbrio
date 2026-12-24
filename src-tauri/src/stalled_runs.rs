@@ -411,7 +411,7 @@ fn observe_members(core: &RouterCore) -> Result<Vec<ObservedMember>, String> {
             let has_unknown_reply = replies.iter().any(|r| r.status == "UNKNOWN");
             let has_queued_reply = replies.iter().any(|r| r.status == "QUEUED");
             let (running, controllable_turn_id, active_reply_id, last_native_event_at, has_pending_request) =
-                if thread_id.starts_with(crate::antigravity::PREFIX) {
+                if crate::antigravity::owns(&thread_id) {
                     if let Some(info) = crate::antigravity::active_info_in(&agy, thread_id) {
                         (
                             true,
@@ -519,7 +519,7 @@ fn send_manager_notice(
     if !core.store.production_monitor_claim(&request, &event)? {
         return Ok(());
     }
-    let expected_turn_id = if manager_id.starts_with(crate::antigravity::PREFIX) {
+    let expected_turn_id = if crate::antigravity::owns(&manager_id) {
         None
     } else {
         watch.snapshot.turn_id
@@ -582,14 +582,14 @@ fn live_recover(
     let has_queued_now = replies.iter().any(|r| r.status == "QUEUED");
     let has_sending_now = replies.iter().any(|r| r.status == "SENDING");
     if had_queued_before_stop || has_queued_now || has_sending_now {
-        if has_queued_now && member.thread_id.starts_with(crate::antigravity::PREFIX) {
+        if has_queued_now && crate::antigravity::owns(&member.thread_id) {
             if let Some(first_queued) = replies.iter().find(|r| r.status == "QUEUED") {
                 let _ = crate::antigravity::submit_prepared(core, first_queued);
             }
         }
         return Ok((RecoveryMode::ExistingQueue, None));
     }
-    if !member.thread_id.starts_with(crate::antigravity::PREFIX) {
+    if !crate::antigravity::owns(&member.thread_id) {
         if let Ok(goal_view) = crate::goal_control::read_owner(core, &member.thread_id) {
             if !goal_view["goal"].is_null() {
                 let status = goal_view["goal"]["status"].as_str().unwrap_or("");
@@ -631,7 +631,7 @@ fn live_recover(
         "stall-recover-send:{}:{}:{}",
         member.thread_id, member.generation, turn_key
     ));
-    let expected_turn_id = if member.thread_id.starts_with(crate::antigravity::PREFIX) {
+    let expected_turn_id = if crate::antigravity::owns(&member.thread_id) {
         None
     } else {
         core.store

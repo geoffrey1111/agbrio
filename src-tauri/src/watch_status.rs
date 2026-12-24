@@ -31,7 +31,7 @@ pub(crate) fn owner_running(core:&RouterCore,previous:&[PreviousTurn])->Result<V
    if let (Some(dst),Some(src))=(row.as_object_mut(),proj.as_object()){for(k,v)in src{dst.insert(k.clone(),v.clone());}}
    running.push(row);
   }
-  else if w.thread_id.starts_with(crate::antigravity::PREFIX)&&crate::antigravity::active_in(&agy,&w.thread_id){
+  else if crate::antigravity::owns(&w.thread_id)&&crate::antigravity::active_in(&agy,&w.thread_id){
    let info=crate::antigravity::active_info_in(&agy,&w.thread_id);
    let last_ev=info.as_ref().and_then(|i|i.last_native_event_at);
    let turn=info.as_ref().and_then(|i|i.control_token.clone());

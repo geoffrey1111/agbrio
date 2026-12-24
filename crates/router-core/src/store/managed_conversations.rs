@@ -78,7 +78,7 @@ impl RouterStore {
         }
         match self.send_chat_context(&v.thread_id){
             Ok(w) if w.cwd==v.cwd=>{},
-            Err(error) if error=="CONVERSATION_NOT_FOUND"&&v.provider=="ANTIGRAVITY"&&v.thread_id==format!("antigravity:{}",v.native_id)&&!v.native_id.is_empty()&&v.native_id.len()<=256&&!v.native_id.chars().any(char::is_control)&&Path::new(&v.cwd).is_absolute()=>{},
+            Err(error) if error=="CONVERSATION_NOT_FOUND"&&crate::acp::split(&v.thread_id).is_some_and(|(agent,native)|agent.id==v.provider&&native==v.native_id)&&Path::new(&v.cwd).is_absolute()=>{},
             Err(error)=>return Err(error),
             _=>return Err("MANAGED_CONVERSATION_ROOT_CHANGED".into()),
         }
@@ -244,6 +244,8 @@ mod tests {
 }
 
 impl RouterStore {
+ /// What the newest conversation of an app was offered: its models, modes and reasoning levels.
+ pub fn latest_managed_configuration(&self,provider:&str)->Result<Option<Value>,String>{self.with_connection(|c|{let raw:Option<String>=c.query_row("SELECT configuration FROM managed_conversations WHERE provider=?1 ORDER BY rowid DESC LIMIT 1",[provider],|r|r.get(0)).optional().map_err(db_error)?;Ok(raw.and_then(|v|serde_json::from_str(&v).ok()))})}
  pub fn antigravity_permission_mode(&self)->Result<String,String>{self.with_connection(|c|{let mode=c.query_row("SELECT permission_mode FROM antigravity_owner_settings WHERE singleton=1",[],|r|r.get::<_,String>(0)).optional().map_err(db_error)?.unwrap_or_else(||"ASK".into());if !matches!(mode.as_str(),"ASK"|"FULL_ACCESS"){return Err("ANTIGRAVITY_PERMISSION_SETTING_INVALID".into())}Ok(mode)})}
  /// Called only by the current-user owner control surface, never MCP operations.
  pub fn set_antigravity_permission_mode(&self,mode:&str)->Result<(),String>{if !matches!(mode,"ASK"|"FULL_ACCESS"){return Err("ANTIGRAVITY_PERMISSION_SETTING_INVALID".into())}self.with_connection(|c|{c.execute("INSERT INTO antigravity_owner_settings(singleton,permission_mode,updated_at) VALUES(1,?1,?2) ON CONFLICT(singleton) DO UPDATE SET permission_mode=excluded.permission_mode,updated_at=excluded.updated_at",params![mode,now()]).map_err(db_error)?;Ok(())})}

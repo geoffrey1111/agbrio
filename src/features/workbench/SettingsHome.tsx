@@ -13,24 +13,25 @@ import type {SettingsTone} from './SettingsIndex';
 export type OverviewApi={
  shared:()=>Promise<CodexConnectionStatus>;
  claude?:()=>Promise<{sessions:{leaseUntil:number;state:string}[]}>;
- pi:()=>Promise<{installed:boolean;scopes?:{enabled:boolean}[]}>;
+ pi:()=>Promise<{platformSupported?:boolean;installed:boolean;scopes?:{enabled:boolean}[]}>;
  devices:()=>Promise<unknown[]>;
  update:()=>Promise<UpdateView>;
 };
 export const desktopOverviewApi:OverviewApi={claude:()=>invoke('claude_code_sessions'),shared:()=>invoke('codex_connection_status'),pi:()=>invoke('pi_settings'),devices:()=>invoke('web_paired_devices'),update:()=>invoke('desktop_update_status')};
+export const desktopComputerIdentity=()=>invoke<import('./HostPiAvailability').ComputerIdentity>('computer_identity');
 type Read<T>={value?:T;failed?:boolean};
 type Snapshot={claude:Read<{sessions:{leaseUntil:number;state:string}[]}>;shared:Read<CodexConnectionStatus>;pi:Read<Awaited<ReturnType<OverviewApi['pi']>>>;devices:Read<unknown[]>;update:Read<UpdateView>};
 const settle=<T,>(r:PromiseSettledResult<T>):Read<T>=>r.status==='fulfilled'?{value:r.value}:{failed:true};
 
 export type SettingsReading={text:string;tone:SettingsTone;attention?:boolean};
 /** Real readiness from existing reads, refreshed only while settings are on screen. */
-export function useSettingsReadings(api:OverviewApi|undefined,active:boolean){
+export function useSettingsReadings(api:OverviewApi|undefined,active:boolean,piAvailable=true){
  useLanguage();
  const [snap,setSnap]=useState<Snapshot|null>(null);
  useEffect(()=>{if(!api||!active)return;let alive=true;
-  const load=async()=>{const [shared,pi,devices,update,claude]=await Promise.allSettled([api.shared(),api.pi(),api.devices(),api.update(),api.claude?.()??Promise.reject(Error('UNSUPPORTED'))]);if(alive)setSnap({claude:settle(claude),shared:settle(shared),pi:settle(pi),devices:settle(devices),update:settle(update)});};
+  const load=async()=>{const [shared,pi,devices,update,claude]=await Promise.allSettled([api.shared(),piAvailable?api.pi():Promise.reject(Error('UNSUPPORTED')),api.devices(),api.update(),api.claude?.()??Promise.reject(Error('UNSUPPORTED'))]);if(alive)setSnap({claude:settle(claude),shared:settle(shared),pi:settle(pi),devices:settle(devices),update:settle(update)});};
   void load();const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void load();},15000),now=()=>void load();window.addEventListener(AGENTS_CHANGED,now);return()=>{alive=false;clearInterval(timer);window.removeEventListener(AGENTS_CHANGED,now);};
- },[api,active]);
+ },[api,active,piAvailable]);
  if(!api)return null;
  const reading=<T,>(value:Read<T>|undefined,read:(v:T)=>SettingsReading):SettingsReading=>!snap?{text:t('正在读取…'),tone:'muted'}:value?.value===undefined?{text:t('暂时无法读取'),tone:'muted'}:read(value.value);
  return {

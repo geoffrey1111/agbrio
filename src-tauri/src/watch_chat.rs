@@ -114,7 +114,7 @@ fn validate_read_identity(v:&Value,thread:&str,cwd:&str)->Result<(),String>{
 pub(crate) fn blocking_question(rows:&[Value])->bool{rows.iter().any(|q|q["responseSent"]!=true&&q["isBlocking"]!=false)}
 pub(crate) fn blocking_request(r:&crate::host_application::PendingCodexRequest)->bool{!r.responded&&crate::host_application::mobile_codex_request_projection(r).is_none_or(|q|q.is_blocking)}
 pub(crate) fn read_value(core:&RouterCore,id:&str)->Result<Value,String>{
- if id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::state(core,id)}
+ if crate::antigravity::owns(&id){return crate::antigravity::state(core,id)}
  let view=state_inner(core,id,true)?;
  let pending:Vec<_>=view.replies.iter().filter(|r|r.status=="QUEUED").collect();
  let oldest=pending.iter().min_by_key(|r|r.created_at);
@@ -516,7 +516,7 @@ fn async_answer_text(card:&Value,answers:&std::collections::HashMap<String,Strin
 }
 /// MCP uses the same native response paths as owner UI, never a free-form fallback.
 pub(crate) fn assistant_response_command(core:&RouterCore,thread:&str,request:&str,input:&MobileCodexResponseInput)->Result<ChatCommand,String>{
- if thread.starts_with(crate::antigravity::PREFIX){crate::antigravity::validate_response(core,thread,request,input)?;return Ok(ChatCommand::Respond{thread_id:thread.into(),request_id:request.into(),input:MobileCodexResponseInput{revision:input.revision,decision:input.decision.clone(),answers:input.answers.clone()}});}
+ if crate::antigravity::owns(&thread){crate::antigravity::validate_response(core,thread,request,input)?;return Ok(ChatCommand::Respond{thread_id:thread.into(),request_id:request.into(),input:MobileCodexResponseInput{revision:input.revision,decision:input.decision.clone(),answers:input.answers.clone()}});}
  let pending=core.session.lock().map_err(|_|"Router session unavailable")?.pending_codex_requests.get(request).cloned();
  if let Some(r)=pending{
   if r.thread_id!=thread||r.responded||r.revision!=input.revision{return Err("REPLY_REQUEST_EXPIRED".into());}
@@ -543,7 +543,7 @@ pub(crate) fn management_notice_command(core:&RouterCore,id:&str)->Result<(),Str
  let r=core.store.watch_reply(id)?.ok_or("MANAGEMENT_RECEIPT_INVALID")?;
  if r.status!="QUEUED"{return Ok(());}
  core.store.require_management_intent(id)?;
- if r.thread_id.starts_with(crate::antigravity::PREFIX){return crate::antigravity::submit_prepared(core,&r);}
+ if crate::antigravity::owns(&r.thread_id){return crate::antigravity::submit_prepared(core,&r);}
  // Retire only legacy, never-admitted STEER metadata. Its original notice
  // can be re-prepared through the existing proven-prewrite retry path.
  if r.mode!="SEND"{core.store.finish_watch_reply(id,"FAILED",None,Some("MANAGEMENT_NOTICE_WAIT_FOR_IDLE"))?;return Ok(());}
@@ -639,7 +639,7 @@ pub(crate) fn flush_pending_reply_settlements(store:&crate::RouterStore)->usize{
 
 pub(crate) fn start_queue(core:RouterCore){let _=core.store.recover_watch_replies();std::thread::spawn(move||loop{std::thread::sleep(Duration::from_secs(3));dispatch_queue_once(&core);});}
 fn dispatch_queue_once(core:&RouterCore){dispatch_queue_once_at(core,crate::local_safety::now())}
-fn dispatch_queue_once_at(core:&RouterCore,at:i64){let _=flush_pending_reply_settlements(&core.store);let _=crate::antigravity::reconcile_orphaned_sending(core,at);let _=core.store.expire_claude_queued_replies(crate::local_safety::now());let Ok(rs)=core.store.queued_watch_replies()else{return};crate::antigravity::dispatch_queue(core,&rs);for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||r.thread_id.starts_with(crate::antigravity::PREFIX){continue;}if core.store.watch_failure_breaker_tripped(&r.thread_id)==Ok(true){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
+fn dispatch_queue_once_at(core:&RouterCore,at:i64){let _=flush_pending_reply_settlements(&core.store);let _=crate::antigravity::reconcile_orphaned_sending(core,at);let _=core.store.expire_claude_queued_replies(crate::local_safety::now());let Ok(rs)=core.store.queued_watch_replies()else{return};crate::antigravity::dispatch_queue(core,&rs);for r in rs{if r.thread_id.starts_with(router_core::store::claude_manual::PREFIX)||crate::antigravity::owns(&r.thread_id){continue;}if core.store.watch_failure_breaker_tripped(&r.thread_id)==Ok(true){continue;}let Ok(w)=watch(&core,&r.thread_id)else{let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;};
  let Ok(mut s)=core.session.lock()else{continue};let Some(a)=s.adapter.as_mut().filter(|a|!a.is_closed())else{continue};let Ok(m)=write_metadata(a,&w)else{continue};let Ok((_,_,snap))=crate::codex_watch::inspect(a,&w.thread_id)else{continue};if w.generation!=r.generation||!router_core::codex::identity::same_project(&w.cwd,&r.cwd){let _=core.store.finish_watch_reply(&r.id,"FAILED",None,Some("REPLY_QUEUE_TARGET_CHANGED"));continue;}
  let active=a.is_turn_active(&w.thread_id)||m.pointer("/thread/status/type").and_then(Value::as_str)==Some("active");
  // Young busy queues need no batch planning; reuse the existing worker cadence.
