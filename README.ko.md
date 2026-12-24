@@ -31,7 +31,7 @@ Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상
 <table>
 <tr><td width="58%"><img src="docs/assets/starling/en/team.png" width="100%" alt="관리자가 있는 구역" /></td><td width="42%" valign="middle"><h3>관리자가 있는 구역</h3><p>대화를 구역에 넣습니다. 어느 앱에서 돌아가든 구역마다 관리자 하나와 실행 담당이 있습니다. 누가 일하고, 누가 기다리고, 누가 막혔는지 한 장의 지도로 보입니다.</p></td></tr>
 <tr><td width="42%" valign="middle"><h3>에이전트마다 한 번만 누르면 됩니다</h3><p>Starling이 컴퓨터에 있는 에이전트를 찾고, 원하는 것을 공식 출처에서 설치해 연결합니다. 각 페이지는 먼저 쓸 수 있는지 알려 주고, 안 되면 버튼 하나를 보여 줍니다.</p></td><td width="58%"><img src="docs/assets/starling/en/agents.png" width="100%" alt="에이전트마다 한 번만 누르면 됩니다" /></td></tr>
-<tr><td width="58%"><img src="docs/assets/starling/en/rules.png" width="100%" alt="협업 규칙 내장" /></td><td width="42%" valign="middle"><h3>협업 규칙 내장</h3><p>추측하기 전에 묻기. 첫 줄에 결과물인지, 검토 요청인지, 막힘인지 쓰기. 스스로 확인하고 내기. 실수를 기억하기. 실제 프로젝트에서 에이전트와 일하며 얻은 규칙이고, 필요 없는 것은 끌 수 있습니다.</p></td></tr>
+<tr><td width="58%"><img src="docs/assets/starling/en/rules.png" width="100%" alt="협업 규칙 내장" /></td><td width="42%" valign="middle"><h3>협업 규칙 내장</h3><p>추측하기 전에 묻기. 첫 줄에 결과물인지, 검토 요청인지, 막힘인지 쓰기. 스스로 확인하고 내기. 실수를 기억하기. 대화가 길어지면 인계를 적고 새 대화에서 이어 가기. 실제 프로젝트에서 에이전트와 일하며 얻은 규칙이고, 필요 없는 것은 끌 수 있습니다.</p></td></tr>
 <tr><td width="42%" valign="middle"><h3>대화, 보드, 할 일</h3><p>어떤 대화든 읽고 답하고, 에이전트가 게시한 페이지를 보고, 당신이 정해야 할 몇 가지만 정하면 됩니다.</p></td><td width="58%"><img src="docs/assets/starling/en/chat.png" width="100%" alt="대화, 보드, 할 일" /></td></tr>
 <tr><td width="58%" align="center"><img src="docs/assets/starling/en/phone.png" width="100%" alt="휴대폰에서" /></td><td width="42%" valign="middle"><h3>휴대폰에서</h3><p>코드를 스캔해 연결하면 앱 스토어 없이 쓸 수 있습니다. 대화를 읽고, 질문에 답하고, 승인하고, 알림을 받으세요. 호스팅 연결은 무료이며 직접 중계 서버를 운영할 수도 있습니다.</p></td></tr>
 </table>

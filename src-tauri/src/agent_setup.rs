@@ -260,7 +260,7 @@ fn rules_path(id: &str, home: &Path, variable: impl Fn(&str) -> Option<PathBuf>)
 fn skills_root(id: &str, home: &Path) -> PathBuf {
     if id == "CLAUDE_CODE" { std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).filter(|path| path.is_absolute()).unwrap_or_else(|| home.join(".claude")).join("skills") } else { home.join(".agents/skills") }
 }
-const SKILLS: &[&str] = &["starling-cli", "starling-setup", "starling-lead", "starling-work"];
+const SKILLS: &[&str] = &["starling-cli", "starling-setup", "starling-tools", "starling-lead", "starling-work", "starling-inquiry", "starling-memory", "starling-knowledge"];
 #[derive(Deserialize)]
 pub(crate) struct Skill { name: String, description: String, body: String }
 #[derive(Deserialize)]

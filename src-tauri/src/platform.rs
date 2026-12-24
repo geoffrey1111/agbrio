@@ -32,6 +32,19 @@ pub(crate) fn require_native_desktop()->Result<(),String>{
 pub(crate) fn open_web_url(target:&str)->Result<(),String>{
     let parsed=url::Url::parse(target).map_err(|_|"PLATFORM_URL_INVALID")?;
     if parsed.scheme()!="https"||parsed.host_str().is_none()||!parsed.username().is_empty()||parsed.password().is_some(){return Err("PLATFORM_URL_INVALID".into());}
+    open_in_browser(target)
+}
+/// A web address the owner clicked in this window. It opens in the computer's default browser.
+#[tauri::command]
+pub(crate) fn open_web_link(url:String)->Result<(),String>{
+    open_in_browser(web_link(&url)?.as_str())
+}
+fn web_link(target:&str)->Result<url::Url,String>{
+    let parsed=url::Url::parse(target).map_err(|_|"PLATFORM_URL_INVALID")?;
+    if target.len()>8192||!matches!(parsed.scheme(),"https"|"http")||parsed.host_str().is_none()||!parsed.username().is_empty()||parsed.password().is_some(){return Err("PLATFORM_URL_INVALID".into());}
+    Ok(parsed)
+}
+fn open_in_browser(target:&str)->Result<(),String>{
     #[cfg(windows)]{
         use std::os::windows::process::CommandExt;
         std::process::Command::new("rundll32.exe").arg("url.dll,FileProtocolHandler").arg(target).creation_flags(0x08000000).spawn().map_err(|_|"PLATFORM_URL_OPEN_FAILED")?;
@@ -90,6 +103,14 @@ mod tests {
     fn native_opener_refuses_non_https_and_embedded_credentials_before_spawn(){
         for target in ["file:///private/data","javascript:alert(1)","http://example.invalid","https://user:secret@example.invalid"]{
             assert_eq!(open_web_url(target).unwrap_err(),"PLATFORM_URL_INVALID");
+        }
+    }
+    #[test]
+    fn clicked_links_open_only_plain_web_addresses(){
+        assert_eq!(web_link("http://127.0.0.1:47817/a?b=1#c").unwrap().as_str(),"http://127.0.0.1:47817/a?b=1#c");
+        assert_eq!(web_link("https://example.invalid/a \"b\"").unwrap().as_str(),"https://example.invalid/a%20%22b%22");
+        for target in ["file:///private/data","javascript:alert(1)","mailto:a@example.invalid","ai-work-router://open","/relative","https://user:secret@example.invalid"]{
+            assert!(web_link(target).is_err());
         }
     }
 }

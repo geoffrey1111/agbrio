@@ -293,6 +293,19 @@ it('shows shared follow-up controls without claiming a Desktop turn and steers t
  await waitFor(()=>expect(command.mock.calls.find(([c])=>c.action==='SEND')?.[0]).toMatchObject({mode:'STEER',expectedTurnId:'desktop-turn',threadId:'exact-original'}));
 });
 
+it("opens a file from a reply that arrived after the chat was opened with that reply's own ids",async()=>{
+ const resolvers=new Map<string,ReturnType<typeof vi.fn>>();
+ const media=vi.spyOn(mediaModule,"messageMedia").mockImplementation(scope=>{const key=JSON.stringify(scope),revealPath=vi.fn(async()=>undefined);if(!resolvers.has(key))resolvers.set(key,revealPath);return Object.assign(vi.fn(),{scopeKey:key,revealPath:resolvers.get(key)}) as never;});
+ try{
+  const {sequence:_,observedAt:__,...listed}=original;
+  const opened={...listed,enabled:true,generation:2,errorCode:null,checkedAt:1,snapshot:{state:"RUNNING",turnId:"turn-new",itemId:"item-progress",text:"正在写"}};
+  const next={...state,watch:{...opened,checkedAt:2,snapshot:{state:"RESULT_READY",turnId:"turn-new",itemId:"item-final",text:"[报告](D:/资料/报告.md)"}}};
+  render(<WatchChat original={opened} api={{state:vi.fn(async()=>next),command:vi.fn(async()=>({messages:[],nextCursor:null})) as never}} onBack={()=>{}}/>);
+  fireEvent.contextMenu(await screen.findByRole("link",{name:"报告"}));fireEvent.click(screen.getByRole("menuitem",{name:"在资源管理器中打开"}));
+  const used=[...resolvers].filter(([,reveal])=>reveal.mock.calls.length).map(([key])=>JSON.parse(key));
+  expect(used).toEqual([expect.objectContaining({turnId:"turn-new",itemId:"item-final"})]);
+ }finally{media.mockRestore();}
+});
 it("pins newer reply media to its own turn and item rather than the notification",async()=>{
  const media=vi.spyOn(mediaModule,"messageMedia").mockImplementation(()=>Object.assign(vi.fn(async()=>({filename:"result.png",mime:"image/png",data:""})),{scopeKey:"fixture"}));
  try{

@@ -38,7 +38,7 @@ it('reveals Chinese space and line-number paths only on the explicit menu click'
 });
 it('plain text and directory code paths offer Explorer and report missing paths',async()=>{
  const media=Object.assign(vi.fn(),{revealPath:vi.fn().mockRejectedValue('MEDIA_FILE_UNAVAILABLE')});render(<MarkdownMessage text={'D:/资料/有 空格.md:10\n\n`./不存在目录`'} media={media}/>);
- fireEvent.contextMenu(screen.getByText('D:/资料/有 空格.md:10'));fireEvent.click(screen.getByRole('menuitem',{name:'在资源管理器中打开'}));await screen.findByText('找不到');expect(media.revealPath).toHaveBeenCalledWith('D:/资料/有 空格.md:10');
+ fireEvent.contextMenu(screen.getByText('D:/资料/有 空格.md:10'));fireEvent.click(screen.getByRole('menuitem',{name:'在资源管理器中打开'}));await screen.findByText('电脑上找不到这个文件，可能已经移动、改名或删除。');expect(media.revealPath).toHaveBeenCalledWith('D:/资料/有 空格.md:10');
  fireEvent.contextMenu(screen.getByText('./不存在目录'));fireEvent.click(screen.getByRole('menuitem',{name:'在资源管理器中打开'}));await waitFor(()=>expect(media.revealPath).toHaveBeenCalledWith('./不存在目录'));
 });
 

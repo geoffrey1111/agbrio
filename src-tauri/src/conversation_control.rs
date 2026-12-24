@@ -29,6 +29,8 @@ enum Input {
  UnloadIdleAntigravity{#[serde(default)]idle_minutes:Option<u64>},
  SetStallExemption{thread_id:String,#[serde(default)]until:Option<Value>,#[serde(default)]minutes:Option<i64>,#[serde(default)]reason:Option<String>,#[serde(default)]clear:bool},
  StallStatus,
+ HandoffCheck{#[serde(default)]thread_id:Option<String>,#[serde(default)]zone_id:Option<String>,#[serde(default)]max_compactions:Option<u64>},
+ TeamFolderCheck{folder:String},
 }
 #[derive(Deserialize)]#[serde(rename_all="camelCase",deny_unknown_fields)]
 struct PriorMcp{phase:String,prepare_attempts:u32,execute_attempts:u32,action_id:Option<String>}
@@ -303,6 +305,8 @@ pub(crate) fn command(core:&RouterCore,request_id:&str,input:Value)->Result<Valu
   },
   Input::SetStallExemption{thread_id,until,minutes,reason,clear}=>crate::stalled_runs::set_exemption(core,json!({"threadId":thread_id,"until":until,"minutes":minutes,"reason":reason,"clear":clear})),
   Input::StallStatus=>crate::stalled_runs::status(core),
+  Input::HandoffCheck{thread_id,zone_id,max_compactions}=>crate::harness_checks::handoff(&router_core::platform::user_home()?,&crate::management_zones::read(core,false)?,thread_id.as_deref(),zone_id.as_deref(),max_compactions),
+  Input::TeamFolderCheck{folder}=>crate::harness_checks::team_folder(&folder),
  }
 }
 fn receipt_summary(v:&Value)->Value{

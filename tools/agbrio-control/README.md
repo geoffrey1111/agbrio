@@ -395,3 +395,24 @@ When member notification (`SetMemberNotifications -SubscriptionReportingMode IMP
 - Mentioning or quoting any marker in the middle of a paragraph (not at a paragraph start) does not trigger; each completed turn notifies at most once.
 
 Direct input policy (owner 2026-12-23): use a complete verified local native ID; watching, manager membership and Bridges are not prerequisites. Claude AUTO sends when idle and steers while RUNNING; only explicit QUEUE waits for idle. Native approval/plugin readiness and UNKNOWN non-replay checks remain.
+
+## Read-only checks
+
+Both commands only read files on this computer. They change nothing and send no message.
+
+```powershell
+& $control -Command HandoffCheck                                  # the conversation that runs it
+& $control -Command HandoffCheck -SessionId '<conversation id>'   # one conversation
+& $control -Command HandoffCheck -ZoneId '<area id>'              # the manager and every member
+& $control -Command TeamFolderCheck                               # ~/starling-team
+& $control -Command TeamFolderCheck -Folder '<path>'
+```
+
+`HandoffCheck` counts how often a conversation was compacted and how large its record is.
+`HANDOFF` means it should hand over to a new conversation, `OK` means it can continue, and
+`UNKNOWN` means the application does not record compactions. Defaults: 20 for Codex and Claude
+Code, 5 for Antigravity. `-MaxCompactions` replaces them.
+
+`TeamFolderCheck` lists progress files that are missing, too long or older than their log, and
+notes that are missing from the index, incomplete, nearly the same as another one, or may contain
+a password or key. It names the file and never prints the suspected value.

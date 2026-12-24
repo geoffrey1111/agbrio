@@ -31,3 +31,12 @@ it('previews slash-prefixed Windows links and copies a file reference instead of
  fireEvent.click(screen.getByRole('button',{name:'复制所在目录'}));expect(writeText).toHaveBeenLastCalledWith('D:\\desktop\\临时处理');
  expect(media).toHaveBeenCalledWith(encodeURI(source),true);
 });
+
+it('the folder button opens the containing folder on the computer and says why when it cannot',async()=>{
+ const openDirectory=vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce('MEDIA_FILE_UNAVAILABLE');
+ const media=Object.assign(vi.fn(async()=>file('report.md','# Exact document')),{openDirectory});
+ render(<MarkdownMessage text="[report](D:/资料/report.md)" media={media}/>);fireEvent.click(screen.getByRole('link',{name:'report'}));await screen.findByRole('heading',{name:'Exact document'});
+ const button=screen.getByRole('button',{name:'打开所在文件夹'});fireEvent.click(button);
+ expect(openDirectory).toHaveBeenCalledWith(encodeURI('D:/资料/report.md'),undefined,true);expect(screen.queryByRole('button',{name:'复制所在目录'})).not.toBeInTheDocument();
+ fireEvent.click(button);expect(await screen.findByRole('status')).toHaveTextContent('电脑上找不到这个文件');
+});

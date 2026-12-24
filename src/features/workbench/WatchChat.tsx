@@ -116,7 +116,6 @@ export function WatchChat({ original, api, onBack,backLabel=uiText("最近通知
  const listIsNewer=!('sequence' in original)&&original.checkedAt>(state?.watch.checkedAt??0);
  // Normal sends report their state on the message; transient feedback never requires acknowledgement.
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(null),5000);return()=>clearTimeout(timer);},[notice]);
- const media=useMemo(()=>messageMedia({kind:"WATCH",threadId:original.threadId,sequence:"sequence" in original?original.sequence:null,turnId:original.snapshot.turnId,itemId:original.snapshot.itemId}),[original.threadId,"sequence" in original?original.sequence:null,original.snapshot.turnId,original.snapshot.itemId]);
  const [optionsOpen, setOptionsOpen] = useState(false), [models, setModels] = useState<ChatModel[] | null>(null), [sessionModes, setSessionModes] = useState<{ currentModeId?: string; availableModes?: { id: string; name?: string }[] } | null>(null), [history, setHistory] = useState<ChatMessage[]>(()=>chronologicalHistoryPage(api.cachedHistory?.(original.threadId)?.messages??[])), [historyCursor, setHistoryCursor] = useState<string | null>(()=>api.cachedHistory?.(original.threadId)?.nextCursor??null), [historyLoaded, setHistoryLoaded] = useState(()=>Boolean(api.cachedHistory?.(original.threadId)));
  const [attachmentOpen,setAttachmentOpen]=useState(false),[permissionsOpen,setPermissionsOpen]=useState(false),[infoOpen,setInfoOpen]=useState(false),[followupMode,setFollowupMode]=useState<"QUEUE"|"STEER">("STEER");
  const mounted = useRef(true), loading = useRef(false), refreshQueued = useRef(false), actionRunning = useRef(false), reader = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), fileInput = useRef<HTMLInputElement>(null),photoInput=useRef<HTMLInputElement>(null), requestSequence = useRef(0);
@@ -295,6 +294,8 @@ export function WatchChat({ original, api, onBack,backLabel=uiText("最近通知
  const latest = state?.watch.snapshot;
  const childNotification=claude&&original.snapshot.itemId?.startsWith("child_result:");
  const sourceSnapshot=listIsNewer?original.snapshot:childNotification?(state?.watch.snapshot??{turnId:null,itemId:null,text:''}):!('sequence' in original)&&state?state.watch.snapshot:original.snapshot;
+ // Files are checked against the message on screen. The opened row stays frozen while newer replies arrive.
+ const media=messageMedia({kind:"WATCH",threadId:original.threadId,sequence:"sequence" in original&&sourceSnapshot===original.snapshot?original.sequence:null,turnId:sourceSnapshot.turnId,itemId:sourceSnapshot.itemId});
  const sourceMessage={id:sourceSnapshot.itemId??'notification',turnId:sourceSnapshot.turnId??'notification',role:'assistant' as const,text:sourceSnapshot.text||uiText("暂时没有可读取的公开消息。"),seenAt:('observedAt' in original?original.observedAt:original.checkedAt)??Date.now()};
  const currentMessage=!listIsNewer&&latest?.turnId&&latest?.itemId&&latest.text?(state?.publicMessages?.find(m=>m.turnId===latest.turnId&&m.id===latest.itemId)??{id:latest.itemId,turnId:latest.turnId,role:'assistant' as const,text:latest.text}):undefined;
  const retiredFeedback=useRef(new Set<string>());

@@ -60,10 +60,39 @@ fn public_original(core:&RouterCore,w:&router_core::store::codex_watch::CodexWat
  let path=crate::claude_transcript::projects_root().and_then(|r|crate::claude_transcript::find(&r,sid)).ok_or("MEDIA_SOURCE_EXPIRED")?;
  return native_transcript(core,w,&path,turn,item);
  }
- let mut session=core.session.lock().map_err(|_|"Router session unavailable")?;let adapter=session.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("MEDIA_SOURCE_EXPIRED")?;
- crate::watch_chat::metadata(adapter,w)?;
- let text=adapter.read_public_chat_item(&w.thread_id,turn,item)?.ok_or("MEDIA_SOURCE_EXPIRED")?;
+ let live=(||->Result<Option<String>,String>{
+  let mut session=core.session.lock().map_err(|_|"Router session unavailable")?;let adapter=session.adapter.as_mut().filter(|a|!a.is_closed()).ok_or("MEDIA_SOURCE_EXPIRED")?;
+  crate::watch_chat::metadata(adapter,w)?;adapter.read_public_chat_item(&w.thread_id,turn,item)
+ })();
+ if let Ok(Some(text))=live{return Ok((w.cwd.clone(),text));}
+ // The connection may be busy or closed, and long turns exceed its page limit.
+ // The conversation's own saved record holds the same message under the same ids.
+ let home=std::env::var_os("USERPROFILE").or_else(||std::env::var_os("HOME")).ok_or("MEDIA_SOURCE_EXPIRED")?;
+ let text=crate::harness_checks::session_file(Path::new(&home),"CODEX",&w.thread_id).and_then(|path|codex_record_item(&path,&w.thread_id,turn,item)).ok_or("MEDIA_SOURCE_EXPIRED")?;
  Ok((w.cwd.clone(),text))
+}
+/// Only a completed public assistant message with this exact thread, turn and item id.
+fn codex_record_item(path:&Path,thread:&str,turn:&str,item:&str)->Option<String>{
+ use std::io::BufRead;
+ let mut reader=std::io::BufReader::with_capacity(1<<20,std::fs::File::open(path).ok()?);let mut line=Vec::new();
+ loop{
+  line.clear();if reader.read_until(b'\n',&mut line).ok()?==0{return None;}
+  if line.len()>4_000_000||!line.windows(item.len()).any(|w|w==item.as_bytes()){continue;}
+  let Ok(row)=serde_json::from_slice::<serde_json::Value>(&line) else{continue};let p=&row["payload"];let message=&p["item"];
+  if row["type"]!="event_msg"||p["type"]!="item_completed"||p["thread_id"]!=thread||p["turn_id"]!=turn||message["id"]!=item||message["type"]!="AgentMessage"||!matches!(message["phase"].as_str(),None|Some("commentary"|"final_answer")){continue;}
+  let text=message["content"].as_array()?.iter().filter(|c|c["type"]=="Text").filter_map(|c|c["text"].as_str()).collect::<Vec<_>>().join("\n");
+  return Some(text).filter(|t|!t.trim().is_empty()&&t.len()<=1_000_000);
+ }
+}
+#[cfg(test)]mod codex_record_tests{use super::*;
+ #[test]fn saved_record_returns_only_the_exact_public_message(){
+  let d=tempfile::tempdir().unwrap();let file=d.path().join("rollout.jsonl");
+  let row=|thread:&str,turn:&str,id:&str,kind:&str,phase:&str,text:&str|serde_json::json!({"type":"event_msg","payload":{"type":"item_completed","thread_id":thread,"turn_id":turn,"item":{"type":kind,"id":id,"phase":phase,"content":[{"type":"Text","text":text}]}}}).to_string();
+  std::fs::write(&file,["{\"torn msg-1".to_owned(),row("t","turn-1","msg-1","AgentMessage","final_answer","[报告](D:/资料/报告.md)"),row("t","turn-1","think-1","Reasoning","","private"),row("t","turn-1","msg-2","AgentMessage","analysis","hidden")].join("\n")).unwrap();
+  assert_eq!(codex_record_item(&file,"t","turn-1","msg-1").as_deref(),Some("[报告](D:/资料/报告.md)"));
+  for (thread,turn,item) in [("other","turn-1","msg-1"),("t","turn-2","msg-1"),("t","turn-1","msg"),("t","turn-1","think-1"),("t","turn-1","msg-2")]{assert_eq!(codex_record_item(&file,thread,turn,item),None);}
+  assert_eq!(codex_record_item(&d.path().join("missing.jsonl"),"t","turn-1","msg-1"),None);
+ }
 }
 fn native_transcript(core:&RouterCore,w:&router_core::store::codex_watch::CodexWatch,path:&Path,turn:&str,item:&str)->Result<(String,String),String>{
  let sid=router_core::store::claude_manual::native_id(&w.thread_id)?;
@@ -241,10 +270,8 @@ pub(crate) fn inspect_desktop(core:&RouterCore,input:&MediaInput,allow:impl FnOn
 pub(crate) fn open_directory(core:&RouterCore,input:&MediaInput,containing:bool)->Result<(),String>{
  if !input.user_requested{return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
  let path=resolve(core,input)?;
- let path=if containing&&path.is_file(){path.parent().ok_or("MEDIA_FILE_UNAVAILABLE")?.to_owned()}else{path};
- if !path.is_dir(){return Err("MEDIA_NOT_DIRECTORY".into());}
- #[cfg(windows)]{let local=path.to_string_lossy();let local=local.strip_prefix(r"\\?\").unwrap_or(&local);std::process::Command::new("explorer.exe").arg(local).spawn().map_err(|_|"MEDIA_EXPLORER_UNAVAILABLE")?;Ok(())}
- #[cfg(not(windows))]{Err("MEDIA_EXPLORER_UNAVAILABLE".into())}
+ if !path.is_dir()&&!(containing&&path.is_file()){return Err("MEDIA_NOT_DIRECTORY".into());}
+ show_in_file_manager(&path)
 }
 /// Exact owner-clicked path only: no recursive search or containing-folder fallback.
 fn explorer_path(root:&str,text:&str,source:&str)->Result<std::path::PathBuf,String>{
@@ -266,13 +293,23 @@ fn explorer_path(root:&str,text:&str,source:&str)->Result<std::path::PathBuf,Str
 pub(crate) fn reveal_path(core:&RouterCore,input:&MediaInput)->Result<(),String>{
  if !input.user_requested||!input.document_sources.is_empty(){return Err("MEDIA_OWNER_CLICK_REQUIRED".into());}
  let(root,text)=source_context(core,input)?;let path=explorer_path(&root,&text,&input.source)?;
+ show_in_file_manager(&path)
+}
+/// Opens a folder, or the folder that holds a file with that file selected.
+fn show_in_file_manager(path:&Path)->Result<(),String>{
+ if !path.is_file()&&!path.is_dir(){return Err("MEDIA_FILE_UNAVAILABLE".into());}
  #[cfg(windows)]{
   let local=path.to_string_lossy();let local=local.strip_prefix(r"\\?\").unwrap_or(&local);
   let mut command=std::process::Command::new("explorer.exe");
-  if path.is_file(){command.arg("/select,").arg(local);}else if path.is_dir(){command.arg(local);}else{return Err("MEDIA_FILE_UNAVAILABLE".into());}
-  command.spawn().map_err(|_|"MEDIA_EXPLORER_UNAVAILABLE")?;Ok(())
+  if path.is_file(){command.arg("/select,");}
+  command.arg(local).spawn().map_err(|_|"MEDIA_EXPLORER_UNAVAILABLE")?;Ok(())
  }
- #[cfg(not(windows))]{let _=path;Err("MEDIA_EXPLORER_UNAVAILABLE".into())}
+ #[cfg(target_os="macos")]{
+  let mut command=std::process::Command::new("/usr/bin/open");
+  if path.is_file(){command.arg("-R");}
+  command.arg(path).spawn().map_err(|_|"MEDIA_EXPLORER_UNAVAILABLE")?;Ok(())
+ }
+ #[cfg(not(any(windows,target_os="macos")))]{Err("MEDIA_EXPLORER_UNAVAILABLE".into())}
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn only_exact_referenced_project_media_is_returned(){let d=tempfile::tempdir().unwrap();let root=d.path().to_str().unwrap();std::fs::write(d.path().join("image.png"),b"\x89PNG\r\n\x1a\npublic fixture").unwrap();assert!(read_file(root,"![图](image.png)","image.png",false).is_ok());assert!(read_file(root,"![图](other.png)","image.png",false).is_err());let outside=tempfile::tempdir().unwrap();let path=outside.path().join("secret.png");std::fs::write(&path,b"\x89PNG\r\n\x1a\n").unwrap();let raw=path.to_string_lossy();assert!(read_file(root,&format!("![图]({raw})"),&raw,false).is_ok());assert!(read_file(root,&format!("![图]({raw})"),&raw,true).is_ok());assert!(read_file(root,"unrelated text",&raw,true).is_err());let doc=outside.path().join("report.txt");std::fs::write(&doc,b"public document").unwrap();let r=doc.to_string_lossy();assert!(read_file(root,&format!("[文件]({r})"),&r,false).is_err());assert!(read_file(root,&format!("[文件]({r})"),&r,true).is_ok());std::fs::write(d.path().join("bad.png"),b"not an image").unwrap();assert!(read_file(root,"![图](bad.png)","bad.png",false).is_err());}}
 

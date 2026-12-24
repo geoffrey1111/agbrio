@@ -31,7 +31,7 @@ Claude Code、Codex、Antigravity、Pi は今までどおり使えます。話�
 <table>
 <tr><td width="58%"><img src="docs/assets/starling/en/team.png" width="100%" alt="管理役のいるエリア" /></td><td width="42%" valign="middle"><h3>管理役のいるエリア</h3><p>会話をエリアに入れます。どのアプリで動いていても、エリアごとに管理役 1 つと実行役がいます。誰が作業中で、誰が待っていて、誰が止まっているかが 1 枚の図でわかります。</p></td></tr>
 <tr><td width="42%" valign="middle"><h3>エージェントごとに 1 回押すだけ</h3><p>Starling がパソコンにあるエージェントを見つけ、必要なものを公式の配布元から入れて、接続します。各ページはまず使えるかどうかを示し、使えなければボタンを 1 つ出します。</p></td><td width="58%"><img src="docs/assets/starling/en/agents.png" width="100%" alt="エージェントごとに 1 回押すだけ" /></td></tr>
-<tr><td width="58%"><img src="docs/assets/starling/en/rules.png" width="100%" alt="協力のルールを内蔵" /></td><td width="42%" valign="middle"><h3>協力のルールを内蔵</h3><p>推測する前に聞く。最初の行に納品か、確認待ちか、行き詰まりかを書く。自分で確かめてから出す。失敗を覚えておく。実際のプロジェクトでの経験から生まれたもので、不要なものはオフにできます。</p></td></tr>
+<tr><td width="58%"><img src="docs/assets/starling/en/rules.png" width="100%" alt="協力のルールを内蔵" /></td><td width="42%" valign="middle"><h3>協力のルールを内蔵</h3><p>推測する前に聞く。最初の行に納品か、確認待ちか、行き詰まりかを書く。自分で確かめてから出す。失敗を覚えておく。会話が長くなったら引き継ぎを書き、新しい会話で続ける。実際のプロジェクトでの経験から生まれたもので、不要なものはオフにできます。</p></td></tr>
 <tr><td width="42%" valign="middle"><h3>会話、ボード、やること</h3><p>どの会話も読んで返信でき、エージェントが公開したページを見て、自分が決めるべきことだけを決められます。</p></td><td width="58%"><img src="docs/assets/starling/en/chat.png" width="100%" alt="会話、ボード、やること" /></td></tr>
 <tr><td width="58%" align="center"><img src="docs/assets/starling/en/phone.png" width="100%" alt="スマートフォンで" /></td><td width="42%" valign="middle"><h3>スマートフォンで</h3><p>コードを読み取ってペアリングすれば、アプリストアなしで使えます。会話を読み、質問に答え、承認し、通知を受け取れます。ホスト型の接続は無料で、自分で中継を立てることもできます。</p></td></tr>
 </table>

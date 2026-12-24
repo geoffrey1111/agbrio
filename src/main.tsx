@@ -8,6 +8,9 @@ import "./styles/watch-chat.css";
 import { UnifiedWorkbenchHost } from "./app/UnifiedWorkbenchHost";
 import {DesktopFirstRun} from "./features/onboarding/DesktopFirstRun";
 import {SharedRetirementPrompt} from "./features/workbench/SharedRetirement";
+import {openWebLinksInBrowser} from "./app/webLinks";
+
+openWebLinksInBrowser();
 
 // Desktop entry only. The phone loads `mainMobile` so it never downloads the
 // desktop Host, Tauri bindings or the split-pane layout.

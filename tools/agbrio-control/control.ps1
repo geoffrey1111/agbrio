@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
- [ValidateSet('DeliveryHelp','WatchStatus','ReadTurnOutcomes','StallStatus','SetStallExemption','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','ReadCodexGoal','ResumeCodexGoal','ReplaceCodexGoal','ReadCodexGoalReceipt','CancelQueuedReply','AcknowledgeUnknownReply','AcknowledgeRestartUnknowns','ArchiveConversation','UnarchiveConversation','ListArchivedConversations','UnloadIdleAntigravitySessions','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','SetAntigravityQueuedMessages','ReadOwnerOperationReceipt','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin','CheckClaudePlugin','ConnectClaudePlugin','SetClaudePluginAutoRenew')][string]$Command='Status',
+ [ValidateSet('DeliveryHelp','WatchStatus','ReadTurnOutcomes','StallStatus','SetStallExemption','HandoffCheck','TeamFolderCheck','NotifyManager','DeliveryNoticeReceipt','RespondConversationQuestion','CloseConversationQuestion','RefreshCodexMcpTools','CodexMcpToolsStatus','SendConversationFallback','ReadConversation','SendConversation','ReadMessageReceipt','ContinueConversation','ReadCodexGoal','ResumeCodexGoal','ReplaceCodexGoal','ReadCodexGoalReceipt','CancelQueuedReply','AcknowledgeUnknownReply','AcknowledgeRestartUnknowns','ArchiveConversation','UnarchiveConversation','ListArchivedConversations','UnloadIdleAntigravitySessions','ChainAutosyncStatus','ChainAutosyncConfigure','Status','UpdateReadiness','ResumeInterruptedQueue','Capabilities','Diagnostics','Start','Stop','Restart','PublishBoard','PublishReviewBoard','RegisterCodexNotices','ReadManagementZone','ReplaceZoneManager','AddZoneExecutors','ListManagementZones','ChangeManagementZone','SetMemberNotifications','ConversationOptions','CreateConversation','ConversationReceipt','AntigravityPermissions','SetAntigravityPermissions','SetAntigravityQueuedMessages','ReadOwnerOperationReceipt','ProductionMonitorStatus','ProductionMonitorConfigure','PatrolStatus','PatrolEnable','PatrolDisable','PatrolConfigure','ClaudeManagerWake','SetClaudeManagerWake','RefreshClaudePlugin','CheckClaudePlugin','ConnectClaudePlugin','SetClaudePluginAutoRenew')][string]$Command='Status',
  [int]$ReviewPort=47816,
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
@@ -30,6 +30,7 @@ param(
  [int]$IdleMinutes=0,
  [string]$Until='',
  [int]$Minutes=0,
+ [int]$MaxCompactions=0,
  [string]$Reason='',
  [switch]$Clear,
  [string]$Executable=(Join-Path $PSScriptRoot '..\ai-work-router.exe'),
@@ -118,7 +119,7 @@ function Invoke-Control([string]$Operation,[string]$Expected='',[guid]$Identity=
  $readOnly=$Operation -in 'STATUS','CAPABILITIES','DIAGNOSTICS','READ_MANAGEMENT_ZONE','LIST_MANAGEMENT_ZONES','OWNER_OPERATION_RECEIPT'
  if($Operation -eq 'CONVERSATION_COMMAND'){
   $inputValue=ConvertFrom-Json -InputObject $ChangeJson -AsHashtable
-  $readOnly=$inputValue.action -in 'READ','RECEIPT','NOTICE_RECEIPT','WATCH_STATUS','TURN_OUTCOMES','STALL_STATUS','LIST_ARCHIVED','READ_GOAL','GOAL_RECEIPT'
+  $readOnly=$inputValue.action -in 'READ','RECEIPT','NOTICE_RECEIPT','WATCH_STATUS','TURN_OUTCOMES','STALL_STATUS','HANDOFF_CHECK','TEAM_FOLDER_CHECK','LIST_ARCHIVED','READ_GOAL','GOAL_RECEIPT'
   if($inputValue.action -eq 'MCP_TOOLS'){$readOnly=$inputValue.statusOnly -eq $true}
  }
  try {return Invoke-ControlOnce $Operation $Expected $Identity}
@@ -413,6 +414,28 @@ try {
    $owner=Invoke-Control 'STATUS' $ExpectedInstance
    $null=Exact-Owner $owner (Exact-Executable)
    $ChangeJson=@{action='STALL_STATUS'}|ConvertTo-Json -Compress
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'HandoffCheck' {
+   # Without a target it checks the conversation that runs it. An app started inside another inherits
+   # that one's variables, so Codex and Antigravity are looked at before Claude Code.
+   $payload=@{action='HANDOFF_CHECK'}
+   if($ZoneId){$payload.zoneId=$ZoneId}
+   else{
+    $payload.threadId=if($SessionId){$SessionId}elseif($env:CODEX_THREAD_ID){$env:CODEX_THREAD_ID}elseif($env:ANTIGRAVITY_CONVERSATION_ID){"antigravity:$env:ANTIGRAVITY_CONVERSATION_ID"}elseif($env:CLAUDE_CODE_SESSION_ID){"claude_code:$env:CLAUDE_CODE_SESSION_ID"}else{throw 'HANDOFF_CHECK_SESSION_REQUIRED'}
+   }
+   if($MaxCompactions -gt 0){$payload.maxCompactions=$MaxCompactions}
+   $ChangeJson=$payload|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance
+   $null=Exact-Owner $owner (Exact-Executable)
+   Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
+  }
+  'TeamFolderCheck' {
+   $target=if($Folder){$Folder}else{Join-Path $HOME 'starling-team'}
+   if($target -match '^~[\\/]'){$target=Join-Path $HOME $target.Substring(2)}
+   $ChangeJson=@{action='TEAM_FOLDER_CHECK';folder=[IO.Path]::GetFullPath($target)}|ConvertTo-Json -Compress
+   $owner=Invoke-Control 'STATUS' $ExpectedInstance
+   $null=Exact-Owner $owner (Exact-Executable)
    Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
   }
   'SetStallExemption' {

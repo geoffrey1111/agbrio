@@ -31,7 +31,7 @@ Claude Code、Codex、Antigravity、Pi 照常用。你只跟其中一个说话�
 <table>
 <tr><td width="58%"><img src="docs/assets/starling/zh/team.png" width="100%" alt="管理区" /></td><td width="42%" valign="middle"><h3>管理区</h3><p>把对话放进管理区，每个区有一个管理对话和几个执行对话，不管它们在哪个应用里。一张图看清谁在干活、谁在等、谁卡住了。</p></td></tr>
 <tr><td width="42%" valign="middle"><h3>每个 Agent 点一次就好</h3><p>Starling 会找到电脑上的 Agent，从官方来源装好你想要的，再帮你连上。每一页先说能不能用，不能用就给一个按钮。</p></td><td width="58%"><img src="docs/assets/starling/zh/agents.png" width="100%" alt="每个 Agent 点一次就好" /></td></tr>
-<tr><td width="58%"><img src="docs/assets/starling/zh/rules.png" width="100%" alt="自带协作规范" /></td><td width="42%" valign="middle"><h3>自带协作规范</h3><p>先问清楚再动手；第一行写明是交付、待审还是卡住；做完先自查；记住教训。这些来自真实项目里带 Agent 干活的经验，不想要的可以关掉。</p></td></tr>
+<tr><td width="58%"><img src="docs/assets/starling/zh/rules.png" width="100%" alt="自带协作规范" /></td><td width="42%" valign="middle"><h3>自带协作规范</h3><p>先问清楚再动手；第一行写明是交付、待审还是卡住；做完先自查；记住教训；聊太久就写好交接，换新对话接着做。这些来自真实项目里带 Agent 干活的经验，不想要的可以关掉。</p></td></tr>
 <tr><td width="42%" valign="middle"><h3>对话、看板和待办</h3><p>读和回复任何一个对话，看 Agent 发布的页面，只决定那几件需要你定的事。</p></td><td width="58%"><img src="docs/assets/starling/zh/chat.png" width="100%" alt="对话、看板和待办" /></td></tr>
 <tr><td width="58%" align="center"><img src="docs/assets/starling/zh/phone.png" width="100%" alt="手机上" /></td><td width="42%" valign="middle"><h3>手机上</h3><p>扫码配对就能用，不用应用商店：看对话、回答问题、批准、收通知。托管连接免费，也可以自己搭中转。</p></td></tr>
 </table>
