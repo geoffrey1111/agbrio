@@ -1,0 +1,100 @@
+/* Settings: one wide column, every page with the same rhythm. */
+html .r2-router .r2-settings.settings-index:not([hidden]){max-width:880px}
+.r2-router .settings-jump .first-run-launcher{margin-top:14px}
+.settings-fold>summary>small{flex:none;font-size:var(--v7-fs-meta);color:var(--v7-muted);font-variant-numeric:tabular-nums}
+.agent-directory .settings-fold>summary>strong{flex:none}
+.agent-directory .settings-fold>summary>small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-directory .settings-fold>summary>:is(.v7-set-status,strong+svg){margin-left:auto}
+
+
+.agent-directory{display:grid;gap:28px}
+.agent-directory>section>header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 2px 12px}
+.agent-directory h3{margin:0;font-size:16px;font-weight:600;line-height:1.5;color:var(--v7-ink)}
+.agent-directory>section>header p{margin:0;font-size:var(--v7-fs-2);line-height:1.5;color:var(--v7-muted)}
+.agent-directory .settings-fold>summary{min-height:60px}
+.agent-directory .settings-fold-body{padding-left:60px}
+.settings-index .settings-fold-body .v4-shared-codex{max-width:none}
+html .r2-router .r2-settings .settings-runtime-open{align-self:flex-start}
+html .r2-router .r2-settings .settings-note{margin:0;max-width:64ch;font-size:var(--v7-fs-2);line-height:1.6;color:var(--v7-muted)}
+.agent-looking{margin:0 2px;font-size:var(--v7-fs-2);color:var(--v7-muted)}
+html .r2-router .r2-settings :is(.agent-rescan,.agent-actions button,.usage-others button,.settings-runtime-open){display:inline-flex;align-items:center;gap:7px;flex:none;min-height:36px;padding:0 12px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-bg-sunken);color:var(--v7-ink);font:inherit;font-size:var(--v7-fs-2);font-weight:500;cursor:pointer}
+html .r2-router .r2-settings :is(.agent-rescan,.agent-actions button,.usage-others button,.settings-runtime-open):hover{background:var(--v7-selected)}
+.agent-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:14px;border-top:1px solid var(--v7-line)}
+html .r2-router .r2-settings .agent-copy .r2-copy-label{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 16px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-ink);color:var(--v7-surface);font:inherit;font-size:var(--v7-fs-2);font-weight:600}
+html .r2-router .r2-settings .agent-copy .r2-copy-label:disabled{background:var(--v7-bg-sunken);color:var(--v7-muted);opacity:1}
+
+/* the apps that can still be added */
+.agent-offers ul{list-style:none;margin:0;padding:0}
+.agent-offers li>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px}
+.agent-offers strong{font-size:var(--v7-fs-row);font-weight:500}
+.agent-offers[data-grid] ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.agent-offers[data-grid] li{padding:4px 10px 4px 16px;border-radius:var(--v7-r-card);background:var(--v7-surface);box-shadow:0 0 0 1px var(--v7-line)}
+.agent-offers[data-grid] li:has(.agent-source,.agent-error){grid-column:1/-1}
+html .r2-router .r2-settings .agent-offers button{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:36px;padding:0 12px;border:0;border-radius:9px;background:var(--v7-bg-sunken);color:var(--v7-ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
+html .r2-router .r2-settings .agent-offers button:hover{background:var(--v7-selected)}
+html .r2-router .r2-settings .agent-offers .first-run-copy{background:var(--v7-ink);color:var(--v7-surface)}
+.agent-offers .agent-source{margin:4px 0 14px;font-size:13px;line-height:1.7;color:var(--v7-ink-2)}
+.agent-offers .agent-source p{margin:0 0 6px;overflow-wrap:anywhere}
+.agent-offers .agent-source>span{display:flex;gap:8px;margin-top:10px}
+.agent-offers .agent-error{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px;font-size:13px;color:var(--v7-fail)}
+
+/* usage: one card per platform, all its limits in sight */
+.usage-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(256px,1fr));gap:12px}
+html .r2-router .r2-settings .usage-card{display:flex;flex-direction:column;align-items:stretch;gap:14px;width:100%;min-width:0;min-height:148px;margin:0;padding:18px;border:0;border-radius:var(--v7-r-card);background:var(--v7-surface);box-shadow:0 0 0 1px var(--v7-line);color:var(--v7-ink);font:inherit;text-align:start}
+html .r2-router .r2-settings button.usage-card{cursor:pointer}
+html .r2-router .r2-settings button.usage-card:hover{box-shadow:0 0 0 1px var(--v7-line-strong),var(--v7-raise)}
+.usage-card .usage-head{display:flex;align-items:center;gap:12px}
+.usage-card .usage-head>strong{flex:1;min-width:0;font-size:16px;font-weight:600}
+.usage-head>svg{flex:none;color:var(--v7-muted)}
+.usage-bucket{display:grid;gap:12px}
+.usage-bucket>b{font-size:13px;font-weight:600;color:var(--v7-ink-2)}
+.usage-bucket+.usage-bucket{padding-top:14px;border-top:1px solid var(--v7-line)}
+.usage-window{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 12px;align-items:baseline;font-size:var(--v7-fs-row);font-variant-numeric:tabular-nums}
+.usage-window>small,.usage-read{font-size:var(--v7-fs-meta);color:var(--v7-muted)}
+.usage-window>i{grid-column:1/-1;display:block;height:8px;border-radius:99px;background:var(--v7-bg-sunken);overflow:hidden}
+.usage-window>i>i{display:block;height:100%;border-radius:99px;background:var(--v7-run)}
+.usage-window[data-low]>span{color:var(--v7-fail)}
+.usage-window[data-low]>i>i{background:var(--v7-fail)}
+.usage-card[data-stale] .usage-window>i>i{opacity:.55}
+.usage-none{margin:0;font-size:var(--v7-fs-2);line-height:1.6;color:var(--v7-muted)}
+.usage-read{margin-top:auto}
+
+.settings-card{padding:18px;border-radius:var(--v7-r-card);background:var(--v7-surface);box-shadow:0 0 0 1px var(--v7-line)}
+.usage-page{display:grid;gap:20px}
+.usage-others ul{list-style:none;margin:0;padding:0}
+.usage-others li{display:flex;align-items:center;gap:12px;min-height:60px}
+.usage-others li+li{border-top:1px solid var(--v7-line)}
+.usage-others li>span:not(.agent-mark){flex:1;min-width:0;display:grid}
+.usage-others strong{font-size:var(--v7-fs-row);font-weight:500}
+.usage-others small{font-size:var(--v7-fs-meta);color:var(--v7-muted)}
+.settings-card .r2-update-settings>p.v4-meta:first-child{margin:0}
+.settings-card .r2-update-state{margin:14px 0 6px}
+.settings-card .r2-update-actions{margin-top:16px}
+html .r2-router .r2-settings .settings-card>h3{margin:0 0 6px;font-size:16px;font-weight:600;color:var(--v7-ink)}
+@media(max-width:760px){.agent-directory .settings-fold-body{padding-left:16px}.usage-board{grid-template-columns:minmax(0,1fr)}.agent-directory>section>header{align-items:flex-start}}
+
+/* One agent: how it is doing, at most one thing to press, its switches, and the rest folded away. */
+.agent-page{display:flex;flex-direction:column;gap:14px;min-width:0}
+.agent-state{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 12px}
+.agent-state>svg{color:var(--v7-muted)}.agent-state[data-tone=ok]>svg{color:var(--v7-run)}.agent-state[data-tone=bad]>svg{color:var(--v7-fail)}
+.agent-state h4{margin:0;font-size:var(--v7-fs-row);font-weight:600;line-height:1.5;color:var(--v7-ink)}
+html .r2-router .r2-settings .agent-state p{margin:0;max-width:60ch;font-size:var(--v7-fs-2);line-height:1.55;color:var(--v7-muted)}
+.agent-state-actions{display:flex;flex-wrap:wrap;gap:8px}
+html .r2-router .r2-settings label.agent-switch{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:16px;min-height:52px;padding:8px 0;border-top:1px solid var(--v7-line);cursor:pointer}
+.agent-switch>span{display:grid;gap:2px;min-width:0}.agent-switch strong{font-size:var(--v7-fs-row);font-weight:500;color:var(--v7-ink)}
+.agent-switch small{max-width:60ch;font-size:var(--v7-fs-2);font-weight:400;line-height:1.5;color:var(--v7-muted)}
+html .r2-router .r2-settings .agent-switch input[role=switch]{appearance:none;flex:none;position:relative;width:38px;height:22px;min-height:22px;margin:0;border:0;border-radius:11px;background:var(--v7-line-strong);cursor:pointer;transition:background .16s}
+.agent-switch input[role=switch]::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--v7-surface);transition:transform .16s}
+html .r2-router .r2-settings .agent-switch input[role=switch]:checked{background:var(--v7-act)}.agent-switch input[role=switch]:checked::after{transform:translateX(16px)}
+.agent-switch input[role=switch]:focus-visible{outline:2px solid var(--v7-ink);outline-offset:2px}.agent-switch input[role=switch]:disabled{opacity:.5;cursor:default}
+html .r2-router .r2-settings .settings-fold-body details.agent-page-more>summary{display:flex;align-items:center;gap:6px;min-height:44px;color:var(--v7-muted);cursor:pointer;list-style:none}
+.agent-page-more>summary::-webkit-details-marker{display:none}html .r2-router .r2-settings .agent-page-more>summary::after{content:none}
+.agent-page-more>summary>svg{transition:transform .18s ease}.agent-page-more[open]>summary>svg{transform:rotate(180deg)}
+.agent-page-more-body{display:flex;flex-direction:column;gap:18px;padding:6px 0 4px;min-width:0}
+html .r2-router .r2-settings .agent-request{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:0;font-size:var(--v7-fs-2);color:var(--v7-ink-2)}
+@media(max-width:760px){.agent-state{grid-template-columns:auto minmax(0,1fr)}.agent-state-actions{grid-column:2}}
+@media(prefers-reduced-motion:reduce){.agent-switch input[role=switch],.agent-switch input[role=switch]::after,.agent-page-more>summary>svg{transition:none}}
+.agent-directory .settings-fold-body{gap:6px}.agent-directory .settings-fold-body>.agent-actions{padding-top:4px;border-top:0}.agent-page{gap:6px}.agent-state{padding:6px 0 10px}
+html .r2-router .r2-settings .settings-fold-body details.agent-page-more{border-top:1px solid var(--v7-line)}
+.settings-fold-body .harness .harness-targets>button,.settings-fold-body .harness>button{justify-self:start}
+@media(min-width:761px) and (max-width:1023px){html .r2-router .r2-settings.settings-index{padding-inline:24px}}

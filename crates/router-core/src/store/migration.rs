@@ -149,6 +149,7 @@ impl RouterStore {
         check_integrity(&conn)?;
         Ok(Self {
             connection: Mutex::new(conn),
+            watch_slots: std::sync::Arc::new(Mutex::new(0)),
             _preview_profile: Some(profile),
         })
     }
@@ -584,6 +585,7 @@ mod tests {
         );
         let store = RouterStore {
             connection: Mutex::new(conn),
+            watch_slots: std::sync::Arc::new(Mutex::new(0)),
             _preview_profile: None,
         };
         assert_eq!(

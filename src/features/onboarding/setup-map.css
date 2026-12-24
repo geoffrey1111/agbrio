@@ -1,0 +1,42 @@
+.setup-map{position:sticky;top:0}
+.first-run-agent-options{margin:0;gap:10px}
+.first-run-agent{display:flex;align-items:center;min-height:72px;padding:0 12px 0 18px;border-radius:14px;background:var(--v7-surface);box-shadow:inset 0 0 0 1px var(--v7-line)}
+.first-run-agent[data-on]{background:var(--v7-selected);box-shadow:inset 0 0 0 1px var(--v7-line-strong)}
+.first-run-agent-options .first-run-agent label{flex:1;min-height:72px;padding:0;gap:14px;border:0;border-radius:0;background:none}
+.first-run-agent-options .first-run-agent strong{font-size:16px}
+.first-run-agent-options .first-run-agent small{margin:0;line-height:1.4}
+.first-run-agent-options .first-run-tick{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:7px;color:transparent;box-shadow:inset 0 0 0 1.5px var(--v7-line-strong)}
+.first-run-agent input:checked~.first-run-tick{background:var(--v7-act);color:var(--v7-surface);box-shadow:none}
+.first-run-agent:has(input:focus-visible){outline:2px solid var(--v7-act);outline-offset:3px}
+.first-run-shell .first-run-lead{min-height:36px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--v7-muted);font-size:13px}
+.first-run-lead:hover{color:var(--v7-ink);background:var(--v7-hover)}
+.first-run-shell .first-run-lead[aria-checked=true]{background:var(--v7-act);color:var(--v7-surface);font-weight:550}
+
+.setup-map{position:relative;width:100%;max-width:400px;aspect-ratio:1/.92;margin:0 auto}
+.setup-map>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.setup-map :is(line,ellipse){fill:none;stroke:var(--v7-line-strong);stroke-width:1.25;vector-effect:non-scaling-stroke}
+.setup-map ellipse,.setup-map line[data-empty]{stroke-dasharray:2 6;stroke-linecap:round}
+.setup-node{position:absolute;display:grid;justify-items:center;gap:4px;width:112px;transform:translate(-50%,-28px);text-align:center;font-size:13px;line-height:1.35;color:var(--v7-ink-2)}
+.setup-node .v6-avatar{position:relative;display:block;width:52px;height:52px;border-radius:50%;box-shadow:0 0 0 6px var(--v7-bg)}
+.setup-node .v6-avatar img{width:100%;height:100%;border-radius:50%;background:var(--v7-bg-sunken)}
+.setup-node .v6-badge{position:absolute;right:-2px;bottom:-2px;display:grid;place-items:center;width:18px;height:18px;border-radius:6px;font-size:10px;font-style:normal}
+.setup-node>i{width:52px;height:52px;border-radius:50%;background:var(--v7-bg);box-shadow:inset 0 0 0 1.5px var(--v7-line-strong),0 0 0 6px var(--v7-bg)}
+.setup-node>:is(strong,span:not(.v6-avatar)){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border-radius:6px;background:var(--v7-bg)}
+.setup-node[data-lead]{transform:translate(-50%,-36px);width:136px;color:var(--v7-ink)}
+.setup-node[data-lead] .v6-avatar{width:68px;height:68px}
+.setup-node[data-lead]>i{width:68px;height:68px}
+.setup-node[data-lead] strong{font-size:14px;font-weight:600}
+.setup-node[data-lead] small{font-size:12px;color:var(--v7-muted);background:var(--v7-bg);padding:0 5px}
+.setup-node[data-empty]{color:var(--v7-muted)}
+.setup-map figcaption{position:absolute;right:0;bottom:0;font-size:12px;color:var(--v7-muted)}
+/* members fly out from the manager to their place, like a flock settling */
+@media(prefers-reduced-motion:no-preference){
+ .setup-node:not([data-lead],[data-empty]){transition:left .32s cubic-bezier(.2,.8,.2,1),top .32s cubic-bezier(.2,.8,.2,1);animation:setup-land .36s cubic-bezier(.2,.9,.25,1) backwards;animation-delay:calc(var(--i,0)*50ms)}
+ .setup-node[data-lead] .v6-avatar{animation:setup-lead .32s cubic-bezier(.2,1.4,.4,1)}
+ .setup-map>svg line:not([data-empty]){animation:setup-line .3s ease-out .12s backwards}
+ .setup-map[data-complete] .setup-node[data-lead]::before{content:"";position:absolute;top:0;left:50%;width:68px;height:68px;margin-left:-34px;border-radius:50%;box-shadow:0 0 0 2px var(--v7-run);opacity:0;animation:setup-ripple .9s ease-out .45s}
+}
+@keyframes setup-land{from{left:50%;top:50%;opacity:0;scale:.5}}
+@keyframes setup-lead{from{opacity:0;scale:.7}}
+@keyframes setup-line{from{opacity:0}}
+@keyframes setup-ripple{from{opacity:.8;scale:1}to{opacity:0;scale:2.6}}

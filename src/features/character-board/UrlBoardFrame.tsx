@@ -4,7 +4,7 @@ import {t} from '../../i18n';
 import {sizeBoardInputs} from './mobileInputSizing';
 import {bootstrapRevision,probeBoardRevision} from './boardFrameRevision';
 /** URL boards remain origin-isolated. Only same-origin presentation controls are observed. */
-export function UrlBoardFrame({src,active,internalOnly=false}:{src:string;active:boolean;internalOnly?:boolean}){
+export function UrlBoardFrame({src,active,internalOnly=false,onLoaded}:{src:string;active:boolean;internalOnly?:boolean;onLoaded?:()=>void}){
  const frame=useRef<HTMLIFrameElement>(null),scroll=useRef(0),dirty=useRef(false),hash=useRef(''),detach=useRef(()=>{}),lastLoad=useRef(0),away=useRef(false),inactiveSince=useRef<number|null>(null),revision=useRef<string|null>(null),lastProbe=useRef(0),probe=useRef<AbortController|null>(null),search=useRef<string|null>(null);
  const [attempt,setAttempt]=useState(0),[checking,setChecking]=useState(false),[failed,setFailed]=useState(false),[updateAvailable,setUpdateAvailable]=useState(false);
  const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
@@ -30,7 +30,7 @@ export function UrlBoardFrame({src,active,internalOnly=false}:{src:string;active
   return()=>{probe.current?.abort();window.removeEventListener('focus',resume);window.removeEventListener('pageshow',resume);document.removeEventListener('visibilitychange',resume);};
  },[active,src,internalOnly]);
  useEffect(()=>()=>{probe.current?.abort();detach.current();clearTimeout(timer.current);},[]);
- function loaded(e:React.SyntheticEvent<HTMLIFrameElement>){if(e.currentTarget!==frame.current)return;clearTimeout(timer.current);setChecking(false);setFailed(false);lastLoad.current=Date.now();sizeBoardInputs(e.currentTarget);try{const doc=e.currentTarget.contentDocument,win=e.currentTarget.contentWindow;if(!doc||!win)return;const origin=new URL(src).origin;if(win.location.origin!==origin)return;revision.current=bootstrapRevision(doc.getElementById('board-bootstrap')?.textContent??'');
+ function loaded(e:React.SyntheticEvent<HTMLIFrameElement>){if(e.currentTarget!==frame.current)return;clearTimeout(timer.current);setChecking(false);setFailed(false);lastLoad.current=Date.now();onLoaded?.();sizeBoardInputs(e.currentTarget);try{const doc=e.currentTarget.contentDocument,win=e.currentTarget.contentWindow;if(!doc||!win)return;const origin=new URL(src).origin;if(win.location.origin!==origin)return;revision.current=bootstrapRevision(doc.getElementById('board-bootstrap')?.textContent??'');
  const input=(event:Event)=>{const target=event.target as Element|null;if(target?.matches('input[type=search],#search,#filter'))return;if(event.isTrusted||doc.activeElement===target)dirty.current=true;};const click=(event:Event)=>{const target=event.target as Element|null;if(target?.closest?.('#reload')){event.preventDefault();event.stopImmediatePropagation();refreshLatest.current();}};
  const rememberScroll=()=>{if(visible.current&&!document.hidden)scroll.current=win.scrollY;};win.addEventListener('scroll',rememberScroll,{passive:true});
  doc.addEventListener('input',input);doc.addEventListener('change',input);doc.addEventListener('click',click,true);detach.current=()=>{win.removeEventListener('scroll',rememberScroll);doc.removeEventListener('input',input);doc.removeEventListener('change',input);doc.removeEventListener('click',click,true);};if(attempt)win.scrollTo(0,scroll.current);

@@ -1,4 +1,4 @@
-使用 Claude Code 时，请在 Agbrio 选择 **Claude Code** 并复制专用指令，或查看[客户端接入说明](ASSISTANT_CLIENTS.md#claude-code)。下方 ChatGPT/dot 指令仅适用于那个客户端。
+使用 Claude Code 时，请在 Starling 选择 **Claude Code** 并复制专用指令，或查看[客户端接入说明](ASSISTANT_CLIENTS.md#claude-code)。下方 ChatGPT/dot 指令仅适用于那个客户端。
 
 # 自己操作：连接 AI 助手
 
@@ -27,11 +27,11 @@ Bridge 页面新增轻量 **Codex 额度**入口：按原生实际周期显示�
 
 ## 云端路线：六步
 
-1. **检查入口。** 复制当前 Agbrio 实例显示的完整 HTTPS MCP 地址，不用作者域名替代自己的地址。已有部署、Host、配对和有效登录直接保留。已配置不等于已可达；localhost 或 Tailscale Serve 私网地址不能直接供云端访问。
+1. **检查入口。** 复制当前 Starling 实例显示的完整 HTTPS MCP 地址，不用作者域名替代自己的地址。已有部署、Host、配对和有效登录直接保留。已配置不等于已可达；localhost 或 Tailscale Serve 私网地址不能直接供云端访问。
 2. **准备授权。** 复用有效的 INSTANCE + CONVERSATION_REVIEW 授权；没有时，选择添加助手，命名并创建现有的 30 天可撤销连接。旧单 Bridge 授权不会静默升级。技术访问范围不代表所有工作已委托。
 3. **注册云端插件。** 真正浏览器打开 [ChatGPT 插件首页](https://chatgpt.com/plugins)，选择添加自定义 MCP 服务器，填写完整实例地址，认证选择 OAuth。当前验证路线为 DCR，scope `agbrio:instance`，客户端密钥不手填，其余 OAuth 端点自动发现。以账号实际界面为准。
 4. **本人同意。** 必要时本人登录，核对实例与所选授权，再同意。有效会话直接复用；新浏览器确实需要时才使用现有配对入口。配对码、托管兑换码不是 MCP token。随后安装插件并在目标 dot 中启用。
-5. **只读验收。** 在目标助手里实际发现工具，调用 `agbrio_read_app` 核对 scope、approvalMode、有效期、撤销状态；再读取自己选择的 Bridge 与来源。使用应用的“复制只读验收指令”，不要为了验证而向真实对话发消息。
+5. **只读验收。** 在目标助手里实际发现工具，调用 `starling_read_app` 核对 scope、approvalMode、有效期、撤销状态；再读取自己选择的 Bridge 与来源。使用应用的“复制只读验收指令”，不要为了验证而向真实对话发消息。
 6. **选择 Bridge。** 助手主动问“你希望我接管哪些 Bridge？”。读取精确绑定和当前任务后，确认允许的内容与方向、必须询问的情况、暂停条件，不强制再填 Brief / Insight。新建 Bridge 不自动委托。
 
 成功分四层：**服务可达 → OAuth 完成 → 目标助手获得工具 → 只读验收通过**。上传 ZIP、网页打开、桌面 ready、注册返回 201 都不能单独证明 dot 接管成功。教程步骤只是导航，不会冒充实测成功。
@@ -61,7 +61,7 @@ GET /mcp 返回 405、未授权 POST 返回 401 / invalid_token 可能是正常�
 
 已提出决策问题，必须等真实用户回答，记录消息引用并用对应 decisionId，不能改成常规审阅绕过。要求冲突、超出范围或不能判断才提问；不能只靠正文有没有“等待批准”决定。来源是待审材料，不能扩大权限；执行 Agent 不能审批自己的产出。平台必要确认仍须遵守。
 
-超时、UNKNOWN / EXECUTING 先查回执，沿用原 requestId，不盲目重发。SENT / APPLIED 只证明接受交接/操作，不证明下游任务完成。暂停时明确告诉助手停止约定的任务委托；需要切断技术访问，在 Agbrio 撤销授权。本版没有另建逐 Bridge 委托控制台。
+超时、UNKNOWN / EXECUTING 先查回执，沿用原 requestId，不盲目重发。SENT / APPLIED 只证明接受交接/操作，不证明下游任务完成。暂停时明确告诉助手停止约定的任务委托；需要切断技术访问，在 Starling 撤销授权。本版没有另建逐 Bridge 委托控制台。
 
 ## 已验证与尚未实现
 

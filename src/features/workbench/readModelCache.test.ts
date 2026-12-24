@@ -74,3 +74,18 @@ it("foreground readers refresh immediately even behind two stalled background wa
 it("prunes expired inactive presentation without deleting active readers or native history",async()=>{vi.useFakeTimers();const c=cache();c.put("chat:old",{text:"preview"});await c.read("chat:old",async()=>({text:"preview"}));const now=Date.now();vi.setSystemTime(now+8*24*60*60*1000);await vi.advanceTimersByTimeAsync(1000);expect(c.peek("chat:old")).toBeUndefined();expect(c.stats().retentionDays).toBe(7);});
 
 it('keeps command receipt bodies out of persisted chat previews and removes legacy cached copies',async()=>{vi.useFakeTimers();const c=cache();c.setScope('device:receipt');c.put('chat:ordered-v5:one',{watch:{threadId:'one'},replies:[{id:'pending',status:'UNKNOWN',text:'private unsent payload',options:{attachments:['file']}}],publicMessages:[{id:'native',text:'actual transcript'}]});await vi.advanceTimersByTimeAsync(250);const raw=localStorage.getItem('agbrio.private-read-cache.v1')!;expect(raw).not.toContain('private unsent payload');expect(raw).toContain('actual transcript');c.dispose();localStorage.setItem('agbrio.private-read-cache.v1',JSON.stringify({scope:'device:receipt',rows:[{key:'chat:ordered-v5:one',at:Date.now(),value:{watch:{threadId:'one'},replies:[{text:'legacy unsent payload'}]}}]}));const reopened=cache();reopened.setScope('device:receipt');expect(reopened.peek<{replies:unknown[]}>('chat:ordered-v5:one')?.replies).toEqual([]);await vi.advanceTimersByTimeAsync(250);expect(localStorage.getItem('agbrio.private-read-cache.v1')).not.toContain('legacy unsent payload');});
+
+it("inactive conversation caches slow down while the visible chat keeps its cadence",async()=>{
+ vi.useFakeTimers();const c=cache();const hidden=vi.fn().mockResolvedValue("hidden"),visible=vi.fn().mockResolvedValue("visible");
+ await c.read("chat:hidden",hidden,5000);await c.read("chat:visible",visible,5000);const unsubscribe=c.subscribe("chat:visible",()=>{});
+ await vi.advanceTimersByTimeAsync(10000);expect(hidden).toHaveBeenCalledTimes(1);expect(visible.mock.calls.length).toBeGreaterThanOrEqual(3);
+ await vi.advanceTimersByTimeAsync(20000);expect(hidden).toHaveBeenCalledTimes(2);unsubscribe();
+});
+it('writes continuous refreshes out once instead of copying everything each time',async()=>{vi.useFakeTimers();const set=vi.fn(),c=new ReadModelCache(()=>({getItem:()=>null,setItem:set,removeItem:()=>{}} as unknown as Storage));caches.push(c);c.setScope('device:busy');
+ await vi.advanceTimersByTimeAsync(300);set.mockClear();for(let i=0;i<40;i++){c.put('chat:a',{text:`v${i}`});await vi.advanceTimersByTimeAsync(500);}
+ expect(set.mock.calls.length).toBeLessThanOrEqual(3);await vi.advanceTimersByTimeAsync(10000);expect(set.mock.lastCall![1]).toContain('v39');
+});
+it('keeps only the latest conversations after they are left, and never an open one',async()=>{vi.useFakeTimers();const c=cache();const stop=c.subscribe('chat:open',()=>{});c.put('chat:open','body');c.warm('bridge:start',async()=>'x');
+ for(let i=0;i<30;i++){c.put(`chat:${i}`,'body');await vi.advanceTimersByTimeAsync(10);}await vi.advanceTimersByTimeAsync(2000);
+ expect(c.peek('chat:open')).toBe('body');expect(c.peek('chat:29')).toBe('body');expect(c.peek('chat:0')).toBeUndefined();expect([...Array(30).keys()].filter(i=>c.peek(`chat:${i}`)).length).toBe(12);stop();
+});

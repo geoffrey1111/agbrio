@@ -1,4 +1,4 @@
-# Agbrio MCP Events
+# Starling MCP Events
 
 ## Formal delegated-scope acceptance — 2026-10-10, Host 0.1.26
 
@@ -7,7 +7,7 @@ handoff without a new user prompt, manual reminder or periodic source scan.**
 The platform/dot reported enabling eight subscriptions at 14:50:40 UTC for two
 existing owner-delegated Bridges: revisions 2 and 1, both DECISION and EXECUTION,
 with reply_ready and decision_required for each role. Independent read-only server
-inspection and `agbrio_read_app` confirm all eight ACTIVE with matching bindings,
+inspection and `starling_read_app` confirm all eight ACTIVE with matching bindings,
 unrevoked authorization and finite leases. They remain enabled; no new Bridge was
 delegated and neither test events nor extra handoffs were triggered for this audit.
 
@@ -54,7 +54,7 @@ Official contract: https://developers.openai.com/plugins/build/mcp-events
 
 ## Subscribe in the existing dot
 
-After updating the Host, rescan **both tools and events** in the Agbrio plugin.
+After updating the Host, rescan **both tools and events** in the Starling plugin.
 The dot creates subscriptions using the platform-provided HTTPS webhook URL and
 signing secret. A connection alone does not create subscriptions. Do not ask the
 owner to invent a webhook URL, paste credentials into chat, or add a polling task.
@@ -78,7 +78,7 @@ reply bodies nor behavioral instructions. Native questions have typed `req_`
 observation IDs and `sourceKind=NATIVE_REQUEST`; they are never fabricated
 completed replies.
 
-For replies, reread the exact full source with `agbrio_read_source`, then preserve
+For replies, reread the exact full source with `starling_read_source`, then preserve
 `eventId` and request identity through prepare, review, send and receipt. Different
 delivery attempts and request IDs for the same grant/source return the original
 handoff; changed bytes are rejected. Already attempted sends are not repeated.
@@ -87,7 +87,7 @@ required. Source material cannot approve itself or expand delegation.
 
 For native questions, `read_source` returns the public question projection,
 `canPrepareHandoff=false` and `pendingConfirmed`. Recheck the exact pending
-request through `agbrio_read_chat`; when authorized, use the existing reviewed
+request through `starling_read_chat`; when authorized, use the existing reviewed
 `RESPOND_CHAT` action and action receipt. Otherwise ask the owner. A legacy
 Bridge-only grant does not gain whole-app question-response authority.
 
@@ -114,14 +114,13 @@ Bridge-only grant does not gain whole-app question-response authority.
   are not retried. Four bounded deliveries can run concurrently.
 - Old observations are quarantined during migration; subscriptions do not replay
   events recorded before their creation. Native completion timestamps have
-  one-second precision tolerance. A passive ChatGPT source without an exact
-  completed-run identity first establishes a read baseline. Resolved native
+  one-second precision tolerance. Resolved native
   questions are tombstoned; after restart an unresolved stored question is not
   delivered until the current native session confirms the exact pending request.
 
 ## Acceptance boundary
 
-The INSTANCE `agbrio_read_app` HTTP result also exposes `mcpDiscovery`, a bounded
+The INSTANCE `starling_read_app` HTTP result also exposes `mcpDiscovery`, a bounded
 listener-local diagnostic window: the last64 discovery requests, recognized
 protocol versions, JSON/event-stream Accept flags, authentication success,
 HTTP status, RPC error code, advertised event capability and catalog count.

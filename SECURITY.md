@@ -10,7 +10,7 @@ Title projection checks an already-registered native UUID and canonical root bef
 Please report exploitable security problems privately to geoffreyzjx@qq.com.
 Do not include credentials, live cookies, private files or complete chat logs.
 
-Agbrio exposes a loopback-only HTTP listener behind your chosen HTTPS entrance.
+Starling exposes a loopback-only HTTP listener behind your chosen HTTPS entrance.
 The Host validates exact Host/Origin, TLS entry identity and revocable paired
 device sessions. Cloudflare Access is optional for generic entries. A setup
 probe never grants chat/data access. The same local Windows account controls

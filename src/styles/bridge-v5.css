@@ -35,7 +35,7 @@
 .v5-context-menu {position:relative;}
 .v5-context-menu summary {list-style:none;cursor:pointer;background:var(--awr-shell);border-radius:12px;}
 .v5-context-menu summary::-webkit-details-marker {display:none;}
-.v5-context-menu details >div {position:absolute;right:0;top:calc(100% + 8px);display:grid;gap:4px;width:260px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 96px);overflow:auto;padding:8px;background:var(--awr-paper);border-radius:12px;box-shadow:0 8px 24px rgb(52 45 39 / 16%);}
+.v5-context-menu details >div {position:absolute;right:0;top:calc(100% + 8px);display:grid;gap:4px;width:260px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 96px);overflow:auto;padding:8px;background:var(--awr-paper);border-radius:12px;box-shadow:0 8px 24px rgb(28 28 28 / 16%);}
 .v5-context-menu details >div button {width:100%;justify-content:flex-start;text-align:left;background:transparent;border:0;min-width:0;}
 .v5-context-menu details >div button:hover {background:var(--awr-shell);}
 .v5-bridge-directory {max-width:1040px;padding:28px 32px 40px;margin:auto;}
@@ -136,12 +136,8 @@
 .v5-shell .v3-runtime-focus >header {margin-bottom:24px;}
 .v5-shell .v3-runtime-priority {padding:20px 24px;}
 .v5-shell .markdown-message a,.v3-role-dialog .markdown-message a {color:var(--awr-accent);text-decoration-thickness:1px;text-underline-offset:3px;}
-/* Chromium/WebView2 rails: quiet thumbs, no Windows arrow boxes. */
-:where(.v5-shell,.v3-role-dialog,.v4-chat-sheet,.v5-role-chat,.v5-image-viewer),:where(.v5-shell,.v3-role-dialog,.v4-chat-sheet,.v5-role-chat,.v5-image-viewer) * {scrollbar-width:auto;scrollbar-color:auto;}
-:where(.v5-shell,.v3-role-dialog,.v4-chat-sheet,.v5-role-chat,.v5-image-viewer) ::-webkit-scrollbar {width:8px;height:8px;}
-:where(.v5-shell,.v3-role-dialog,.v4-chat-sheet,.v5-role-chat,.v5-image-viewer) ::-webkit-scrollbar-track {background:transparent;}
-:where(.v5-shell,.v3-role-dialog,.v4-chat-sheet,.v5-role-chat,.v5-image-viewer) ::-webkit-scrollbar-thumb {background:#b6a99c;border-radius:8px;border:2px solid transparent;background-clip:padding-box;}
-:where(.v5-shell,.v3-role-dialog,.v4-chat-sheet,.v5-role-chat,.v5-image-viewer) ::-webkit-scrollbar-button {display:none;width:0;height:0;}
+
+
 .v5-message-image {display:block;margin-block:20px;}
 .v5-message-image button {display:block!important;padding:0!important;border:0!important;background:transparent!important;max-width:100%;}
 .v5-message-image img {display:block;max-width:100%;height:auto;max-height:520px;object-fit:contain;border-radius:12px;}

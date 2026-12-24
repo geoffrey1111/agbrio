@@ -49,12 +49,12 @@ export function ClaudeSessionPicker({api,value,onChange}:{api:ClaudePickerApi;va
   <ConversationAvatar id={`c:${s.sessionId}`} kind="claude"/><span className="v6-row-body"><span className="v6-row-top"><strong>{title(s)}</strong>{!unavailable(s)&&s.checkedAt?<time>{clock(s.checkedAt)}</time>:null}</span><span className="v6-row-meta">{stateText(s)}{value.externalId===s.sessionId?` · ${t("当前")}`:""}{unavailable(s)?` · ${s.cwd}`:""}</span></span>
  </button>;
  return <section className="r2-claude-picker v6-claude-pick" aria-label="Claude Code">
-  <p role="status" className="v6-muted">{t("Bridge 转给 Claude Code 前都由你审阅；Agbrio 不会自动发起模型请求。")}</p>
+  <p role="status" className="v6-muted">{t("转给 Claude Code 前都由你审阅。")}</p>
   {available.length>0?<div className="v6-claude-list" role="radiogroup" aria-label={t("选择已连接的 Claude Code 对话")}>
    {groups.map(([name,rows])=><div key={name} className="v6-claude-group"><h4>{name}</h4>{rows.map(row)}</div>)}
   </div>:<div className="v6-claude-empty">
    <strong>{t("还没有可选的 Claude Code 对话")}</strong>
-   <p>{api.claudeConnect?t("在 Claude 桌面 App 的插件设置里开启 agbrio-bridge，然后在要绑定的对话里发一条消息，再点「刷新目录」。"):t("请在电脑端 Agbrio 连接 Claude Code；手机端可选择已连接对话。")}</p>
+   <p>{api.claudeConnect?t("在 Claude 桌面 App 的插件设置里开启 starling-agents，然后在要绑定的对话里发一条消息，再点「刷新目录」。"):t("请在电脑端 Starling 连接 Claude Code；手机端可选择已连接对话。")}</p>
    {api.claudeConnect&&<button type="button" className="v6-primary" disabled={busy} onClick={()=>void connect()}>{busy?t("连接处理中…"):t("连接 Claude Code")}</button>}
   </div>}
   {stale.length>0&&<div className="v6-claude-group v6-claude-stale" role="group" aria-label={t("暂不可选")}><h4>{t("暂不可选 · 在 Claude 里打开并发一条消息后可选")}</h4>{stale.map(row)}</div>}

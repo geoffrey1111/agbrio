@@ -18,7 +18,8 @@ export function useBridgeActivity(ids:string[],api:BridgeActivityApi|undefined,e
   async function selectVisible(force=false){
    if(!alive||document.visibilityState==="hidden")return;
    const shown=new Set([...document.querySelectorAll<HTMLElement>("[data-bridge-id]")].filter(n=>{const r=n.getBoundingClientRect();return r.height>0&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;}).map(n=>n.dataset.bridgeId!));
-   const requested=latest.current.filter(id=>shown.has(id)).slice(0,20),batch=JSON.stringify([...requested].sort());
+   // The to-do page shows cards, not rows, so there it reads the first batch as a whole.
+   const requested=(shown.size?latest.current.filter(id=>shown.has(id)):latest.current).slice(0,20),batch=JSON.stringify([...requested].sort());
    if(!requested.length||!force&&activityApi.subscribe&&batch===selected)return;
    selected=batch;const current=++generation;stop?.();stop=undefined;
    const publish=()=>{if(!alive||generation!==current)return;const data=activityApi.cached?.(requested);if(data)apply(requested,data,activityApi.observedAt?.(requested)??0);else if(activityApi.cached)setRows(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!requested.includes(id))));};

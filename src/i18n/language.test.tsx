@@ -18,11 +18,12 @@ it("uses the primary system language and distinguishes Traditional Chinese",()=>
 });
 it("changes every mounted surface without remounting reader state or changing routing",()=>{
  const select=vi.fn();function Draft(){const[value,setValue]=useState("设置\n通知\nunchanged instructions");return <textarea aria-label="private draft" value={value} onChange={e=>setValue(e.target.value)}/>;}
- render(<NativeWorkbench items={[{id:"exact-id",name:"通知",lifecycle:"ACTIVE"}]} draft={{value:""}} onDraftChange={()=>{}} onSelectWorkstream={select} surface="SETTINGS" selectedWorkstreamId="exact-id" bridgePanel={<Draft/>}/>);
+ render(<NativeWorkbench items={[{id:"exact-id",name:"通知",lifecycle:"ACTIVE"}]} onSelectWorkstream={select} surface="SETTINGS" selectedWorkstreamId="exact-id" bridgePanel={<Draft/>}/>);
  const draft=screen.getByRole("textbox",{name:"private draft",hidden:true});
+ fireEvent.click(screen.getByRole("link",{name:"通用"}));
  fireEvent.change(screen.getByRole("combobox",{name:"语言"}),{target:{value:"en"}});
  expect(screen.getByRole("combobox",{name:"Language"})).toHaveValue("en");
- expect(screen.getByRole("button",{name:/^Notifications/})).toBeVisible();
+ expect(screen.getByRole("link",{name:"Notifications"})).toBeVisible();
  expect(screen.getByRole("textbox",{name:"private draft",hidden:true})).toBe(draft);
  expect(draft).toHaveValue("设置\n通知\nunchanged instructions");expect(select).not.toHaveBeenCalled();
  expect(localStorage.getItem("agbrio.language.v1")).toBe("en");expect(document.documentElement.lang).toBe("en");
@@ -34,8 +35,8 @@ it("keeps original content verbatim even when it equals an application phrase",(
  expect(screen.getByRole("checkbox",{name:/Block 1/})).not.toBeChecked();
 });
 it("keeps a Bridge title unchanged when it matches a translated navigation label",()=>{
- setLanguagePreference("en");render(<NativeWorkbench items={[{id:"exact-id",name:"通知",lifecycle:"ACTIVE"}]} draft={{value:""}} onDraftChange={()=>{}} onSelectWorkstream={()=>{}} selectedWorkstreamId="exact-id" surface="WORKSPACE"/>);
- expect(screen.getByRole("heading",{level:1})).toHaveTextContent("通知");expect(screen.getByRole("navigation",{name:"Desktop navigation"})).toHaveTextContent("To-do");
+ setLanguagePreference("en");render(<NativeWorkbench items={[{id:"exact-id",name:"通知",lifecycle:"ACTIVE"}]} onSelectWorkstream={()=>{}} selectedWorkstreamId="exact-id" surface="WORKSPACE"/>);
+ expect(screen.getByRole("heading",{level:1})).toHaveTextContent("通知");expect(screen.getByRole("navigation",{name:"Desktop navigation"})).toHaveTextContent(t("看板"));
 });
 it("updates an existing failure and preserves the exact HTTPS input without retrying",async()=>{
  const configure=vi.fn().mockRejectedValue(Error("MOBILE_PROBE_FAILED"));const api:WebAccessApi={connection:async()=>({method:"NONE",configured:false,port:47114,origin:null}),configure,devices:async()=>[],url:async()=>null,issue:vi.fn(),revoke:vi.fn()};
@@ -52,7 +53,7 @@ it("keeps shared-connection recovery available across languages using the raw er
  const state:RoleState={bindings:{workstreamId:"language-qa",bindingRevision:1,explicitRoles:true,decision:{role:"DECISION",endpoint:{id:"source",provider:"CODEX",externalId:"source-thread",label:"Original source"}},execution:{role:"EXECUTION",endpoint:{id:"target",provider:"CODEX",externalId:"target-thread",label:"Original target"}}},replies:[{id:"reply",endpointId:"source",text:"Unchanged instructions"}],handoffs:[]};
  const api:RoleBridgeApi={state:async()=>state,read:async()=>state,attachments:vi.fn().mockRejectedValue(Error("Codex thread is currently owned by another application")),blocks:async()=>[],bind:vi.fn(),prepare:vi.fn(),edit:vi.fn(),approve:vi.fn(),send:vi.fn(),threads:vi.fn(),connect:vi.fn()};
  const open=vi.fn();render(<RoleBridgePanel workstreamId="language-qa" api={api} onOpenConnection={open}/>);fireEvent.click(await screen.findByRole("button",{name:"Forward to Executor"}));expect(await screen.findByRole("button",{name:"Connection settings"})).toBeVisible();
- act(()=>setLanguagePreference("zh-TW"));expect(screen.getByRole("button",{name:"連線設定"})).toBeVisible();expect(screen.getByRole("alert")).toHaveTextContent("Codex Desktop");fireEvent.click(screen.getByRole("button",{name:"連線設定"}));expect(open).toHaveBeenCalledTimes(1);expect(api.send).not.toHaveBeenCalled();
+ act(()=>setLanguagePreference("zh-TW"));expect(screen.getByRole("button",{name:"連線設定"})).toBeVisible();expect(screen.getByRole("alert")).toHaveTextContent("Codex");fireEvent.click(screen.getByRole("button",{name:"連線設定"}));expect(open).toHaveBeenCalledTimes(1);expect(api.send).not.toHaveBeenCalled();
 });
 it("has complete catalogs and preserves each interpolation slot",()=>{
  expect(Object.keys(en).sort()).toEqual(Object.keys(traditional).sort());
@@ -61,5 +62,5 @@ it("has complete catalogs and preserves each interpolation slot",()=>{
  expect(tc("{0} 段",1)).toBe("1 block");expect(tc("{0} 段",0)).toBe("0 blocks");expect(tc("{0} · {1} 条",1,"Original project",1)).toBe("Original project · 1 conversation");
 });
 it("uses the same boot-shell copy without loading the main UI",()=>{
- for(const language of ["en","zh-CN","zh-TW"] as const){setLanguagePreference(language);for(const key of ["Agbrio 正在连接","正在连接…","重试","连接暂时不可用"])expect(startupText(key)).toBe(t(key));}
+ for(const language of ["en","zh-CN","zh-TW"] as const){setLanguagePreference(language);for(const key of ["Starling 正在连接","正在连接…","重试","连接暂时不可用"])expect(startupText(key)).toBe(t(key));}
 });

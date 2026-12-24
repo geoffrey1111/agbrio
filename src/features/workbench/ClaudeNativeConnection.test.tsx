@@ -45,7 +45,7 @@ it('shows idle reload and saved-work restart after configuration, then copies th
 });
 it('does not suggest overwriting a different host by reinstalling',async()=>{
  render(<ClaudeNativeConnection connect={vi.fn().mockRejectedValue('CLAUDE_PLUGIN_DIFFERENT_HOST')}/>);fireEvent.click(screen.getByRole('button',{name:'安装 Claude Code 插件'}));
- expect(await screen.findByRole('alert')).toHaveTextContent('另一个 Agbrio');expect(screen.queryByRole('button',{name:'复制手动安装命令'})).toBeNull();
+ expect(await screen.findByRole('alert')).toHaveTextContent('另一个 Starling');expect(screen.queryByRole('button',{name:'复制手动安装命令'})).toBeNull();
 });
 it('selection and copy never invoke native configuration; only its explicit button does',async()=>{
  const connect=vi.fn().mockResolvedValue({phase:'WAITING_SESSION',writesEnabled:false});const add=vi.fn();render(<AssistantConnectionGuide mcpUrl="https://fixture.invalid/mcp" grants={[]} onAddGrant={add} onRouteChange={vi.fn()} openHelp={vi.fn()} connectClaude={connect}/>);

@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="420" viewBox="0 0 1120 420" role="img" aria-labelledby="title desc">
- <title id="title">Agbrio: personal desktop Host, phone PWA, two agent conversations</title>
+ <title id="title">Starling: personal desktop Host, phone PWA, two agent conversations</title>
  <desc id="desc">A phone reaches the desktop Host through a user-selected HTTPS entry. The Host connects control and execution conversations; each handoff requires user confirmation.</desc>
  <rect width="1120" height="420" fill="#fffcf8"/>
  <g font-family="-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif" fill="#342d27">
   <text x="40" y="48" font-size="28" font-weight="650">Your computer. Your conversations.</text>
-  <text x="40" y="78" font-size="16" fill="#76675a">Conceptual topology · no Agbrio-hosted account service</text>
+  <text x="40" y="78" font-size="16" fill="#76675a">Conceptual topology · no Starling-hosted account service</text>
   <rect x="40" y="140" width="220" height="164" rx="16" fill="#f0ebe4"/>
   <g fill="none" stroke="#a55735" stroke-width="3"><rect x="65" y="164" width="20" height="32" rx="4"/><path d="M70 189h10"/></g>
   <text x="65" y="231" font-size="23" font-weight="600">Phone PWA</text>

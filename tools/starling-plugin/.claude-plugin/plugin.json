@@ -1,0 +1,24 @@
+{
+  "name": "starling-agents",
+  "displayName": "Starling",
+  "version": "0.2.0",
+  "description": "Follow exact Claude Code sessions in Starling, and message an owner-selected Codex conversation through the authorized Starling MCP connection.",
+  "author": {
+    "name": "Starling"
+  },
+  "userConfig": {
+    "hostUrl": {
+      "type": "string",
+      "title": "Starling local Host URL",
+      "description": "Exact http://127.0.0.1:port origin from Starling setup; never a public URL.",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "Starling adapter credential",
+      "description": "Private limited adapter token from an explicit Starling setup action.",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

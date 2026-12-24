@@ -1,7 +1,7 @@
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {liveRequest} from '../../mobile/api';
 import type {BoardAsset} from './CharacterBoard';
-export type PublishedBoard={id:string;title:string;revision:string;available:boolean;kind?:"REVIEW";replacesLegacy?:boolean};
+export type PublishedBoard={id:string;title:string;revision:string;available:boolean;kind?:"REVIEW"|"CHAIN";replacesLegacy?:boolean};
 export type PublishedSnapshot={board:PublishedBoard;html:string|null;assets:{path:string;id:string;mime:string}[];inline:Record<string,string>};
 export const publishedBoardApi={
  help:()=>isTauri()?invoke<{boards:{cliPath:string|null}}>('app_capabilities'):liveRequest<{boards:{cliPath:string|null}}>('/app/capabilities'),

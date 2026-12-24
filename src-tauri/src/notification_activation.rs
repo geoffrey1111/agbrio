@@ -41,9 +41,9 @@ pub fn install_window_identity(window: &tauri::WebviewWindow) -> windows::core::
     let raw = window.hwnd().map_err(|_| windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)))?;
     let hwnd = windows::Win32::Foundation::HWND(raw.0);
     let exe = std::env::current_exe().map_err(|_| windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32)))?;
-    let icon = exe.parent().unwrap_or_else(|| std::path::Path::new(".")).join("dist").join("icon.ico");
+    // The program file carries every icon size; the web copy only has three small ones.
     let properties: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd)? };
-    let values = [format!("\"{}\"", exe.display()), format!("{},0", icon.display()), "Agbrio".into(), crate::watch_notifications::AUMID.into()];
+    let values = [format!("\"{}\"", exe.display()), format!("{},0", exe.display()), "Starling".into(), crate::watch_notifications::AUMID.into()];
     for (index, text) in values.iter().enumerate() {
         let key = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: index as u32 + 2 };
         let mut value = PROPVARIANT { Anonymous: PROPVARIANT_0 {
@@ -215,11 +215,9 @@ fn install_shortcut_identity(exe: &std::path::Path) -> windows::core::Result<()>
         windows::core::Error::from_hresult(windows::core::HRESULT(0x80070002u32 as i32))
     })?;
     let programs = std::path::PathBuf::from(root).join("Microsoft/Windows/Start Menu/Programs");
-    let branded = programs.join("Agbrio/Agbrio.lnk");
-    // Existing installs keep working until the branded installer updates the shortcut.
-    let path = if branded.is_file() { branded } else {
-        programs.join("AI Work Router/AI Work Router.lnk")
-    };
+    // Existing installs keep working until the installer replaces their shortcut.
+    let path = ["Starling/Starling.lnk", "Agbrio/Agbrio.lnk"].map(|link| programs.join(link)).into_iter()
+        .find(|link| link.is_file()).unwrap_or_else(|| programs.join("AI Work Router/AI Work Router.lnk"));
     let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
     let file: IPersistFile = link.cast()?;
     unsafe {

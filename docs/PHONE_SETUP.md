@@ -11,9 +11,9 @@ Never publish credentials, pairing codes or private screenshots.
 Public 0.1.34, 0.1.35-rc.5 and 0.1.35-rc.19 include the optional redemption flow. In
 **Settings → Devices**, enter a code supplied separately by the author and
 activate once on your desktop. The packaged service is
-`https://agbrio-connect.geoffreygroup.cc`; you do not enter a domain, tunnel
+`https://starling-connect.geoffreygroup.cc`; you do not enter a domain, tunnel
 command or connection method. The app verifies your isolated HTTPS entrance
-before saving it. Keep Agbrio running and the computer awake, then pair your
+before saving it. Keep Starling running and the computer awake, then pair your
 phone using the displayed mobile address.
 
 Codes have 7-, 30- or 365-day durations starting at first successful redemption.
@@ -70,9 +70,9 @@ owner-issued nonce. A Quick Tunnel's random URL is for disposable trials,
 not a persistent PWA installation.
 
 Paste the HTTPS root address into Devices and choose Verify and save
-(验证并保存). Agbrio checks real TLS and that the entry reaches this exact Host
+(验证并保存). Starling checks real TLS and that the entry reaches this exact Host
 before storing the config. Failed verification retains the old connection.
-Only Agbrio's own local HTTP listener changes; it does not restart your agent or
+Only Starling's own local HTTP listener changes; it does not restart your agent or
 tunnel. A new origin requires new phone pairing and push registration there.
 
 The Copy deployment instruction (复制部署指令) control produces an agent-readable
@@ -84,7 +84,7 @@ pwsh -NoProfile -File scripts/configure-mobile.ps1 `
   -Method TAILSCALE_FUNNEL -Origin https://your-computer.your-tailnet.ts.net
 ```
 
-Run it as the same Windows user as Agbrio, with the current Host running. It
+Run it as the same Windows user as Starling, with the current Host running. It
 submits a single local setup request and waits for verification; it does not
 weaken authentication or change the provider. No credentials are passed. Its
 `-DataDirectory` option is for a deliberately selected alternate Host profile;
@@ -98,4 +98,4 @@ You can revoke the phone from Devices, or replace an exact old login during a ne
 and renew on use; a cache does not mean the desktop is online.
 
 
-Continue with [your first Bridge and handoff](SETUP.md#5-create-a-bridge-and-send-one-handoff).
+Next: [get started](START_HERE.md).

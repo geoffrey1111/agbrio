@@ -1,35 +1,35 @@
-/* Agbrio v7 token layer (management-approved direction, 2026-10-31).
+/* Starling v7 token layer (management-approved direction, 2026-10-31).
    Load LAST, after agbrio-v6-theme.css / conversation-polish.css.
-   Rules: brand orange-red only for "needs you", unread and selection; running is a
-   green dot; four status tags; one primary button style (ink); minimum 12px type.
+   Colour has four jobs: paper is the ground, ink is every action and selection, the star
+   orange only ever means "needs you", and the plumage teal means running; four status tags; one primary button style (ink); minimum 12px type.
    This layer re-maps the shared --awr/--r2 tokens and restyles existing class
    names in place. It changes no markup, routing or behavior. */
 
 :root{
   /* palette */
-  --v7-bg:#f7f6f4;--v7-bg-sunken:#efedea;--v7-surface:#ffffff;--v7-hover:#f1efec;--v7-selected:#f5e9e3;
-  --v7-ink:#1e1b18;--v7-ink-2:#4a443e;--v7-muted:#766e66;--v7-faint:#a39b93;
-  --v7-line:#e6e3df;--v7-line-strong:#d9d5cf;
-  --v7-accent:#b4532a;--v7-accent-soft:#f5e9e3;--v7-accent-ink:#8f3f1d;
-  --v7-run:#2c7a57;--v7-run-soft:#e3f0e9;--v7-fail:#c0453a;--v7-fail-soft:#f8e6e3;
+  --v7-bg:#f8f6f2;--v7-bg-sunken:#eeebe5;--v7-surface:#fffefc;--v7-hover:#f1efe9;--v7-selected:#e8e5de;
+  --v7-ink:#1d1c1a;--v7-ink-2:#474440;--v7-muted:#6b6761;--v7-faint:#9e9991;
+  --v7-line:#e6e3dc;--v7-line-strong:#d0ccc3;
+  --v7-act:#1d1c1a;--v7-accent:#b84d0c;--v7-accent-soft:#fcecdf;--v7-accent-ink:#943c05;--v7-star:#f07c24;
+  --v7-run:#1d6f63;--v7-run-soft:#dcebe5;--v7-fail:#b23a30;--v7-fail-soft:#f6e3de;
   /* type scale: 28 phone title · 22 desktop title · 16 reader title · 15 body (16 phone) · 14 row/control · 13 secondary · 12 meta */
   --v7-fs-title-phone:28px;--v7-fs-title:22px;--v7-fs-reader:16px;--v7-fs-body:15px;--v7-fs-row:14px;--v7-fs-2:13px;--v7-fs-meta:12px;
   /* spacing 4/8/12/16/24/32 · radius 6 tag / 10 control / 14 card */
   --v7-s1:4px;--v7-s2:8px;--v7-s3:12px;--v7-s4:16px;--v7-s5:24px;--v7-s6:32px;
   --v7-r-tag:6px;--v7-r-ctl:10px;--v7-r-card:14px;
-  --v7-pop:0 10px 30px rgb(30 27 24 / 12%),0 1px 3px rgb(30 27 24 / 6%);
-  --v7-raise:0 1px 2px rgb(30 27 24 / 6%);
+  --v7-pop:0 10px 30px rgb(28 28 28 / 12%),0 1px 3px rgb(28 28 28 / 6%);
+  --v7-raise:0 1px 2px rgb(28 28 28 / 6%);
 
   /* re-map the shared tokens every older surface reads */
   --awr-canvas:var(--v7-bg);--awr-shell:var(--v7-bg-sunken);--awr-paper:var(--v7-surface);--awr-white:var(--v7-surface);
-  --awr-ink:var(--v7-ink);--awr-muted:var(--v7-muted);--awr-accent:var(--v7-accent);--awr-accent-soft:var(--v7-accent-soft);
+  --awr-ink:var(--v7-ink);--awr-muted:var(--v7-muted);--awr-accent:var(--v7-act);--awr-accent-soft:var(--v7-selected);
   --awr-line:var(--v7-line);--awr-success:var(--v7-run);--awr-success-soft:var(--v7-run-soft);
   --awr-danger:var(--v7-fail);--awr-danger-soft:var(--v7-fail-soft);
   /* "waiting" now reads as needs-you (brand), not amber */
   --awr-warning:var(--v7-accent-ink);--awr-warning-soft:var(--v7-accent-soft);
   --awr-radius-control:var(--v7-r-ctl);--awr-radius-panel:var(--v7-r-card);
   --r2-paper:var(--v7-surface);--r2-shell:var(--v7-bg-sunken);--r2-soft:var(--v7-hover);--r2-surface:var(--v7-surface);
-  --r2-ink:var(--v7-ink);--r2-muted:var(--v7-muted);--r2-accent:var(--v7-accent);--r2-selected:var(--v7-selected);--r2-divider:var(--v7-line);
+  --r2-ink:var(--v7-ink);--r2-muted:var(--v7-muted);--r2-accent:var(--v7-act);--r2-selected:var(--v7-selected);--r2-divider:var(--v7-line);
 }
 
 /* ---------- shared atoms ---------- */
@@ -146,12 +146,18 @@ html .v6-sheet,html .r2-menu,html .r2-confirmation{box-shadow:var(--v7-pop)}
 
 /* ---------- desktop list + detail (NativeWorkbench data-split) ---------- */
 html .r2-router .r2-workspace[data-split]{flex-direction:row}
-html .r2-router .v7-list-pane{--v7-list-bg:var(--v7-bg);flex:0 0 384px;width:384px;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--v7-bg);border-right:1px solid var(--v7-line)}
+html .r2-router .v7-list-pane{--v7-list-bg:var(--v7-bg);flex:0 0 var(--v7-list-width,384px);width:var(--v7-list-width,384px);min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--v7-bg);border-right:1px solid var(--v7-line)}
 html .r2-router .v7-list-pane[hidden]{display:none}
+/* takes no room of its own: a 9px grab strip over the line, which thickens when it can be dragged */
+html .r2-router .v7-list-divider{position:relative;z-index:4;flex:none;width:0}
+html .r2-router .v7-list-divider>.v5-panel-divider{position:absolute;inset:0 -4px 0 -5px;display:block;border:0;background:transparent;outline:0}
+html .r2-router .v7-list-divider>.v5-panel-divider:after{content:"";position:absolute;inset:0 3px;border-radius:2px;background:var(--v7-act);opacity:0;transition:opacity .14s ease}
+html .r2-router .v7-list-divider>.v5-panel-divider:hover:after{opacity:.35;transition-delay:.08s}
+html .r2-router .v7-list-divider>.v5-panel-divider:is(:focus-visible,[data-dragging=true]):after{opacity:.75}
 html .r2-router .v7-list-head{flex:none;display:flex;align-items:center;gap:10px;height:64px;padding:16px 16px 4px 20px}
 html .r2-router .v7-list-head h1{flex:1;margin:0;font-size:var(--v7-fs-title);font-weight:600;letter-spacing:-.01em;color:var(--v7-ink)}
 html .r2-router .v7-list-head .r2-icon.r2-accent{width:32px;min-width:32px;height:32px;min-height:32px;padding:0;border-radius:var(--v7-r-ctl);background:var(--v7-ink);color:#fff}
-html .r2-router .r2-directory.v7-list-scroll{flex:1;min-height:0;width:auto;max-width:none;margin:0;padding:4px 12px 24px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin}
+html .r2-router .r2-directory.v7-list-scroll{flex:1;min-height:0;width:auto;max-width:none;margin:0;padding:4px 12px 24px;overflow-y:auto;overflow-x:hidden;}
 html .r2-router .v7-list-scroll .v6-home{max-width:none}
 html .r2-router .v7-list-scroll .v6-search{background:var(--v7-surface)}
 html .r2-router .v7-list-scroll .v6-row{padding:10px 8px}
@@ -167,7 +173,7 @@ html .r2-router .v7-detail-empty p{margin:0;font-size:var(--v7-fs-2);color:var(-
 html .r2-router.v3-surface-workspace .v7-detail-pane .r2-header{height:64px;min-height:64px}
 html .r2-router.v3-surface-workspace .v7-detail-pane .r2-header h1{font-size:var(--v7-fs-reader);line-height:24px}
 /* the list is beside the conversation, so the reader needs no back button */
-html .r2-router .v7-detail-pane .v4-chat-back{display:none}
+html .r2-router.v3-surface-bridges .v7-detail-pane .v4-chat-back{display:none}
 
 /* ---------- conversation reader header: title / source \00b7 model chip \00b7 folder \00b7 computer, status top-right ---------- */
 html .v4-watch-chat.v6-chat .v4-chat-header{display:flex;align-items:center;gap:10px;min-height:64px;padding:10px 20px;background:var(--v7-surface);border-bottom:1px solid var(--v7-line)}
@@ -210,10 +216,12 @@ html .r2-router .r2-settings .v4-shared-codex :is(h2,h3){font-size:var(--v7-fs-r
 @media(max-width:760px),(hover:none) and (pointer:coarse) and (max-width:1100px){
   html .r2-router .r2-header h1{font-size:var(--v7-fs-title-phone);line-height:36px;font-weight:700;letter-spacing:-.02em}
   html .r2-router[data-detail=true] .r2-header h1{font-size:var(--v7-fs-reader);line-height:24px;font-weight:600}
-  html .r2-router .r2-header .r2-icon.r2-accent{width:36px;height:36px;min-height:36px;border-radius:50%}
-  html .r2-router .v6-search{min-height:40px}
+  html .r2-router .r2-header .r2-icon.r2-accent{width:44px;height:44px;min-height:44px;border-radius:var(--v7-r-ctl)}
+  html .r2-router .v6-search{min-height:44px}
   html .r2-router .v6-search input{font-size:16px}
-  html .r2-router .v6-chips button{min-height:32px;height:32px;padding:0 12px;border-radius:16px;font-size:var(--v7-fs-2)}
+  html :is(.r2-router,.v6-sheet) .v6-chips button{min-height:44px;height:44px;padding:0 12px;border-radius:var(--v7-r-ctl);font-size:var(--v7-fs-2)}
+  html .r2-router .v6-chips{padding-inline:3px}
+  html .r2-router .v6-chips button:focus-visible{outline-offset:-3px}
   html .r2-router .v6-row{padding:10px 8px}
   html .r2-router .v6-avatar{width:44px;height:44px}
   html .r2-router .v6-row-top strong{font-size:16px}
@@ -225,7 +233,7 @@ html .r2-router .r2-settings .v4-shared-codex :is(h2,h3){font-size:var(--v7-fs-r
   html .r2-router .v6-pi-child-toggle{margin-left:64px;font-size:var(--v7-fs-2)}
   html .r2-router .v6-pi-child-list{margin-left:30px}
   html .r2-router .v6-pi-child-list .v6-avatar{width:32px;height:32px}
-  html .r2-router .r2-tabbar button{color:var(--v7-faint)}
+  html .r2-router .r2-tabbar button{color:var(--v7-muted)}
   html .r2-router .r2-tabbar button[aria-current=page]{color:var(--v7-ink)}
   html .r2-router .r2-tabbar button>span:not(.r2-nav-selection){font-size:12px}
   html .r2-router .r2-tabbar .r2-nav-badge{font-size:12px}

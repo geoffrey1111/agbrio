@@ -8,7 +8,7 @@ use std::{path::{Path,PathBuf},fs};
 #[derive(Deserialize)]#[serde(deny_unknown_fields)]struct Server{name:String,url:String}
 fn pin(path:&Path)->Result<RuleFile,String>{let p=fs::canonicalize(path).map_err(|_|"PI_INTEGRATION_SOURCE_UNAVAILABLE")?;let m=fs::metadata(&p).map_err(|_|"PI_INTEGRATION_SOURCE_UNAVAILABLE")?;if !m.is_file()||m.len()>2*1024*1024{return Err("PI_INTEGRATION_SOURCE_INVALID".into());}let bytes=fs::read(&p).map_err(|_|"PI_INTEGRATION_SOURCE_UNAVAILABLE")?;Ok(RuleFile{path:plain(&p),sha256:format!("{:x}",Sha256::digest(bytes)),via:"owner-allowlist".into(),required:true,source_path:None})}
 pub(super) fn prepare(directory:&Path,resources:&mut Resources)->Result<(),String>{
- let base=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("PI_OWNER_UNAVAILABLE")?).join("AIWorkRouter/data");let policy=base.join("pi-resources.json");if !policy.is_file(){return Ok(());}
+ let base=crate::storage_layout::app_root()?.join("data");let policy=base.join("pi-resources.json");if !policy.is_file(){return Ok(());}
  let home=PathBuf::from(std::env::var_os("USERPROFILE").ok_or("PI_OWNER_UNAVAILABLE")?);let extroot=fs::canonicalize(home.join(".pi/agent/extensions")).map_err(|_|"PI_INTEGRATION_SOURCE_UNAVAILABLE")?;
  let approved:Policy=serde_json::from_slice(&fs::read(&policy).map_err(|_|"PI_INTEGRATION_POLICY_INVALID")?).map_err(|_|"PI_INTEGRATION_POLICY_INVALID")?;if approved.version!=1||approved.extensions.len()>16||approved.mcp_servers.len()>16{return Err("PI_INTEGRATION_POLICY_INVALID".into());}
  resources.integration_sources.push(pin(&policy)?);

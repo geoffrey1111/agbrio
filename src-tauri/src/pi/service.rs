@@ -99,7 +99,6 @@ impl PiService {
         }
         let access=store.pi_task_access(&task.id)?.unwrap_or(router_core::store::pi_policy::PiTaskAccess{roots:vec![task.directory.clone()],writable:scope.writable,terminal:false,administrator:false,inherit_context:false});
         if access.terminal&&store.pi_workspace_policy(&scope.id)?.is_none(){return Err("PI_TERMINAL_WORKSPACE_POLICY_REQUIRED".into());}
-        if access.administrator&&!super::elevation::identity(None)?.administrator{super::cohort::require_ready()?;}
         let directory=PathBuf::from(permissions::authorize_root(&task.directory)?);
         if !access.roots.iter().any(|root|permissions::canonical_directory(root).is_ok_and(|r|directory.starts_with(r))){return Err("PI_DIRECTORY_OUT_OF_SCOPE".into());}
         let coordinated=store.pi_workspace_policy(&scope.id)?.is_some();
@@ -159,6 +158,7 @@ impl PiService {
         store.pi_bind_task_access(&task.id,task.scope_generation,&access)?;
         if store.pi_workspace_policy(&scope.id)?.is_some()&&!access.administrator&&super::elevation::identity(None)?.administrator{return Err("PI_STANDARD_MODE_REQUIRES_STANDARD_AGBRIO".into());}
         let resources=super::resources::prepare(&task,&access,&owned)?;
+        let launch=router_core::store::pi_policy::PiTaskAccess{administrator:super::cohort::run_as_administrator(access.administrator),..access.clone()};
         let session = match Session::open_scoped(
             &super::installation()?,
             &directory,
@@ -168,7 +168,7 @@ impl PiService {
             requested.as_ref(),
             resume,
             Some(&mut checkpoint),
-            Some((&access,&resources)),
+            Some((&launch,&resources)),
         ) {
             Ok(v) => v,
             Err(error) => {
@@ -231,7 +231,6 @@ impl PiService {
         let file=original.native_session_file.as_ref().ok_or("PI_ORIGINAL_SESSION_NOT_DURABLE")?;
         let native=original.native_session_id.as_deref().ok_or("PI_SESSION_ID_UNCONFIRMED")?;
         super::session::verify_session_header(Path::new(file),native,Path::new(&original.directory))?;
-        if access.administrator{super::cohort::require_ready()?;}
         store.pi_reconfigure_task_access(key,expected,scope,generation,access)?;
         self.start_locked(store,key,true)
     }

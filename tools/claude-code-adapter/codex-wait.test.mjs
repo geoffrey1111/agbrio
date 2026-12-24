@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {handleCodexWait,tickCodexWaits,registerCodexWait,waitNotice,appendCodexWait} from '../claude-code-plugin/hooks/codex-wait.mjs';
+import {handleCodexWait,tickCodexWaits,registerCodexWait,waitNotice,appendCodexWait} from '../starling-plugin/hooks/codex-wait.mjs';
 const sid='10000000-0000-4000-8000-000000000001',tid='20000000-0000-4000-8000-000000000001',turn='30000000-0000-4000-8000-000000000001';
 const input={action:'wait',followTask:false,threadId:tid,generation:1,turnId:turn};
 function fixture(){
@@ -40,7 +40,7 @@ test('foreign session, stopped session, invalid target and excessive TTL fail cl
 });
 test('only independently stored exact plugin notification is delivery proof',async()=>{
  const f=fixture();await f.wait();f.status('RESULT_READY');await f.tick();const text=waitNotice(input,'RESULT_READY');
- const e={door:'prompt',origin:{kind:'plugin',name:'agbrio-bridge'}};
+ const e={door:'prompt',origin:{kind:'plugin',name:'starling-agents'}};
  const result={uuid:sid,message:{type:'user',content:text}};
  for(const extra of [{agentId:'child'},{origin:{kind:'user'}}])await f.hooks['session.append'](f.$,{...e,...extra},async()=>result);
  assert.equal((await f.wait()).wait.status,'UNKNOWN');
@@ -79,7 +79,17 @@ test('explicit expired exact turn renewal revalidates without unlocking uncertai
 
 test('legacy UNKNOWN with an independent native receipt settles without a second submission',async()=>{const f=fixture();await f.wait();f.status('RESULT_READY');await f.tick();assert.equal(f.submits(),1);const fetch=f.$.http.fetch;f.$.http.fetch=async(u,o)=>JSON.parse(o.body).action==='RECONCILE_LEGACY'?{ok:true,text:JSON.stringify({receipts:[{...input,messageId:sid}]})}:fetch(u,o);f.time(140000);await f.tick();assert.equal((await handleCodexWait(f.$,f.state,{action:'status'})).waits[0].status,'DELIVERED');assert.equal(f.submits(),1);});
 
-test('native stored user envelope also acknowledges only the exact plugin notice',async()=>{const f=fixture();await f.wait();f.status('RESULT_READY');await f.tick();const r={type:'user',uuid:sid,message:{role:'user',content:waitNotice(input,'RESULT_READY')}};await appendCodexWait(f.$,f.state,{door:'delivery',origin:{kind:'plugin',name:'agbrio-bridge'}},r);assert.equal((await handleCodexWait(f.$,f.state,{action:'status'})).waits[0].status,'DELIVERED');assert.equal(f.submits(),1);});
+test('native stored user envelope also acknowledges only the exact plugin notice',async()=>{const f=fixture();await f.wait();f.status('RESULT_READY');await f.tick();const r={type:'user',uuid:sid,message:{role:'user',content:waitNotice(input,'RESULT_READY')}};await appendCodexWait(f.$,f.state,{door:'delivery',origin:{kind:'plugin',name:'starling-agents'}},r);assert.equal((await handleCodexWait(f.$,f.state,{action:'status'})).waits[0].status,'DELIVERED');assert.equal(f.submits(),1);});
 
 test('status reads durable Host subscriptions even when local plugin storage is empty',async()=>{const f=fixture();f.$.http.fetch=async()=>({ok:true,text:JSON.stringify({subscriptions:[{id:'durable',mode:'TASK',status:'ACTIVE',threadId:tid,generation:1}]})});const v=await handleCodexWait(f.$,f.state,{action:'status'});assert.equal(v.persistentSubscriptions[0].id,'durable');assert.equal(v.capacity.waiting,1);assert.equal(v.capacity.persistentActive,1);assert.equal(v.capacity.legacyWaiting,0);assert.equal(f.submits(),0);});
 test('registration failures preserve safe Host reason and HTTP status without raw secrets',async()=>{const f=fixture();f.$.http.fetch=async()=>({ok:false,status:400,text:JSON.stringify({error:'CLAUDE_ROOT_CHANGED',token:'PRIVATE_DO_NOT_FORWARD'})});const result=JSON.parse((await f.hooks['tool.call'](f.$,{action:'wait',threadId:tid,generation:1,followTask:true})).result);assert.equal(result.error,'CLAUDE_ROOT_CHANGED');assert.equal(result.httpStatus,400);assert.ok(!JSON.stringify(result).includes('PRIVATE_DO_NOT_FORWARD'));});
+
+test('expired Claude authorization asks to reconnect without changing executor assignment',async()=>{
+ const f=fixture();
+ f.$.http.fetch=async()=>({ok:false,status:401,text:JSON.stringify({error:'CLAUDE_CONNECTION_UNAUTHORIZED'})});
+ const result=JSON.parse((await f.hooks['tool.call'](f.$,input)).result);
+ assert.equal(result.error,'CLAUDE_CONNECTION_UNAUTHORIZED');
+ assert.match(result.instruction,/reconnect the Claude Code plugin/);
+ assert.match(result.instruction,/Adding the executor again cannot restore/);
+ assert.equal(f.submits(),0);
+});

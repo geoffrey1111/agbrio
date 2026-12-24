@@ -16,7 +16,7 @@ pub(crate) fn relay_if_needed()->bool{
  // No service, task or startup registration is added.
  let marker="--agbrio-independent-child".to_string();
  let command_line=args.iter().chain(std::iter::once(&marker)).map(|a|quote(a)).collect::<Vec<_>>().join(" ");
- let mut env=std::collections::BTreeMap::new();for name in ["LOCALAPPDATA","WEBVIEW2_USER_DATA_FOLDER","AI_WORK_ROUTER_MOBILE_PORT"]{if let Ok(value)=std::env::var(name){env.insert(name,value);}}
+ let mut env=std::collections::BTreeMap::new();for name in ["LOCALAPPDATA","WEBVIEW2_USER_DATA_FOLDER","AI_WORK_ROUTER_MOBILE_PORT","AGBRIO_STORAGE_ROOT","TEMP","TMP"]{if let Ok(value)=std::env::var(name){env.insert(name,value);}}
  let payload=serde_json::json!({"exe":exe,"args":command_line,"env":env});
  let encoded=encode(&payload.to_string());
  let child_script=format!("$ErrorActionPreference='Stop';$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}'))|ConvertFrom-Json;foreach($e in $p.env.PSObject.Properties){{[Environment]::SetEnvironmentVariable($e.Name,[string]$e.Value,'Process')}};Start-Process -FilePath $p.exe -ArgumentList $p.args -WorkingDirectory (Split-Path -Parent $p.exe) -WindowStyle Hidden");

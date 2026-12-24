@@ -52,9 +52,8 @@ redemption-codes/
 demo/
 src/demo/
 
-src-tauri/resources/browser-executor-lite/
+src-tauri/resources/node-runtime/
 
-# Generated native macOS sidecars (not source assets).
-src-tauri/binaries/browser-executor-node-aarch64-apple-darwin
-src-tauri/binaries/browser-executor-node-x86_64-apple-darwin
-src-tauri/resources/macos-platform/
+# Single-repository build/release outputs (owner 2026-12-23)
+/.build-tmp/
+/release/

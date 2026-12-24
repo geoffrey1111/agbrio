@@ -2,7 +2,7 @@
 .v4-chat-message-row[data-role=user],.v4-chat-submission{justify-content:flex-end}
 .v4-chat-message-row>.v4-chat-message{min-width:0;margin:0}
 .v4-chat-message-row[data-role=assistant]>.v4-chat-message{width:100%}
-.v4-delivery-indicator,.v4-delivery-trigger,.v4-watch-chat.v6-chat .v4-delivery-trigger{display:inline-flex;flex:0 0 32px;align-items:center;justify-content:center;width:32px;min-width:32px;height:44px;min-height:44px;padding:0;background:transparent;border:0;border-radius:8px;color:var(--r2-muted,var(--awr-text-secondary,#68615a))}
+.v4-delivery-indicator,.v4-delivery-trigger,.v4-watch-chat.v6-chat .v4-delivery-trigger{display:inline-flex;flex:0 0 32px;align-items:center;justify-content:center;width:32px;min-width:32px;height:44px;min-height:44px;padding:0;background:transparent;border:0;border-radius:8px;color:var(--r2-muted,var(--awr-text-secondary,#65625f))}
 .v4-delivery-trigger{cursor:pointer}
 .v4-delivery-trigger:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .v4-delivery-spinner{animation:v4-delivery-spin 1s linear infinite}

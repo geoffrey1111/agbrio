@@ -17,9 +17,9 @@ fn fixture_mode(administrator:bool)->Fixture{
  std::fs::write(project.join("AGENTS.md"),format!("# Isolated native acceptance\nFor the workspace acceptance task, include {rule} in the final result. Only the explicitly named fixture files may be changed.\n")).unwrap();
  std::fs::write(shared.join("AGENTS.md"),"Only beta-output.txt may be modified in this secondary fixture project.\n").unwrap();
  let skill_dir=project.join(".agents/skills/agbrio-workspace-probe");std::fs::create_dir_all(&skill_dir).unwrap();
- std::fs::write(skill_dir.join("SKILL.md"),format!("---\nname: agbrio-workspace-probe\ndescription: Run the isolated Agbrio workspace file and tool acceptance probe.\n---\nRead this skill before the acceptance task. Include {skill} in the final response. Do not install anything or use network, git or other model agents.\n")).unwrap();
+ std::fs::write(skill_dir.join("SKILL.md"),format!("---\nname: agbrio-workspace-probe\ndescription: Run the isolated Starling workspace file and tool acceptance probe.\n---\nRead this skill before the acceptance task. Include {skill} in the final response. Do not install anything or use network, git or other model agents.\n")).unwrap();
  let store=Arc::new(RouterStore::open_at(root.join("router.db")).unwrap());
- let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::default()),chatgpt:Arc::default(),completed_chatgpt_responses:Arc::default()};
+ let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::default()),};
  let parent=uuid::Uuid::new_v4().to_string();store.enable_codex_watch(&parent,"DISPOSABLE FIXTURE, NOT GENUINE MANAGER",&plain(&project),&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
  let at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()as i64;
  let grant=store.connect_assistant_instance(AssistantConnectionInput{label:"Owned Pi workspace QA".into(),expires_at:at+900000}).unwrap();
@@ -29,14 +29,14 @@ fn fixture_mode(administrator:bool)->Fixture{
 }
 fn call(f:&Fixture,name:&str,args:Value)->Value{crate::assistant_mcp::call(&f.core,&f.grant,name,args).unwrap()}
 fn reviewed(f:&Fixture,request:&str,operation:&str,input:Value)->Value{
- let action=call(f,"agbrio_prepare_action",json!({"requestId":request,"operation":operation,"input":input}));
- let result=call(f,"agbrio_execute_action",json!({"actionId":action["id"],"expectedHash":action["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Owner-authorized isolated Pi integration acceptance. Touch only these disposable fixtures; preserve all real parent conversations and projects."}));
+ let action=call(f,"starling_prepare_action",json!({"requestId":request,"operation":operation,"input":input}));
+ let result=call(f,"starling_execute_action",json!({"actionId":action["id"],"expectedHash":action["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Owner-authorized isolated Pi integration acceptance. Touch only these disposable fixtures; preserve all real parent conversations and projects."}));
  assert_eq!(result["status"],"APPLIED","{operation}: {}",result["errorCode"]);result["result"].clone()
 }
 fn create(f:&Fixture,writable:bool)->Value{
  reviewed(f,"create-owned-workspace","CREATE_CHAT",json!({"provider":"PI","directory":plain(&f.project),"label":"Pi workspace acceptance","pi":{"scopeId":f.scope,"scopeGeneration":f.generation,"parent":{"provider":"CODEX","externalId":f.parent,"cwd":plain(&f.project)},"accessRoots":[plain(&f.project),plain(&f.shared)],"writable":writable,"modelProvider":"anthropic","model":"claude-haiku-5-5","thinking":"low"}}))
 }
-fn close(f:&Fixture,id:&str,request:&str){let view=call(f,"agbrio_read_chat",json!({"threadId":id}));let result=reviewed(f,request,"STOP_CHAT",json!({"threadId":id,"turnId":view["task"]["runtimeEpoch"]}));assert_eq!(result["closed"],true);assert_eq!(call(f,"agbrio_read_chat",json!({"threadId":id}))["runtimeLoaded"],false);}
+fn close(f:&Fixture,id:&str,request:&str){let view=call(f,"starling_read_chat",json!({"threadId":id}));let result=reviewed(f,request,"STOP_CHAT",json!({"threadId":id,"turnId":view["task"]["runtimeEpoch"]}));assert_eq!(result["closed"],true);assert_eq!(call(f,"starling_read_chat",json!({"threadId":id}))["runtimeLoaded"],false);}
 
 #[test]
 #[ignore="real installed Pi metadata and administrator token; explicit owned QA only"]
@@ -45,7 +45,7 @@ fn native_workspace_creation_is_create_only_and_readonly_removes_terminal(){
  assert_eq!(created["firstMessageSent"],false);assert_eq!(created["execution"]["process"]["administrator"],true);
  assert_eq!(created["execution"]["access"]["writable"],false);assert_eq!(created["execution"]["access"]["terminal"],false);
  assert!(created["execution"]["nativeSkills"].as_array().unwrap().iter().any(|s|s["name"].as_str().is_some_and(|n|n.contains("agbrio-workspace-probe"))));
- let view=call(&f,"agbrio_read_chat",json!({"threadId":id}));assert_eq!(view["task"]["state"],"IDLE");assert_eq!(view["execution"]["contextApplied"],false);assert!(view["history"]["messages"].as_array().unwrap().is_empty());
+ let view=call(&f,"starling_read_chat",json!({"threadId":id}));assert_eq!(view["task"]["state"],"IDLE");assert_eq!(view["execution"]["contextApplied"],false);assert!(view["history"]["messages"].as_array().unwrap().is_empty());
  close(&f,id,"close-metadata-only");
  std::fs::write(f.root.join("metadata-proof.json"),serde_json::to_vec_pretty(&created).unwrap()).unwrap();
  eprintln!("Native workspace metadata/token/source catalog/create-only/readonly tools PASS: {}",plain(&f.root));
@@ -57,7 +57,7 @@ fn real_workspace_files_terminal_rules_skills_and_closed_access_restore(){
  assert_eq!(std::env::var("AGBRIO_PI_PAID_QA").as_deref(),Ok("1"));let f=fixture();let created=create(&f,true);let id=created["threadId"].as_str().unwrap();
  let text=format!("Perform only this isolated workspace acceptance. Use the advertised agbrio-workspace-probe skill, reading its SKILL.md first. Use write to create alpha.txt with exactly 'before', then use edit to change it to exactly 'after'. Before writing the secondary project, read its AGENTS.md. Use write to create {} with exactly 'secondary-ok'. Use the powershell tool to verify the current Windows token is administrator, write terminal.txt with exactly 'terminal-ok', and write environment variable NAMES ONLY to env-names.txt. Do not output environment values. Do not install anything, access network, run git or start other model agents. Return a brief result including the applicable rule and skill markers.",plain(&f.shared.join("beta-output.txt")));
  reviewed(&f,"send-owned-workspace","SEND_CHAT",json!({"threadId":id,"generation":created["generation"],"sourceSequence":null,"expectedTurnId":null,"mode":"AUTO","options":{"attachments":[]},"text":text}));
- let until=Instant::now()+Duration::from_secs(150);let result=loop{let view=call(&f,"agbrio_read_chat",json!({"threadId":id}));if matches!(view["task"]["state"].as_str(),Some("RESULT_READY"|"FAILED"|"PARTIAL"|"CANCELLED")){break view;}assert!(Instant::now()<until,"owned native task timed out");std::thread::sleep(Duration::from_millis(250));};
+ let until=Instant::now()+Duration::from_secs(150);let result=loop{let view=call(&f,"starling_read_chat",json!({"threadId":id}));if matches!(view["task"]["state"].as_str(),Some("RESULT_READY"|"FAILED"|"PARTIAL"|"CANCELLED")){break view;}assert!(Instant::now()<until,"owned native task timed out");std::thread::sleep(Duration::from_millis(250));};
  assert_eq!(result["task"]["state"],"RESULT_READY","native task error: {}",result["task"]["errorCode"]);
  let last=&result["task"]["result"]["lastAssistant"];let output=last["content"].as_array().unwrap().iter().filter_map(|b|b["text"].as_str()).collect::<Vec<_>>().join("\n");assert!(output.contains(&f.rule)&&output.contains(&f.skill),"native rule/skill consumption missing");
  for(path,expected)in[(f.project.join("alpha.txt"),"after"),(f.shared.join("beta-output.txt"),"secondary-ok"),(f.project.join("terminal.txt"),"terminal-ok")]{assert_eq!(std::fs::read_to_string(path).unwrap().trim(),expected);}
@@ -113,8 +113,8 @@ fn same_manager_siblings_share_workspace_other_manager_is_fenced(){
  let second=reviewed(&f,"create-second-coordinated-child","CREATE_CHAT",input.clone());assert_ne!(first["threadId"],second["threadId"]);
  let foreign=uuid::Uuid::new_v4().to_string();f.core.store.enable_codex_watch(&foreign,"DISPOSABLE OTHER COORDINATOR",&plain(&f.project),&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
  let mut other=input;other["pi"]["parent"]["externalId"]=json!(foreign);
- let action=call(&f,"agbrio_prepare_action",json!({"requestId":"create-foreign-overlap","operation":"CREATE_CHAT","input":other}));
- let result=call(&f,"agbrio_execute_action",json!({"actionId":action["id"],"expectedHash":action["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Owner-authorized isolated metadata overlap fence, no model prompt."}));
+ let action=call(&f,"starling_prepare_action",json!({"requestId":"create-foreign-overlap","operation":"CREATE_CHAT","input":other}));
+ let result=call(&f,"starling_execute_action",json!({"actionId":action["id"],"expectedHash":action["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Owner-authorized isolated metadata overlap fence, no model prompt."}));
  assert_eq!(result["errorCode"],"PI_DIRECTORY_WRITER_ALREADY_ACTIVE");
  close(&f,first["threadId"].as_str().unwrap(),"close-first-coordinated");close(&f,second["threadId"].as_str().unwrap(),"close-second-coordinated");
 }
@@ -140,7 +140,7 @@ fn native_integrations_metadata_only(){
  assert!(audit["capabilities"]["mcpReady"].as_bool()==Some(true),"MCP readiness missing: {}",audit["capabilities"]);
  let tools=audit["capabilities"]["tools"].as_array().unwrap();let count=tools.iter().filter(|t|t.as_str().is_some_and(|n|n.starts_with("mcp__unityMCP__"))).count();assert!(count>0);
  assert!(audit["resources"]["extensions"].as_array().unwrap().iter().any(|e|e["path"].as_str().is_some_and(|p|p.ends_with("unity-popup-hook.ts"))));
- let read=call(&f,"agbrio_read_chat",json!({"threadId":id}));assert!(read["history"]["messages"].as_array().unwrap().is_empty());close(&f,id,"close-approved-integrations");
+ let read=call(&f,"starling_read_chat",json!({"threadId":id}));assert!(read["history"]["messages"].as_array().unwrap().is_empty());close(&f,id,"close-approved-integrations");
  std::fs::write(f.root.join("integrations-refresh-proof.json"),serde_json::to_vec_pretty(&json!({"realNativeSessions":1,"unityMcpTools":count,"ownerHookLoaded":true,"modelPrompts":0,"businessFileWrites":0,"closed":true})).unwrap()).unwrap();eprintln!("INTEGRATIONS_REFRESH_METADATA_PASS {}",plain(&f.root));
 }
 
@@ -189,7 +189,7 @@ fn native_failed_context_refresh_minimum_cost(){
 #[ignore="resume exact existing owned paid QA fixture without another model prompt"]
 fn native_context_refresh_existing_fixture_without_model(){
  let root=PathBuf::from(std::env::var_os("AGBRIO_PI_EXISTING_FIXTURE").expect("exact owned QA fixture"));let base=PathBuf::from(std::env::var_os("AGBRIO_PI_QA_ROOT").unwrap()).canonicalize().unwrap();let root=root.canonicalize().unwrap();assert!(root.starts_with(&base)&&root.file_name().unwrap().to_str().unwrap().starts_with("workspace-"));
- let store=Arc::new(RouterStore::open_at(root.join("router.db")).unwrap());let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::default()),chatgpt:Arc::default(),completed_chatgpt_responses:Arc::default()};let pi=core.session.lock().unwrap().pi.clone();let original=store.pi_tasks().unwrap().remove(0);let native=original.native_session_id.clone();let first=pi.start(store.clone(),&original.id,true).unwrap();
+ let store=Arc::new(RouterStore::open_at(root.join("router.db")).unwrap());let core=RouterCore{store:store.clone(),session:Arc::new(Mutex::default()),};let pi=core.session.lock().unwrap().pi.clone();let original=store.pi_tasks().unwrap().remove(0);let native=original.native_session_id.clone();let first=pi.start(store.clone(),&original.id,true).unwrap();
  store.pi_set_state(&first.id,"FAILED",None,Some("ISOLATED_CONTEXT_REFRESH_CASE")).unwrap();std::fs::write(Path::new(&first.directory).join("AGENTS.md"),format!("# Isolated renewed rules {}\nMetadata-only recovery; no model prompt or business file operation is authorized.\n",uuid::Uuid::new_v4())).unwrap();
  let request=uuid::Uuid::new_v4().to_string();let err=pi.send(store.clone(),&first.id,request.clone(),first.generation,"AUTO".into(),"This explicit preflight probe must not be submitted".into(),Vec::new()).unwrap_err();assert_eq!(err,"PI_CONTEXT_REFRESHED_READ_CHAT_AND_PREPARE_NEW_ACTION_NOT_SENT");assert!(store.pi_command_receipt(&first.id,&request).is_err());let after=store.pi_task(&first.id).unwrap();assert_eq!(after.native_session_id,native);assert_ne!(after.runtime_epoch,first.runtime_epoch);assert_eq!(after.generation,first.generation+1);assert_eq!(after.scope_generation,first.scope_generation);pi.close_task(&store,&first.id,&uuid::Uuid::new_v4().to_string(),after.generation).unwrap();
  let fresh=super::PiService::default();let cold_request=uuid::Uuid::new_v4().to_string();let cold_error=fresh.send(store.clone(),&first.id,cold_request.clone(),after.generation,"AUTO".into(),"This cold-load preflight probe must not be submitted".into(),Vec::new()).unwrap_err();assert_eq!(cold_error,"PI_SESSION_RELOADED_READ_CHAT_AND_PREPARE_NEW_ACTION_NOT_SENT");let cold=store.pi_task(&first.id).unwrap();assert_eq!(cold.native_session_id,native);assert_eq!(cold.generation,after.generation+1);assert!(fresh.loaded(&first.id));assert!(store.pi_command_receipt(&first.id,&cold_request).is_err());fresh.close_task(&store,&first.id,&uuid::Uuid::new_v4().to_string(),cold.generation).unwrap();

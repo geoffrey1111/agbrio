@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {registerOwnerRequests} from '../claude-code-plugin/hooks/owner-requests.mjs';
+import {registerOwnerRequests} from '../starling-plugin/hooks/owner-requests.mjs';
 test('classic owner question preserves exact native arguments and answer keys without submitting prompts',async()=>{
  const hooks=new Map(),posts=[],stored=new Map();const on=(name,...rest)=>{hooks.set(name,rest.at(-1));return {catch(){}};};
  const state={identity:{sessionId:'10000000-0000-4000-8000-000000000001',cwd:'D:/fixture'},instanceId:'20000000-0000-4000-8000-000000000001',origin:'http://127.0.0.1:12345',token:'fixture'};

@@ -175,11 +175,9 @@ impl Drop for OwnedJob {
         }
     }
 }
-#[cfg(target_os="macos")]
-pub(super) use super::process_group::OwnedGroup as OwnedJob;
-#[cfg(not(any(windows,target_os="macos")))]
+#[cfg(not(windows))]
 pub(super) struct OwnedJob;
-#[cfg(not(any(windows,target_os="macos")))]
+#[cfg(not(windows))]
 impl OwnedJob {
     pub fn terminate_and_wait(&self,_:std::time::Duration)->Result<(),String>{Err("PI_PLATFORM_UNVERIFIED".into())}
     pub fn attach(_: &std::process::Child) -> Result<Self, String> {

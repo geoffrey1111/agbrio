@@ -1,10 +1,10 @@
 import type {CodexWatch,WatchPending} from './CodexNotifications';
 import type {BridgeActivity} from './bridgeActivity';
 import type {WorkbenchItem} from './models';
-import {failedAttentionKey} from './attentionDismissals';
+import {failedAttentionKey} from './attentionIdentity';
 import {claudeChildFailureKey,childNodeKey,type ClaudeNode} from './childTree';
 import {piDelegations} from './piDelegations';
-import {bridgeTone} from './ConversationHome';
+import {bridgeTone} from './conversationRows';
 import {messagePreview} from './messagePreview';
 import {t,tc} from '../../i18n';
 import {providerOwnerAttention} from './providerAttention';

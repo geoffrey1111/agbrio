@@ -7,21 +7,22 @@ test('native VM submits one owner command and receipts the independently stored 
  on('command.register',()=>({value:undefined}));on('ui.log',()=>({value:undefined}));
  on('session.id',()=>({value:sid}));on('session.cwd',()=>({value:'D:\\fixture'}));on('session.version',()=>({value:{version:'2.1.295'}}));
  on('session.start',()=>({cwd:'D:\\fixture'}));
+ on('turn.start',($,e)=>({turnId:e.turnId}));
  on('session.append',($,e,next)=>next(e));
  on('prompt.submit',async($,e)=>{
-  submitCount++;
-  await driver.session.append({uuid:row,door:'prompt',origin:{kind:'plugin',name:'agbrio-bridge'},message:{type:'user',role:'user',content:[{type:'text',text:e.text}]}});
+  submitCount++;expect(e.wait).toBe(false);
+  await driver.session.append({uuid:row,door:'prompt',origin:{kind:'plugin',name:'starling-agents'},message:{type:'user',role:'user',content:[{type:'text',text:e.text}]}});
   return{text:e.text};
  });
  on('http.fetch',($,e)=>{
   const body=JSON.parse(e.init.body);
   if(e.url.endsWith('/receipts')){receipts.push(body);return{value:{ok:true,status:200,headers:{},text:'{}'}};}
-  const command=body.kind==='HEARTBEAT'&&!offered?{requestId:rid,sessionId:sid,instanceId:body.instanceId,cwd:body.cwd,text,textSha256:hash}:null;
+  const command=body.kind==='HEARTBEAT'&&!offered?{requestId:rid,sessionId:sid,instanceId:body.instanceId,cwd:body.cwd,text,textSha256:hash,mode:'STEER',expectedTurnId:rid}:null;
   if(command)offered=true;
   return{value:{ok:true,status:200,headers:{},text:JSON.stringify({accepted:true,command})}};
  });
- await driver.session.start({surface:'desktop',isInteractive:true,cwd:'D:\\fixture'});await clock.advance(5000);await clock.advance(5000);
- expect(submitCount).toBe(1);expect(receipts.length).toBe(1);expect(receipts[0].status).toBe('SENT');expect(receipts[0].messageId).toBe(row);expect(receipts[0].textSha256).toBe(hash);
+ await driver.session.start({surface:'desktop',isInteractive:true,cwd:'D:\\fixture'});await driver.turn.start({turnId:rid});await clock.advance(5000);await clock.advance(5000);
+ expect(submitCount).toBe(1);expect(receipts.length).toBe(2);expect(receipts[0].status).toBe('SUBMITTED');expect(receipts[1].status).toBe('SENT');expect(receipts[1].messageId).toBe(row);expect(receipts[1].textSha256).toBe(hash);
 });
 test('native VM observes full final bytes without sending or network',async ($,on)=>{
  on('command.register',()=>({value:undefined}));on('ui.log',()=>({value:undefined}));
@@ -49,7 +50,7 @@ test('native initialization failure is observable and never blocks or publishes'
  on('session.version',()=>({deny:'PRIVATE_UNEXPECTED_FAILURE'}));on('session.start',()=>{passed++;return{cwd:'D:\\fixture'};});
  on('http.fetch',()=>{posted++;return{value:{ok:true,status:200,headers:{},text:'{}'}};});
  await $.session.start({surface:'desktop',isInteractive:true,cwd:'D:\\fixture'});
- const result=await $.command.run({command:'agbrio-status',args:''});
+ const result=await $.command.run({command:'starling-status',args:''});
  expect(result.text).toContain('AGBRIO_VERSION_FAILED');expect(result.text).not.toContain('PRIVATE_UNEXPECTED_FAILURE');expect(passed).toBe(1);expect(posted).toBe(0);expect(logs.length).toBe(1);
 });
 

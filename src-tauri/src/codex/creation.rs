@@ -9,7 +9,7 @@ impl Settings {
  pub fn any(&self)->bool{self.model.is_some()||self.effort.is_some()||self.service_tier.is_some()}
  pub fn shape(&self)->Result<(),String>{
   for (field,value) in [("model",&self.model),("effort",&self.effort),("serviceTier",&self.service_tier)]{if value.as_ref().is_some_and(|s|s.is_empty()||s.len()>200||s.trim()!=s||s.chars().any(char::is_control)){return Err(format!("ASSISTANT_CREATE_SETTINGS_INVALID: CREATE_CHAT.{field} must be a nonempty catalog value"));}}
-  if self.model.is_none()&&(self.effort.is_some()||self.service_tier.is_some()){return Err("ASSISTANT_CREATE_SETTINGS_INVALID: CREATE_CHAT.model is required when selecting effort or serviceTier; call agbrio_list_codex_models".into());}Ok(())
+  if self.model.is_none()&&(self.effort.is_some()||self.service_tier.is_some()){return Err("ASSISTANT_CREATE_SETTINGS_INVALID: CREATE_CHAT.model is required when selecting effort or serviceTier; call starling_list_codex_models".into());}Ok(())
  }
 }
 pub(crate) fn models(adapter:&mut CodexAdapter)->Result<Value,String>{
@@ -26,7 +26,7 @@ pub(crate) fn models(adapter:&mut CodexAdapter)->Result<Value,String>{
 }
 pub(crate) fn validate(adapter:&mut CodexAdapter,settings:&Settings)->Result<(),String>{
  settings.shape()?;if !settings.any(){return Ok(());}
- let catalog=models(adapter)?;let model=catalog["models"].as_array().unwrap().iter().find(|m|settings.model.as_deref()==m["model"].as_str()).ok_or("ASSISTANT_CREATE_MODEL_UNAVAILABLE: call agbrio_list_codex_models")?;
+ let catalog=models(adapter)?;let model=catalog["models"].as_array().unwrap().iter().find(|m|settings.model.as_deref()==m["model"].as_str()).ok_or("ASSISTANT_CREATE_MODEL_UNAVAILABLE: call starling_list_codex_models")?;
  if let Some(effort)=&settings.effort {if !model["supportedReasoningEfforts"].as_array().is_some_and(|rows|rows.iter().any(|e|e["reasoningEffort"].as_str()==Some(effort))){return Err("ASSISTANT_CREATE_EFFORT_UNAVAILABLE: use this model's supportedReasoningEfforts".into());}}
  if let Some(tier)=&settings.service_tier {if tier!="default"&&!model["serviceTiers"].as_array().is_some_and(|rows|rows.iter().any(|t|t["id"].as_str()==Some(tier))){return Err("ASSISTANT_CREATE_SPEED_UNAVAILABLE: use default or this model's serviceTiers[].id".into());}}Ok(())
 }

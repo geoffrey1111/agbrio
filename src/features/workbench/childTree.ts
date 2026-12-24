@@ -1,6 +1,6 @@
 import type {CodexWatch} from './CodexNotifications';
 import type {ClaudeTaskTree} from './watchChatApi';
-import {failedAttentionKey} from './attentionDismissals';
+import {failedAttentionKey} from './attentionIdentity';
 import {t} from '../../i18n';
 import {providerOwnerAttention} from './providerAttention';
 

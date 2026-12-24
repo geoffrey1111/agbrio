@@ -12,11 +12,11 @@ describe('Claude setup recovery',()=>{
  });
  for(const lang of ['zh-CN','zh-TW','en'] as const)it(`keeps reload, same-session verification and exact opt-in notices distinct (${lang})`,()=>{
   const text=claudeCompletionInstructions(lang);
-  for(const token of ['agbrio_read_app','codex_wait','WAITING','threadId/generation/turnId','/reload-plugins'])expect(text).toContain(token);
+  for(const token of ['starling_read_app','codex_wait','WAITING','threadId/generation/turnId','/reload-plugins'])expect(text).toContain(token);
   expect(text).not.toContain('prompt.submit');
  });
  it('ships a local-only manual installer with modern and legacy roots and no credential configuration',()=>{
-  for(const root of ['Claude-Data/claude_pzs8sxrjxfjjc','LocalCache/Roaming/Claude','marketplace','agbrio-bridge@agbrio-observation'])expect(claudeManualInstallPowerShell).toContain(root);
+  for(const root of ['Claude-Data/claude_pzs8sxrjxfjjc','LocalCache/Roaming/Claude','marketplace','starling-agents@starling'])expect(claudeManualInstallPowerShell).toContain(root);
   expect(claudeManualInstallPowerShell).not.toMatch(/Invoke-WebRequest|Invoke-RestMethod|ExecutionPolicy|--values-stdin|Stop-Process|Set-ExecutionPolicy/);
  });
 });

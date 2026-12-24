@@ -1,0 +1,15 @@
+/* Every scrollbar in Starling is drawn here and nowhere else. Setting scrollbar-width or
+   scrollbar-color on an element brings back the Windows bar with arrow boxes, so do not. */
+:root{--scroll-thumb:30 28 26}
+@media(hover:hover) and (pointer:fine){
+ ::-webkit-scrollbar{width:10px;height:10px;background:transparent}
+ ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+ ::-webkit-scrollbar-button{display:none;width:0;height:0}
+ /* a 4px pill inside a 10px lane: quiet at rest, clearer once the pointer is in the area, easy to grab */
+ ::-webkit-scrollbar-thumb{min-width:44px;min-height:44px;border:3px solid transparent;border-radius:999px;background:rgb(var(--scroll-thumb)/.1) padding-box}
+ :hover::-webkit-scrollbar-thumb{background-color:rgb(var(--scroll-thumb)/.24)}
+ ::-webkit-scrollbar-thumb:hover{border-width:2px;background-color:rgb(var(--scroll-thumb)/.42)}
+ ::-webkit-scrollbar-thumb:active{border-width:2px;background-color:rgb(var(--scroll-thumb)/.58)}
+ .r2-image-viewer{--scroll-thumb:255 255 255}
+}
+@media(forced-colors:active){::-webkit-scrollbar-thumb{background:ButtonText padding-box}}

@@ -13,10 +13,47 @@ fn fixture(status:&str,mode:&str)->(tempfile::TempDir,RouterCore,String){
  let script=r#"const fs=require('node:fs'),rl=require('node:readline').createInterface({input:process.stdin});const root=process.argv[1],mode=process.argv[3];let goal={threadId:'goal-target-fixture',objective:'Keep the same approved objective',status:process.argv[2],tokenBudget:null,tokensUsed:43,timeUsedSeconds:21,createdAt:1,updatedAt:2};rl.on('line',line=>{const r=JSON.parse(line);if(r.id===undefined)return;fs.appendFileSync(root+'/rpc.jsonl',JSON.stringify(r)+'\n');let v={};if(r.method==='thread/read'||r.method==='thread/resume')v={thread:{id:r.params.threadId,cwd:root,status:{type:mode==='BUSY'?'active':'idle'}}};else if(r.method==='thread/goal/get'){if(mode==='MODEL_FAILURE'||mode==='SAFETY_FAILURE')process.stdout.write(JSON.stringify({method:'turn/completed',params:{threadId:r.params.threadId,turn:{id:'failed-model-turn',status:'failed',error:{codexErrorInfo:'serverOverloaded'}}}})+'\n');v={goal};}else if(r.method==='thread/goal/set'){if(JSON.stringify(Object.keys(r.params).sort())!==JSON.stringify(['origin','status','threadId'])||r.params.origin!=='user'||r.params.threadId!=='goal-target-fixture')throw Error('Goal identity or status-only contract violated');goal={...goal,status:r.params.status,updatedAt:goal.updatedAt+1};v={goal:mode==='WRONG_GOAL'?{...goal,objective:'wrong objective'}:goal};}else if(r.method==='turn/start')v={turn:{id:'fixture-supplement-turn'}};else if(r.method==='thread/turns/list')v={data:[],nextCursor:null};else if(r.method!=='initialize'){process.stdout.write(JSON.stringify({id:r.id,error:{code:-32600,message:'unexpected fixture method'}})+'\n');return;}process.stdout.write(JSON.stringify({id:r.id,result:v})+'\n');});"#;
  let mut command=std::process::Command::new("node");command.args(["-e",script]).arg(d.path()).arg(status).arg(mode);
  let mut adapter=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();adapter.initialize().unwrap();
- let core=RouterCore{store,session:Arc::new(Mutex::new(Session{adapter:Some(adapter),..Default::default()})),chatgpt:Arc::default(),completed_chatgpt_responses:Arc::default()};(d,core,w.id)
+ let core=RouterCore{store,session:Arc::new(Mutex::new(Session{adapter:Some(adapter),..Default::default()})),};(d,core,w.id)
 }
 fn input(core:&RouterCore)->GoalInput{let goal=read_codex_goal_from_session(&mut core.session.lock().unwrap(),"goal-target-fixture").unwrap().unwrap();GoalInput{target:target(core,"goal-target-fixture").unwrap(),expected_goal_fingerprint:goal.fingerprint}}
 fn sets(d:&tempfile::TempDir)->Vec<Value>{fs::read_to_string(d.path().join("rpc.jsonl")).unwrap().lines().map(|s|serde_json::from_str::<Value>(s).unwrap()).filter(|r|r["method"]=="thread/goal/set").collect()}
+#[test]fn owner_cli_reads_only_metadata_and_resumes_the_exact_goal_once(){
+ let(d,c,_)=fixture("paused","IDLE");
+ let read=crate::conversation_control::command(&c,"read",json!({"action":"READ_GOAL","threadId":"goal-target-fixture"})).unwrap();
+ assert_eq!(read["goal"]["status"],"paused");assert_eq!(read["nativeWritePerformed"],false);
+ let calls=fs::read_to_string(d.path().join("rpc.jsonl")).unwrap();assert!(!calls.contains("thread/resume")&&!calls.contains("thread/turns/list")&&!calls.contains("thread/items/list"));
+ let id=uuid::Uuid::new_v4().to_string();let request=json!({"action":"RESUME_GOAL","threadId":"goal-target-fixture","input":{"target":read["goalControls"]["target"],"expectedGoalFingerprint":read["goal"]["fingerprint"]}});
+ let result=crate::conversation_control::command(&c,&id,request.clone()).unwrap();assert_eq!(result["receipt"]["status"],"APPLIED");
+ assert_eq!(crate::conversation_control::command(&c,&id,request).unwrap(),result);
+ let receipt=crate::conversation_control::command(&c,"lookup",json!({"action":"GOAL_RECEIPT","threadId":"goal-target-fixture","goalRequestId":id})).unwrap();assert_eq!(receipt,result);assert_eq!(sets(&d).len(),1);
+}
+#[test]fn owner_cli_busy_complete_stale_and_other_provider_never_start_a_turn(){
+ for(status,mode)in [("active","BUSY"),("complete","IDLE")]{
+  let(d,c,_)=fixture(status,mode);let request=json!({"action":"RESUME_GOAL","threadId":"goal-target-fixture","input":input(&c)});
+  let result=crate::conversation_control::command(&c,&uuid::Uuid::new_v4().to_string(),request);
+  if mode=="BUSY"{assert_eq!(result.unwrap()["state"],"ALREADY_RUNNING")}else{assert!(result.is_err())}
+  assert!(sets(&d).is_empty());assert!(!fs::read_to_string(d.path().join("rpc.jsonl")).unwrap().contains("turn/start"));
+ }
+ let(d,c,_)=fixture("paused","IDLE");let mut stale=input(&c);stale.expected_goal_fingerprint="stale".into();
+ assert!(crate::conversation_control::command(&c,&uuid::Uuid::new_v4().to_string(),json!({"action":"RESUME_GOAL","threadId":"goal-target-fixture","input":stale})).is_err());
+ assert!(read_owner(&c,"claude_code:other").is_err());assert!(sets(&d).is_empty());
+}
+#[test]fn owner_cli_continues_an_idle_active_goal_once_using_the_existing_send_receipt(){
+ let(d,c,_)=fixture("active","IDLE");let id=uuid::Uuid::new_v4().to_string();
+ let request=json!({"action":"RESUME_GOAL","threadId":"goal-target-fixture","input":input(&c)});
+ let result=crate::conversation_control::command(&c,&id,request).unwrap();assert_eq!(result["kind"],"CONTINUE_ACTIVE_GOAL");assert_eq!(result["receipt"]["status"],"SENT");
+ let saved=crate::conversation_control::command(&c,"lookup",json!({"action":"GOAL_RECEIPT","threadId":"goal-target-fixture","goalRequestId":id})).unwrap();assert_eq!(saved,result);
+ let calls=fs::read_to_string(d.path().join("rpc.jsonl")).unwrap();assert_eq!(calls.lines().filter(|s|s.contains("turn/start")).count(),1);assert!(sets(&d).is_empty());
+}
+#[test]fn an_uncertain_goal_resume_blocks_a_new_active_goal_continue_request(){
+ let(d,c,_)=fixture("active","IDLE");let old=uuid::Uuid::new_v4().to_string();
+ c.store.prepare_goal_control("goal-target-fixture",&old,&"a".repeat(64)).unwrap();c.store.claim_goal_control("goal-target-fixture",&old).unwrap();
+ c.store.finish_goal_control("goal-target-fixture",&old,"UNKNOWN",None,Some("GOAL_CHANGE_NOT_CONFIRMED")).unwrap();
+ let next=json!({"action":"RESUME_GOAL","threadId":"goal-target-fixture","input":input(&c)});
+ let result=crate::conversation_control::command(&c,&uuid::Uuid::new_v4().to_string(),next);
+ assert!(result.is_err(),"an earlier UNKNOWN must also fence the ordinary Continue path");
+ let calls=fs::read_to_string(d.path().join("rpc.jsonl")).unwrap();assert!(!calls.contains("turn/start"));assert!(sets(&d).is_empty());
+}
 #[test]fn resumes_same_stopped_goal_once_and_never_recreates_or_sends_chat(){
  for status in ["paused","blocked"]{
   let(d,c,_)=fixture(status,"IDLE");let input=input(&c);let id=uuid::Uuid::new_v4().to_string();let r=apply(&c,&id,input.clone(),"RESUME_GOAL",false).unwrap();
@@ -42,10 +79,10 @@ fn sets(d:&tempfile::TempDir)->Vec<Value>{fs::read_to_string(d.path().join("rpc.
  let(d,c,_)=fixture("usageLimited","IDLE");assert!(apply(&c,&uuid::Uuid::new_v4().to_string(),input(&c),"RESUME_GOAL",false).is_err());assert!(sets(&d).is_empty());
  let(d,c,_)=fixture("usageLimited","IDLE");let g=c.store.connect_assistant_instance(router_core::store::assistant::AssistantConnectionInput{label:"fixture".into(),expires_at:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64+600000}).unwrap();let i=input(&c);
  let call=|name:&str,args|crate::assistant_mcp::call(&c,&g.id,name,args).unwrap();
- let a=call("agbrio_prepare_action",json!({"requestId":"owner-reviewed","operation":"RESUME_GOAL","input":i}));let id=a["id"].as_str().unwrap();let hash=a["payloadHash"].as_str().unwrap();
- call("agbrio_ask_action_decision",json!({"actionId":id,"expectedHash":hash,"question":"Continue same Goal after native usage limit clears?"}));
- call("agbrio_answer_action",json!({"actionId":id,"expectedHash":hash,"answer":"Continue the original Goal without changing its budget","answerReference":"actual fixture owner message"}));
- let r=call("agbrio_execute_action",json!({"actionId":id,"expectedHash":hash,"ruleId":null,"useOwnerAnswer":true,"assessment":"Actual fixture owner approved this exact Goal continuation."}));assert_eq!(r["status"],"APPLIED");assert_eq!(r["result"]["status"],"APPLIED");assert_eq!(sets(&d).len(),1);
+ let a=call("starling_prepare_action",json!({"requestId":"owner-reviewed","operation":"RESUME_GOAL","input":i}));let id=a["id"].as_str().unwrap();let hash=a["payloadHash"].as_str().unwrap();
+ call("starling_ask_action_decision",json!({"actionId":id,"expectedHash":hash,"question":"Continue same Goal after native usage limit clears?"}));
+ call("starling_answer_action",json!({"actionId":id,"expectedHash":hash,"answer":"Continue the original Goal without changing its budget","answerReference":"actual fixture owner message"}));
+ let r=call("starling_execute_action",json!({"actionId":id,"expectedHash":hash,"ruleId":null,"useOwnerAnswer":true,"assessment":"Actual fixture owner approved this exact Goal continuation."}));assert_eq!(r["status"],"APPLIED");assert_eq!(r["result"]["status"],"APPLIED");assert_eq!(sets(&d).len(),1);
 }
 
 #[test]fn fingerprint_pins_the_same_goal_contract_without_rejecting_native_accounting_progress(){
@@ -67,13 +104,13 @@ fn sets(d:&tempfile::TempDir)->Vec<Value>{fs::read_to_string(d.path().join("rpc.
 fn real_shared_native_goal_control_once(){
  assert_eq!(std::env::var("AGBRIO_REAL_GOAL_CONTROL_GATE").as_deref(),Ok("1"));
  let root=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("runtime/mcp-events-20261010/goal-native-reference").join(format!("native-goal-{}",uuid::Uuid::new_v4()));fs::create_dir_all(&root).unwrap();
- let command=crate::shared_codex::transport_command().unwrap().expect("Existing shared transport required; never launch/restart a backend");
+ let command=crate::codex_light::live_gate_transport_command();
  let mut a=crate::codex::adapter::CodexAdapter::start_shared_validation(command,Arc::new(|_|{})).unwrap();a.initialize().unwrap();
  let response=a.request("thread/start",json!({"cwd":root.to_string_lossy(),"model":"gpt-6-luna","config":{"model_reasoning_effort":"low"},"approvalPolicy":"never","sandbox":"read-only"})).unwrap();let id=response["thread"]["id"].as_str().unwrap().to_string();let cwd=response["thread"]["cwd"].as_str().unwrap().to_string();
- let objective="Isolated Agbrio native Goal control validation. Do not use tools, files, network or other chats. Reply only AGBRIO_GOAL_CONTROL_NATIVE_ACK. The validation controller will pause this Goal; do not expand the task.";
+ let objective="Isolated Starling native Goal control validation. Do not use tools, files, network or other chats. Reply only AGBRIO_GOAL_CONTROL_NATIVE_ACK. The validation controller will pause this Goal; do not expand the task.";
  let initial=a.request("thread/goal/set",json!({"threadId":id,"objective":objective,"status":"paused","origin":"user"})).unwrap();let g=crate::host_application::codex_goal_from_response(&id,&initial).unwrap().unwrap();assert_eq!(g.status,"paused");assert!(g.token_budget.is_none());
  let store=Arc::new(crate::RouterStore::open_at(root.join("router.db")).unwrap());store.enable_codex_watch(&id,"isolated native Goal gate",&cwd,&router_core::store::codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()}).unwrap();
- let c=RouterCore{store,session:Arc::new(Mutex::new(Session{adapter:Some(a),..Default::default()})),chatgpt:Arc::default(),completed_chatgpt_responses:Arc::default()};
+ let c=RouterCore{store,session:Arc::new(Mutex::new(Session{adapter:Some(a),..Default::default()})),};
  let before=read_codex_goal_from_session(&mut c.session.lock().unwrap(),&id).unwrap().unwrap();let i=GoalInput{target:target(&c,&id).unwrap(),expected_goal_fingerprint:before.fingerprint.clone()};let request=uuid::Uuid::new_v4().to_string();
  let result=apply(&c,&request,i.clone(),"RESUME_GOAL",true);
  let mut proof=json!({"realNative":true,"minimumCostModel":"gpt-6-luna","reasoning":"low","existingUserGoalsTouched":false,"sharedBackendRestarted":false,"sourceTestRetriggered":false,"newChatSendUsedForResume":false,"nativeGoalCreationForIsolatedValidationOnly":true});

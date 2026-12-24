@@ -29,8 +29,8 @@ import { Columns2, History, RefreshCw, Settings2, SquarePen, SlidersHorizontal, 
 
 export type BridgeRole = "DECISION" | "EXECUTION";
 export type RelayTextBlock = { id: string; kind: "INSTRUCTION" | "CODE" | "PROSE"; recommended: boolean; text: string };
-export type RoleInput = { provider: "CODEX" | "CHATGPT" | "CLAUDE_CODE"; externalId: string; label: string; cwd?: string | null };
-type Endpoint = { id: string; provider: RoleInput["provider"]; externalId: string; label: string };
+export type RoleInput = { provider: "CODEX" | "CLAUDE_CODE"; externalId: string; label: string; cwd?: string | null };
+type Endpoint = { id: string; provider: RoleInput["provider"] | "CHATGPT"; externalId: string; label: string };
 type Side = { role: BridgeRole; endpoint: Endpoint; cwd?: string | null };
 export type RoleBindings = { workstreamId: string; bindingRevision: number; decision?: Side | null; execution?: Side | null; explicitRoles: boolean };
 type Reply = { id: string; endpointId: string; text: string; assistantIdentity?: string | null; observedAt?: number;completedAt?:number|null;readAt?:number|null;handledAt?:number|null };
@@ -59,13 +59,14 @@ export type RoleBridgeApi = ClaudePickerApi & {
   chat?:WatchChatApi;
 };
 const label = (role: BridgeRole) => role === "DECISION" ? uiText("控制端") : uiText("执行端");
-const initial = (side?: Side | null): RoleInput => ({ provider: side?.endpoint.provider ?? "CODEX", externalId: side?.endpoint.provider === "CHATGPT" ? `https://chatgpt.com/c/${side.endpoint.externalId}` : side?.endpoint.externalId ?? "", label: side?.endpoint.label ?? "" });
+// ChatGPT was removed, so an end still bound to it starts empty and must be rebound.
+const initial = (side?: Side | null): RoleInput => !side || side.endpoint.provider === "CHATGPT" ? { provider: "CODEX", externalId: "", label: "" } : { provider: side.endpoint.provider, externalId: side.endpoint.externalId, label: side.endpoint.label };
 function errorText(error: unknown) {
   const text = String(error);
   if(text.includes("CLAUDE_BUSY_NO_IMPLICIT_QUEUE"))return uiText("Claude Code 正在执行，暂不支持引导；空闲后可发送。");
   if(text.includes("CLAUDE_INPUT_PLUGIN_NOT_READY"))return uiText("发送连接尚未就绪，请检查原 Claude Code 对话。草稿已保留。");
   if(text.includes("REPLY_PREVIOUS_PENDING_CHECK_FIRST"))return uiText("接收端有一条旧回复的送达状态尚未确认，本次还没有发送。请核查接收端发送记录；确认后只继续一个交接，不要重复发送。");
-  if (text.includes("owned by another application") || text.includes("THREAD_OWNED")) return uiText("对话正在 Codex Desktop 中使用。请在电脑端 Router 的设置 → 连接中准备共享连接，再自行退出 Desktop，点“打开共享 Codex”。已批准内容保留，尚未发送。");
+  if (text.includes("owned by another application") || text.includes("THREAD_OWNED")) return uiText("对话正在另一个 Codex 进程中使用。已批准内容保留，尚未发送。请在 Codex 中打开这个对话后重试。");
   if (text.includes("BRIDGE_SAME_NATIVE_TARGET")) return uiText("两端必须选择不同的 Codex 对话。");
   if (text.includes("BRIDGE_BINDING_CHANGED")) return uiText("绑定已发生变化，请重新打开审阅。旧批准不能用于新目标。");
   if (text.includes("BRIDGE_NATIVE_TARGET_ALREADY_BOUND")) return uiText("这条对话已绑定其他工作流，请先核对原绑定。");
@@ -75,6 +76,7 @@ function errorText(error: unknown) {
   if (text.includes("BRIDGE_ATTACHMENT_CHANGED_AFTER_REVIEW")) return uiText("文件在确认后发生了变化，请重新读取源回复并确认附件。");
   if (text.includes("BRIDGE_REVIEW_CHANGED_OR_NOT_READY") || text.includes("BRIDGE_DRAFT_CHANGED")) return uiText("审阅内容已被另一端更新，请刷新后重新批准。");
   if (text.includes("BRIDGE_WRITER_UNRESOLVED")) return uiText("已有发送或执行尚未确认结束，请核对原记录；不能重复发送。");
+  if (text.includes("BRIDGE_PROVIDER_RETIRED")) return uiText("ChatGPT 已不再支持，本次未发送。内容已保留。请把这一端重新绑定到 Codex 或 Claude Code。");
   if (text.includes("NO_NEW_TERMINAL_REPLY") || text.includes("LATEST_TURN_ACTIVE")) return uiText("当前没有可读取的新完整回复，或对话仍在执行。");
   if (text.includes("LATEST_TURN_INTERRUPTED")) return uiText("最新执行状态需核对，目前没有新的完整回复。");
   if (text.includes("OBSERVATION_MATERIALIZATION_PENDING")) return uiText("完整回复正在整理，请稍后检查。");
@@ -308,7 +310,7 @@ export function RoleBridgePanel({ workstreamId, workstreamName, api, onModeChang
         const phase=api.sync?(fresh?activity?.state:"UNCONFIRMED"):undefined;
         const currentResult=Boolean(reply&&phase==="COMPLETE"&&activity?.resultObservationId===reply.id);
         const historical=Boolean(api.sync&&!currentResult)||Boolean(outcome&&outcome.state!=="NO_NEW_TERMINAL_REPLY");
-        const notice=fresh&&activity?.taskTree&&claudeTaskSummary(activity.taskTree)?claudeTaskSummary(activity.taskTree):fresh&&activity?.goalStatus?goalStatusText(activity.goalStatus):phase==="RUNNING"?uiText("执行中"):phase==="COMPLETE"?(currentResult?uiText(side?.endpoint.provider==="CLAUDE_CODE"?"本轮已结束":"已完成"):uiText("新结果正在同步")):phase==="RESULT_PENDING"?uiText("新结果正在同步"):phase==="INTERRUPTED"?uiText("最新一轮已中断"):phase==="ACTION_REQUIRED"?uiText("需要你处理"):phase==="PAUSED"?uiText("已暂停"):phase==="FAILED"?uiText("最新执行未完成，请核对原对话"):phase==="EMPTY"?uiText("当前没有执行结果"):phase==="UNCONFIRMED"?uiText("状态待确认"):outcome?.state==="LATEST_TURN_INTERRUPTED"?uiText("{0}最新一轮已中断。{1}", label(role), outcome.retainedReply?uiText("当前保留的是先前的完整回复。"):uiText("目前没有新的完整回复。")):outcome?.state==="LATEST_TURN_ACTIVE"?uiText("{0}仍在执行。{1}", label(role), outcome.retainedReply?uiText("当前显示的是先前的完整回复。"):uiText("完成后可检查回复。")):outcome?.state==="OBSERVATION_MATERIALIZATION_PENDING"?uiText("完整回复正在整理，请稍后检查。"):outcome?.state==="EXTERNAL_STATUS_UNCONFIRMED"?uiText("状态待确认"):outcome?uiText("当前没有新的完整回复。"):null;
+        const notice=outcome?.state==="PROVIDER_RETIRED"?uiText("ChatGPT 已不再支持。这里只显示已保存的回复，请把这一端重新绑定到 Codex 或 Claude Code。"):fresh&&activity?.taskTree&&claudeTaskSummary(activity.taskTree)?claudeTaskSummary(activity.taskTree):fresh&&activity?.goalStatus?goalStatusText(activity.goalStatus):phase==="RUNNING"?uiText("执行中"):phase==="COMPLETE"?(currentResult?uiText(side?.endpoint.provider==="CLAUDE_CODE"?"本轮已结束":"已完成"):uiText("新结果正在同步")):phase==="RESULT_PENDING"?uiText("新结果正在同步"):phase==="INTERRUPTED"?uiText("最新一轮已中断"):phase==="ACTION_REQUIRED"?uiText("需要你处理"):phase==="PAUSED"?uiText("已暂停"):phase==="FAILED"?uiText("最新执行未完成，请核对原对话"):phase==="EMPTY"?uiText("当前没有执行结果"):phase==="UNCONFIRMED"?uiText("状态待确认"):outcome?.state==="LATEST_TURN_INTERRUPTED"?uiText("{0}最新一轮已中断。{1}", label(role), outcome.retainedReply?uiText("当前保留的是先前的完整回复。"):uiText("目前没有新的完整回复。")):outcome?.state==="LATEST_TURN_ACTIVE"?uiText("{0}仍在执行。{1}", label(role), outcome.retainedReply?uiText("当前显示的是先前的完整回复。"):uiText("完成后可检查回复。")):outcome?.state==="OBSERVATION_MATERIALIZATION_PENDING"?uiText("完整回复正在整理，请稍后检查。"):outcome?.state==="EXTERNAL_STATUS_UNCONFIRMED"?uiText("状态待确认"):outcome?uiText("当前没有新的完整回复。"):null;
         const draftSource=state?.replies.find(r=>r.endpointId===side?.endpoint.id&&r.id===savedReviewSources[role])??reply;
         const retainedDraft=drafts.values[reviewKey({role,reply:draftSource??{id:"",endpointId:"",text:""},text:draftSource?.text??"",options:[],selected:[],bindingRevision:bindings.bindingRevision})];
         const forwarded=reply?.assistantIdentity?state?.handoffs.find(h=>h.status==="SENT"&&h.sourceEndpoint?.id===reply.endpointId&&h.sourceResponseIdentity===reply.assistantIdentity&&(!state.handoffSources||state.handoffSources.some(source=>source.id===h.id&&source.bindingRevision===bindings.bindingRevision))):undefined;
@@ -352,7 +354,7 @@ export function RoleBridgePanel({ workstreamId, workstreamName, api, onModeChang
         await api.bind(workstreamId, bindings!.bindingRevision, decision, execution);
         const next = await api.state(workstreamId); if(!valid()) return; setState(next); onModeChange?.(next.bindings.explicitRoles); setReview(null); setReviewOpen(false); setEditing(false); onBindingsChanged?.();
     })} />}
-    {review && reviewOpen && <Dialog.Root open onOpenChange={open=>{if(!open&&!busy)setReviewOpen(false);}}><Dialog.Portal><Dialog.Overlay className="v3-role-dialog-overlay r2-relay-overlay"/><Dialog.Content className="r2-relay" aria-describedby={undefined}>
+    {review && reviewOpen && <Dialog.Root open onOpenChange={open=>{if(!open&&!busy)setReviewOpen(false);}}><Dialog.Portal><Dialog.Overlay className="v3-role-dialog-overlay r2-relay-overlay"/><Dialog.Content className="r2-relay" aria-describedby={undefined} onEscapeKeyDown={event=>{if(event.target instanceof Element&&event.target.closest('.r2-draft-menu'))event.preventDefault();}}>
       <RelayReviewSurface sources={(state?.replies??[]).filter(r=>r.endpointId===review.reply.endpointId).sort((a,b)=>(replyTime(a).at??0)-(replyTime(b).at??0))} sourceStopped={state?.activities?.some(a=>a.role===review.role&&a.goalStatus==="blocked"&&Date.now()-a.checkedAt<15000)??false} onSourceChange={switchReviewSource} sendDisabledReason={(review?.role==="DECISION"?bindings?.execution:bindings?.decision)?.endpoint.provider==="CLAUDE_CODE"&&review.selected?.length?uiText("Claude Code 转发暂只支持文字，请先取消附件。"):(review?.role==="DECISION"?bindings?.execution:bindings?.decision)?.endpoint.provider==="CLAUDE_CODE"&&state?.activities?.some(a=>a.role===(review.role==="DECISION"?"EXECUTION":"DECISION")&&a.turnActive&&Date.now()-a.checkedAt<15000)?uiText("Claude Code 正在执行，暂不支持引导；空闲后可发送。"):null} sendHint={null} review={review} busy={busy} oldReview={oldReview} sourceLabel={(review.role==="DECISION"?bindings?.decision:bindings?.execution)?.endpoint.label??label(review.role)} targetLabel={review.prepared?.destinationEndpoint.label??(review.role==="DECISION"?bindings?.execution:bindings?.decision)?.endpoint.label??uiText("未绑定")} media={messageMedia({kind:"ROLE",workstreamId,role:review.role,observationId:review.reply.id})} error={uiText(error)} connectionAction={connectionAction} change={setReview} attachmentChange={selectAttachments} submit={sendReview} close={()=>setReviewOpen(false)} discard={endReview} checkStatus={()=>void act(async valid=>{const next=await api.state(workstreamId);if(valid()){setState(next);const receipt=next.handoffs.find(item=>item.id===review.approved?.id);if(receipt)setReview({...review,approved:receipt});}})}/>
     </Dialog.Content></Dialog.Portal></Dialog.Root>}
     {error && !editing && !reviewOpen && <><p role="alert">{uiText(error)}</p>{connectionAction}</>}

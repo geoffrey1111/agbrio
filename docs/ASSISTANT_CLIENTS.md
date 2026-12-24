@@ -1,16 +1,16 @@
-# 连接你正在使用的助手
+﻿# 连接你正在使用的助手
 
-在 **Agbrio → 设置 → AI 助手** 先选择客户端，再点 **复制给 AI 助手**。这段指令会使用你自己的 MCP 地址。接入完成要以目标会话实际调用 `agbrio_read_app` 为准。
+在 **Starling → 设置 → AI 助手** 先选择客户端，再点 **复制给 AI 助手**。这段指令会使用你自己的 MCP 地址。接入完成要以目标会话实际调用 `starling_read_app` 为准。
 
 ## Claude Code
 
-1. 在 Agbrio 选择 **Claude Code**，复制专用指令。终端、VS Code、桌面 Code 与云端会话分别验证，不互相代替。
-2. 终端 / VS Code：用 `claude mcp get agbrio` 检查已有配置；缺少时，使用应用里生成的 `claude mcp add --transport http --scope user agbrio ...` 命令。命令返回 Added 仅代表保存配置。
-3. 在交互式 Claude Code 输入 `/mcp`，选择 agbrio 完成本人 OAuth 登录与同意。已有有效登录可以复用，但仍需实际工具验证。
+1. 在 Starling 选择 **Claude Code**，复制专用指令。终端、VS Code、桌面 Code 与云端会话分别验证，不互相代替。
+2. 终端 / VS Code：用 `claude mcp get starling` 检查已有配置；缺少时，使用应用里生成的 `claude mcp add --transport http --scope user starling ...` 命令。命令返回 Added 仅代表保存配置。
+3. 在交互式 Claude Code 输入 `/mcp`，选择 starling 完成本人 OAuth 登录与同意。已有有效登录可以复用，但仍需实际工具验证。
 4. 桌面 Code：输入框旁 **+ → Add connectors**，或 **Settings → Connectors**，添加当前自定义 MCP 地址并授权。必须在真正使用的 Code 会话里看到工具。
-5. 让助手实际调用 `agbrio_read_app`，报告 `scope`、`approvalMode`、到期时间和读取结果。不能只说“已经装好”。
+5. 让助手实际调用 `starling_read_app`，报告 `scope`、`approvalMode`、到期时间和读取结果。不能只说“已经装好”。
 
-MCP 连接请查看 `/mcp` 或连接器；它不一定出现在插件列表。**用 MCP 管理 Codex** 与 **安装 Claude 桥接插件，让 Agbrio 监听/回复 Claude 或递送原生提醒** 是两项不同功能。首次不需要预装插件，也不要先执行 /reload-plugins。在已安装的 Windows Agbrio 客户端（不是浏览器网页）选择 Claude Code，前面的安装按钮会注册内置插件源、安装/启用并配置本机连接。后者现在可在同一页点击 **安装并连接 Claude 完整功能**，无需寻找另一个旧功能入口。电脑端会核对插件版本、启用与本机配置；等待实际加载后，还需由管理会话用 `codex_wait` 为本人要求通知的精确任务登记，看到 `WAITING` 才能承诺通知。仅 MCP 可用或仅收到心跳，均不代表全部任务会自动通知。
+MCP 连接请查看 `/mcp` 或连接器；它不一定出现在插件列表。**用 MCP 管理 Codex** 与 **安装 Claude 桥接插件，让 Starling 监听/回复 Claude 或递送原生提醒** 是两项不同功能。首次不需要预装插件，也不要先执行 /reload-plugins。在已安装的 Windows Starling 客户端（不是浏览器网页）选择 Claude Code，前面的安装按钮会注册内置插件源、安装/启用并配置本机连接。后者现在可在同一页点击 **安装并连接 Claude 完整功能**，无需寻找另一个旧功能入口。电脑端会核对插件版本、启用与本机配置；等待实际加载后，还需由管理会话用 `codex_wait` 为本人要求通知的精确任务登记，看到 `WAITING` 才能承诺通知。仅 MCP 可用或仅收到心跳，均不代表全部任务会自动通知。
 
 没有登录窗口不一定失败：有效登录可复用。没有工具、未认证和业务参数错误也不能混为一谈。助手须报告真实失败阶段；`WATCH_EVENT_NOT_FOUND` 要查通知引用，不应据此反复重装或重新登录。收到不确定送达回执时，不自动重发。
 
@@ -34,7 +34,7 @@ Plugin0.1.12 exposes its actual version in wait status and removes contradictory
 
 ## 创建 Codex 对话时选择模型
 
-管理助手先调用 `agbrio_list_codex_models`，获取这台电脑实际支持的模型、推理强度和速度。然后通过现有 `agbrio_prepare_action` / `agbrio_execute_action` 审阅并创建：
+管理助手先调用 `starling_list_codex_models`，获取这台电脑实际支持的模型、推理强度和速度。然后通过现有 `starling_prepare_action` / `starling_execute_action` 审阅并创建：
 
 ```json
 {
@@ -57,11 +57,11 @@ Plugin0.1.12 exposes its actual version in wait status and removes contradictory
 
 创建结果返回实际生效的 `settings`、原始 `requestedSettings` 和对话 ID。创建不会发送第一条任务；管理助手可在确认结果后，用现有 `SEND_CHAT` 单独派发。若创建状态未确认，先检查原操作记录，不要重新创建。
 
-需要 Agbrio 实例授权（INSTANCE）。更新后若助手尚未看到新工具，在客户端重新连接 Agbrio；不必重新绑定对话。
+需要 Starling 实例授权（INSTANCE）。更新后若助手尚未看到新工具，在客户端重新连接 Starling；不必重新绑定对话。
 
 ## Answering Codex questions through MCP
 
-Use `agbrio_read_chat` and copy the card's exact `requestId`, integer `revision`, and every `questions[].id`. Both `state.requests` and `state.asyncQuestions` use the reviewed `RESPOND_CHAT` operation:
+Use `starling_read_chat` and copy the card's exact `requestId`, integer `revision`, and every `questions[].id`. Both `state.requests` and `state.asyncQuestions` use the reviewed `RESPOND_CHAT` operation:
 
 ```json
 {
@@ -106,7 +106,7 @@ WorkBuddy 官方说明：<https://open.workbuddy.cn/docs/connector>。在自定�
 ```json
 {
   "mcpServers": {
-    "agbrio": {
+    "starling": {
       "type": "streamableHttp",
       "url": "https://your-instance.example/mcp"
     }
@@ -129,7 +129,7 @@ WorkBuddy 官方说明：<https://open.workbuddy.cn/docs/connector>。在自定�
 
 | 能力 | 必需证据 |
 | --- | --- |
-| 按需操作 | 目标助手真实发现工具；`agbrio_read_app` 返回正确 INSTANCE、approvalMode、有效期和撤销状态；读取本人指定 Bridge 与完整来源。工具数以实际发现为准。 |
+| 按需操作 | 目标助手真实发现工具；`starling_read_app` 返回正确 INSTANCE、approvalMode、有效期和撤销状态；读取本人指定 Bridge 与完整来源。工具数以实际发现为准。 |
 | 事件持续托管 | 另获授权，客户端具备事件订阅/签名 webhook 和真实唤醒运行时；无轮询、无人发送消息情况下实际唤醒并完成一次隔离授权交接。仅 HTTP 2xx、手机推送或 tools/list 不算通过。 |
 | 定时日报 | 本人明确提交配置，真实定时工具创建/更新并回读同一任务；运行时可用连接工具。没有能力则明确未启用。 |
 
@@ -143,12 +143,47 @@ WorkBuddy 官方说明：<https://open.workbuddy.cn/docs/connector>。在自定�
 
 ## 当前证据边界
 
-对方用户的 WorkBuddy 版本、Agbrio 版本、原始错误及授权结果尚未提供；其真实接通和事件运行时未验收。开发中的自动化 HTTP/数据库/UI 测试只能证明各自覆盖的工程路径，不替代实际 WorkBuddy OAuth/工具调用，更不代表任意客户端已支持持续托管。
+对方用户的 WorkBuddy 版本、Starling 版本、原始错误及授权结果尚未提供；其真实接通和事件运行时未验收。开发中的自动化 HTTP/数据库/UI 测试只能证明各自覆盖的工程路径，不替代实际 WorkBuddy OAuth/工具调用，更不代表任意客户端已支持持续托管。
 
 Windows Claude Desktop engine discovery supports both the legacy roaming/Store cache and the newer LocalAppData/Claude-Data/claude_pzs8sxrjxfjjc engine layout. If discovery still fails, supply the Code session /status version and running native engine path; reinstalling or reauthorizing MCP is not required merely because discovery failed.
 
 ### If Claude setup needs a manual step
 
-In the installed Windows Agbrio client, a failed connection shows its fixed command step/exit code and the relevant recovery. Copy the manual PowerShell installer only when installation is needed; run it on that same computer with Agbrio open. It uses the bundled plugin, stops on failure and does not request credentials or change permissions. Return to Agbrio for connection configuration. Once configured, wait for the management conversation to be idle and run /reload-plugins. If still not loaded, save work and personally quit/reopen Claude Desktop, then return to the original conversation. Copy the next-step instructions to verify actual MCP tools and opt-in exact task notice registrations. A heartbeat is not a notification subscription, and no tutorial step runs these actions automatically.
+In the installed Windows Starling client, a failed connection shows its fixed command step/exit code and the relevant recovery. Copy the manual PowerShell installer only when installation is needed; run it on that same computer with Starling open. It uses the bundled plugin, stops on failure and does not request credentials or change permissions. Return to Starling for connection configuration. Once configured, wait for the management conversation to be idle and run /reload-plugins. If still not loaded, save work and personally quit/reopen Claude Desktop, then return to the original conversation. Copy the next-step instructions to verify actual MCP tools and opt-in exact task notice registrations. A heartbeat is not a notification subscription, and no tutorial step runs these actions automatically.
 
 Watched conversations support128active subscriptions. In the conversation directory, idle watches without updates for more than three days fold into Earlier conversations while remaining watched. New progress or an explicit Show in recent restores visibility without resetting messages, native tasks, generation or read cursors. Active/attention conversations stay visible.
+
+
+## Native agy and owner conversation creation (2026-11-25)
+
+Prefer MCP for delegated control. The owner main `+` includes **新建对话** for
+Codex, Claude Code and Antigravity, with existing project directory, native
+model/reasoning choices and first instruction. Titles follow native updates;
+creation uses a durable original request ID, not an extra title-generation call.
+Desktop and paired PWA use the same owner application action and receipt.
+
+For agy delegation use `starling_list_agent_models({provider:"ANTIGRAVITY"})`,
+then reviewed CREATE_CHAT provider ANTIGRAVITY. Read its exact nextActionInput;
+submit the first task separately through reviewed SEND_CHAT. Existing native
+sessions appear in `starling_list_conversations`; use ENABLE_WATCH before reading
+or sending. Reverse agy -> Codex/Claude traffic uses agy's authorized Starling MCP.
+No per-message model proxy or copied credential is involved. See
+[ANTIGRAVITY_INTEGRATION.md](ANTIGRAVITY_INTEGRATION.md) for exact queue,
+permissions, UNKNOWN and capability boundaries. Claude creation is currently an
+owner operation; existing reviewed Claude text sends remain unchanged.
+
+
+### Owner CLI: new conversations
+
+The installed current-user CLI is `<Starling installation>/app-control/control.ps1`;
+its operations run in the installed Host, with no separate provider credentials.
+`-Command ConversationOptions` reads platforms, model/effort catalogs and known project directories.
+`-Command CreateConversation -CreationInputFile <absolute-original-request.json>`
+uses the same owner creation journal and first-message delivery as desktop/PWA.
+The JSON contains `requestId` (a UUID retained before the first offer), `provider`
+(`CODEX` or `ANTIGRAVITY`), existing absolute `directory`, nullable `model` and
+`effort`, and `text`. Never regenerate the ID after a transport failure.
+Use `-Command ConversationReceipt -RequestId <original-UUID>` after uncertainty.
+The command never retries a write automatically. Claude Desktop new conversations
+are not supported; existing Claude Desktop conversations retain their original
+plugin-based bidirectional messaging.

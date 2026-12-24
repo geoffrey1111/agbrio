@@ -5,12 +5,27 @@ pub mod pi;
 pub mod pi_policy;
 pub mod assistant_oauth;
 pub mod assistant_actions;
+pub mod conversation_creation;
+pub mod managed_conversations;
 pub mod assistant_processed;
 pub mod assistant_report;
+mod hot_reads;
 pub mod goal_control;
 pub mod local_safety;
 pub mod codex_notices;
+mod notice_batches;
+mod watch_retirement;
 pub mod management_zones;
+pub mod member_auto_continue;
+pub mod production_monitor;
+pub mod chain_autosync;
+pub mod queue_resumption;
+pub mod queue_batch;
+pub mod question_closures;
+pub mod management_reporting;
+pub mod management_reminders;
+pub mod patrol;
+pub mod claude_manager_wake;
 pub mod mcp_events;
 pub mod dispatch;
 pub mod migration;
@@ -18,13 +33,12 @@ pub mod relay;
 pub mod role_bridge;
 pub mod claude_code;
 pub mod claude_manual;
+pub mod claude_manual_lifecycle;
 pub mod claude_codex_wait;
 pub mod codex_watch;
 mod watch_groups;
 pub mod conversation_message_time;
 pub mod watch_delivery;
-pub mod native_secrets;
-pub mod mcp_native_secrets;
 pub mod child_results;
 pub mod claude_owner_requests;
 pub mod claude_child_contexts;
@@ -50,6 +64,8 @@ const MAX_REPLY_OBSERVATION_BYTES: usize = 1_000_000;
 const MAX_WORKSTREAM_DRAFT_BYTES: usize = 100_000;
 
 const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
+    ("claude-manual-lifecycle-v2", include_str!("../../migrations/normal/059_claude_manual_lifecycle.sql")),
+    ("management-notice-batches-v1", include_str!("../../migrations/normal/035_notice_batches.sql")),
     ("claude-notice-claims-v2", include_str!("../../migrations/normal/034_notice_claims.sql")),
     ("pi-owner-questions-v1", include_str!("../../migrations/normal/033_pi_questions.sql")),
     ("pi-workspaces-v1", include_str!("../../migrations/normal/032_pi_workspaces.sql")),
@@ -103,8 +119,24 @@ const NORMAL_FEATURE_MIGRATIONS: &[(&str, &str)] = &[
     ("management-zones-v1", include_str!("../../migrations/normal/036_management_zones.sql")),
     ("inline-task-notices-v1", include_str!("../../migrations/normal/037_inline_task_notices.sql")),
     ("watch-group-removals-v1", include_str!("../../migrations/normal/039_watch_group_removals.sql")),
-    ("native-secret-references-v1", include_str!("../../migrations/normal/038_native_secret_references.sql")),
-    ("mcp-native-secret-references-v1", include_str!("../../migrations/normal/039_mcp_native_secret_refs.sql")),
+    ("management-desktop-identity-v1", include_str!("../../migrations/normal/040_management_desktop_identity.sql")),
+    ("claude-connection-policy-v1", include_str!("../../migrations/normal/041_claude_connection_policy.sql")),
+    ("management-reminders-v1", include_str!("../../migrations/normal/042_management_reminders.sql")),
+    ("claude-assistant-commands-v1", include_str!("../../migrations/normal/043_claude_assistant_commands.sql")),
+    ("management-reporting-v1", include_str!("../../migrations/normal/044_management_reporting.sql")),
+    ("notice-question-recovery-v1", include_str!("../../migrations/normal/045_notice_question_recovery.sql")),
+    ("member-notice-mode-v1", include_str!("../../migrations/normal/046_member_notice_mode.sql")),
+    ("member-auto-continue-v1", include_str!("../../migrations/normal/047_member_auto_continue.sql")),
+    ("production-monitor-v1", include_str!("../../migrations/normal/048_production_monitor.sql")),
+    ("queue-resumption-v1", include_str!("../../migrations/normal/049_queue_resumption.sql")),
+    ("chain-autosync-v1", include_str!("../../migrations/normal/050_chain_autosync.sql")),
+    ("owner-question-closures-v1", include_str!("../../migrations/normal/051_owner_question_closures.sql")),
+    ("antigravity-concurrent-steer-v1", include_str!("../../migrations/normal/052_antigravity_concurrent_steer.sql")),
+    ("watch-failure-breakers-v1", include_str!("../../migrations/normal/053_watch_failure_breakers.sql")),
+    ("manager-report-offers-v1", include_str!("../../migrations/normal/054_manager_report_offers.sql")),
+    ("claude-authorization-v1", include_str!("../../migrations/normal/055_claude_authorization.sql")),
+    ("codex-report-events-v1", include_str!("../../migrations/normal/056_codex_report_events.sql")),
+    ("codex-queue-batches-v1", include_str!("../../migrations/normal/057_codex_queue_batches.sql")),
 ];
 
 const MIGRATIONS: &[(i64, &str)] = &[
@@ -598,6 +630,7 @@ pub struct CompletedRolloverRun {
 
 pub struct RouterStore {
     connection: Mutex<Connection>,
+    watch_slots: std::sync::Arc<Mutex<i64>>,
     _preview_profile: Option<crate::runtime::PreviewProfile>,
 }
 
@@ -783,7 +816,7 @@ impl RouterStore {
     }
 
     pub fn open_default() -> Result<Self, String> {
-        let local = crate::platform::local_data_base()?;
+        let local = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?;
         Self::open_at(
             PathBuf::from(local)
                 .join("AIWorkRouter")
@@ -800,7 +833,7 @@ impl RouterStore {
         }
         let mut connection = Connection::open(&path).map_err(db_error)?;
         connection
-            .execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")
+            .execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -16384;")
             .map_err(db_error)?;
         migration::preflight(&connection, 13)?;
         run_migrations(&mut connection)?;
@@ -808,13 +841,26 @@ impl RouterStore {
         role_bridge::migrate(&mut connection, &path)?;
         endpoint_claims::migrate(&mut connection, &path)?;
         claude_code::migrate(&mut connection, &path)?;
+        // Indexed latest-receipt lookup and daily journal maintenance share the store.
+        // Retain old publisher instances as evidence; event intake never prunes.
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS watch_replies_latest_generation ON watch_replies(thread_id,generation,updated_at);
+CREATE INDEX IF NOT EXISTS watch_replies_queued_fifo ON watch_replies(mode) WHERE status='QUEUED';
+CREATE INDEX IF NOT EXISTS claude_event_journal_session_instance_sequence ON claude_event_journal(session_id,instance_id,sequence);
+            CREATE TABLE IF NOT EXISTS claude_journal_maintenance(singleton INTEGER PRIMARY KEY CHECK(singleton=1),last_run_at INTEGER NOT NULL)").map_err(db_error)?;
         claude_manual::migrate(&mut connection)?;
         assistant_actions::migrate(&mut connection)?;
+        conversation_creation::migrate(&mut connection)?;
+        managed_conversations::migrate(&mut connection)?;
+        patrol::migrate(&connection)?;
         bridge_notifications::migrate(&mut connection)?;
         goal_control::migrate(&connection)?;
         assistant_processed::migrate(&connection)?;
+        connection.execute_batch("CREATE INDEX IF NOT EXISTS claude_manual_pending_session ON claude_manual_commands(session_id,offered_at);
+            CREATE INDEX IF NOT EXISTS codex_subscription_receiver ON claude_codex_subscriptions(receiver_sid,receiver_cwd,status,expires_at)").map_err(db_error)?;
+        hot_reads::migrate(&connection)?;
         let store=Self {
             connection: Mutex::new(connection),
+            watch_slots: std::sync::Arc::new(Mutex::new(0)),
             _preview_profile: None,
         };
         store.prune_codex_watch_events()?;
@@ -2856,6 +2902,8 @@ impl RouterStore {
                         .map_err(db_error)?;
                     drop(unread_replies_statement);
                     for (observation_id, observed_at, provider) in unread_replies {
+                        // ChatGPT was removed. Its rows stay readable, but nothing can act on them.
+                        if provider == "CHATGPT" { continue; }
                         items.push(attention_item(
                             if provider == "CODEX" { "CODEX_REPLY_OBSERVED" } else { "CHATGPT_REPLY_OBSERVED" },
                             3, &workstream, &observation_id,
@@ -2863,6 +2911,7 @@ impl RouterStore {
                         ));
                     }
                     for run in unresolved_provider_runs(connection, &workstream.id)? {
+                        if run.provider == "CHATGPT" { continue; }
                         if run.status == "COMPLETED"
                             && run.result_text.is_some()
                             && run.reviewed_at.is_none()
@@ -2913,16 +2962,6 @@ impl RouterStore {
                         }
                     }
                     let role_complete = role_bridge::complete_roles(connection, &workstream.id)?;
-                    if chatgpt_endpoint.is_none() && !role_complete {
-                        items.push(attention_item(
-                            "MISSING_CHATGPT_BINDING",
-                            5,
-                            &workstream,
-                            &workstream.id,
-                            "Missing active ChatGPT binding",
-                            workstream.updated_at,
-                        ));
-                    }
                     if codex_endpoint.is_none() && !role_complete {
                         items.push(attention_item(
                             "MISSING_CODEX_BINDING",
@@ -3917,7 +3956,7 @@ mod tests {
                 assert_eq!(
                     names,
                     vec![
-                        "app_settings",
+                        "antigravity_owner_settings", "app_settings",
                         "assistant_access",
                         "assistant_actions",
                         "assistant_approvals",
@@ -3926,13 +3965,16 @@ mod tests {
                         "assistant_grants",
                         "assistant_oauth_refresh",
                         "assistant_sent_handoffs",
+                        "chain_autosync_config", "chain_autosync_events",
                         "child_result_baselines", "child_result_events", "child_result_preferences",
-                        "claude_bridge_commands", "claude_child_contexts",
+                        "claude_assistant_commands", "claude_authorization", "claude_bridge_commands", "claude_child_contexts",
                         "claude_codex_notice_claims", "claude_codex_notices", "claude_codex_subscriptions",
-                        "claude_connections", "claude_control_leases",
-                        "claude_event_journal", "claude_manual_commands", "claude_owner_requests",
+                        "claude_connection_policy", "claude_connections", "claude_control_leases",
+                        "claude_event_journal", "claude_journal_maintenance", "claude_manager_wake_attempts", "claude_manager_wake_settings", "claude_manual_commands", "claude_owner_requests",
                         "claude_sessions",
                         "codex_feedback_drafts",
+                        "codex_queue_batch_items", "codex_queue_batches",
+                        "codex_report_events",
                         "codex_watch_events",
                         "codex_watches",
                         "conversation_message_times",
@@ -3947,9 +3989,15 @@ mod tests {
                         "local_safety_receiver_leases",
                         "local_safety_resource_events",
                         "local_safety_settings",
+                        "managed_assistant_origins", "managed_conversations", "managed_public_messages",
+                        "management_auto_actions", "management_auto_terminals",
                         "management_changes",
+                        "management_claude_desktop",
                         "management_codex_attempts",
-                        "management_members",
+                        "management_members", "management_reminder_evidence",
+                        "management_report_marks",
+                        "management_report_routes",
+                        "management_reporting",
                         "management_zones",
                         "mcp_event_actions",
                         "mcp_event_deliveries",
@@ -3959,12 +4007,12 @@ mod tests {
                         "mcp_event_request_tombstones",
                         "mcp_event_subscriptions",
                         "mcp_events",
-                        "mcp_native_secret_refs",
                         "mobile_chatgpt_inbound_reviews",
                         "mobile_codex_outbound_reviews",
-                        "native_secret_references",
+                        "owner_conversation_creations", "owner_question_closures", "patrol_alerts", "patrol_audit", "patrol_state",
                         "pi_command_tombstones", "pi_commands", "pi_directory_scopes",
                         "pi_owner_questions", "pi_public_items", "pi_scope_policies", "pi_task_access", "pi_tasks", "pi_tool_decisions",
+                        "production_monitor_events", "production_monitor_state",
                         "projects",
                         "provider_run_feedback_sources",
                         "provider_runs",
@@ -3979,7 +4027,9 @@ mod tests {
                         "watch_deliveries",
                         "watch_delivery_channels",
                         "watch_delivery_settings",
+                        "watch_failure_breakers",
                         "watch_group_removals",
+                        "watch_queue_resumptions",
                         "watch_removed_items",
                         "watch_replies",
                         "watch_reply_cancellations",
@@ -3989,6 +4039,8 @@ mod tests {
                         "workstreams"
                     ]
                 );
+                let notices = &schema.iter().find(|(name,_)| name=="claude_codex_notices").unwrap().1;
+                assert!(notices.contains("offer_count") && notices.contains("last_offer_at"));
                 let sql = schema
                     .into_iter()
                     .map(|(_, sql)| sql.to_lowercase())
@@ -4948,16 +5000,13 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        assert_eq!(attention.len(), 3);
-        assert_eq!(
-            attention
-                .iter()
-                .map(|item| item.source_id.as_str())
-                .collect::<Vec<_>>(),
-            vec![third.id.as_str(), second.id.as_str(), first.id.as_str()]
-        );
-        assert_eq!(attention[0].kind, "CHATGPT_REPLY_OBSERVED");
-        assert_eq!(attention[1].kind, "CODEX_REPLY_OBSERVED");
+        // ChatGPT was removed: its rows stay stored and readable, with nothing to act on.
+        assert_eq!(attention.len(), 1);
+        assert_eq!(attention[0].source_id, second.id);
+        assert_eq!(attention[0].kind, "CODEX_REPLY_OBSERVED");
+        let stored = store.reply_observations_for_workstream(&workstream.id).unwrap();
+        assert!(stored.iter().any(|row| row.id == first.id));
+        assert!(stored.iter().any(|row| row.id == third.id));
 
         store
             .acknowledge_reply_observation(&workstream.id, &second.id, true)
@@ -4975,7 +5024,7 @@ mod tests {
             })
             .map(|item| item.source_id)
             .collect::<Vec<_>>();
-        assert_eq!(remaining_ids, vec![third.id, first.id]);
+        assert!(remaining_ids.is_empty());
     }
 
     #[test]
@@ -6190,7 +6239,7 @@ mod tests {
         assert!(projection
             .attention_items
             .iter()
-            .any(|item| item.kind == "MISSING_CHATGPT_BINDING"));
+            .all(|item| item.kind != "MISSING_CHATGPT_BINDING"));
         assert!(projection
             .attention_items
             .iter()
@@ -6294,7 +6343,7 @@ mod tests {
         let endpoint = store
             .bind_endpoint(
                 &workstream.id,
-                Provider::Chatgpt,
+                Provider::Codex,
                 "conversation-terminal".into(),
                 "ChatGPT".into(),
                 false,
@@ -6304,7 +6353,7 @@ mod tests {
             .create_provider_run(
                 &workstream.id,
                 &endpoint.id,
-                "CHATGPT",
+                "CODEX",
                 None,
                 Some("completed-a"),
                 "RUNNING",
@@ -6322,7 +6371,7 @@ mod tests {
             .create_provider_run(
                 &workstream.id,
                 &endpoint.id,
-                "CHATGPT",
+                "CODEX",
                 None,
                 Some("completed-b"),
                 "RUNNING",
@@ -6340,27 +6389,27 @@ mod tests {
             .create_provider_run(
                 &workstream.id,
                 &endpoint.id,
-                "CHATGPT",
+                "CODEX",
                 None,
                 Some("failed"),
                 "RUNNING",
             )
             .unwrap();
         store
-            .complete_provider_run("CHATGPT", "failed", "FAILED", Some("adapter_error"))
+            .complete_provider_run("CODEX", "failed", "FAILED", Some("adapter_error"))
             .unwrap();
         let cancelled = store
             .create_provider_run(
                 &workstream.id,
                 &endpoint.id,
-                "CHATGPT",
+                "CODEX",
                 None,
                 Some("cancelled"),
                 "RUNNING",
             )
             .unwrap();
         store
-            .complete_provider_run("CHATGPT", "cancelled", "CANCELLED", Some("cancelled"))
+            .complete_provider_run("CODEX", "cancelled", "CANCELLED", Some("cancelled"))
             .unwrap();
 
         let before = store.dashboard_projection().unwrap();
@@ -6368,7 +6417,7 @@ mod tests {
             before
                 .attention_items
                 .iter()
-                .filter(|item| item.kind == "CHATGPT_RESULT_READY")
+                .filter(|item| item.kind == "CODEX_RESULT_READY")
                 .count(),
             1
         );
@@ -6397,7 +6446,7 @@ mod tests {
         assert!(!after.attention_items.iter().any(|item| {
             matches!(
                 item.kind.as_str(),
-                "CHATGPT_RESULT_READY" | "PROVIDER_RUN_FAILED" | "PROVIDER_RUN_CANCELLED"
+                "CODEX_RESULT_READY" | "PROVIDER_RUN_FAILED" | "PROVIDER_RUN_CANCELLED"
             )
         }));
     }
@@ -7664,8 +7713,3 @@ mod completion_tests;
 #[cfg(test)]
 #[path="instance_tests.rs"]
 mod instance_tests;
-
-
-/// Absolute metadata-only test root; never relax production path admission.
-#[cfg(test)]
-pub(crate) fn test_cwd() -> String { std::env::temp_dir().to_string_lossy().into_owned() }

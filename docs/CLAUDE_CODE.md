@@ -1,3 +1,41 @@
+## Claude QUEUE late native receipts (2026-11-25 source fix)
+
+Explicit QUEUE can journal an independent intent while an earlier Claude offer
+is SENDING. This does not dispatch it: only one physical offer is outstanding,
+and active authorization, native approval and exact generation checks
+remain enforced. Explicit same-generation QUEUE may retain a later independent intent; UNKNOWN still fences every physical offer. A reviewed STEER may pass a never-offered QUEUE while the native turn is RUNNING, but cannot pass an uncertain physical offer.
+
+Plugin 0.1.34 distinguishes SUBMITTED (native submit API invoked) from SENT
+(an independently stored native user row). A SUBMITTED offer keeps waiting while
+its exact publisher lease stays healthy, even across a long native turn; 30 seconds
+does not turn this known pending stage into UNKNOWN. An offer with no plugin
+submission acknowledgement, or a lost/changed publisher, remains uncertain and
+non-replayable. A late authenticated
+session.append receipt for the original request may settle UNKNOWN to SENT.
+Read starling_action_receipt with the original actionId and action payloadHash;
+use current delivery plus nativeMessageId, not the initial result.QUEUED copy.
+Never re-execute/ACK around uncertainty or copy the message into a new ID.
+After the original receipt is confirmed, a later FAILED/NOT_SENT action remains
+terminal; its sender may separately review a genuinely needed new request.
+No Host restart or manual database editing is needed for late receipt recovery.
+# Review-board status through MCP (Windows rc.161)
+
+Use `starling_list_boards`, then `starling_read_board({boardId})` for REVIEW approvals.
+Optional `group`, inclusive `since` and exclusive `until` filters accept group
+ID/text and RFC3339 or date-only bounds (Asia/Singapore). Read every `nextCursor`
+with the same filters; restart on revision change. `rows` retains item decisions,
+verbatim comments/newlines and timestamps, including archived status. This grants
+no approval or dispatch authority. Old connector schemas can omit filters and
+read all pages. The running Host must be updated before this path is available.
+
+# Reviewed assistant messages (2026-11-20)
+
+The owner now permits Codex and Claude assistants to communicate with an existing Claude session through reviewed INSTANCE `SEND_CHAT` actions. This supersedes earlier blanket MCP-write restrictions below only for this native-plugin text path. Reuse existing management areas and grants; this development does not configure clients or dispatch real work.
+
+Read `starling_read_chat` for exact identity, generation, history and `sendContext`. Prepare/review/execute `SEND_CHAT` as usual. AUTO requires a fresh input plugin: send when idle, STEER the exact RUNNING turn when busy. Only explicit `mode=QUEUE,queueRequested=true` waits for idle. No watch or Bridge is required for a verified local UUID. Native approval requests block delivery. Claude creation, permission answering, model/effort changes and assistant attachments remain unsupported.
+
+A distinct durable assistant-origin record binds the reviewed action hash and grant to the native command. Authority is rechecked before its one physical offer. `starling_action_receipt.delivery` reports current delivery, and `nativeMessageId` identifies the independently stored native row. APPLIED with QUEUED only records acceptance. UNKNOWN is never resent automatically. Native permission/model settings and the generic provider adapter's `WRITES_ENABLED=false` remain unchanged.
+
 
 ## 2026-10-27 — Claude full connection in one guide
 The Claude assistant guide keeps MCP read/dispatch and native notification/owner-phone-reply setup in one desktop page. Its native button invokes only the existing explicit desktop Connect Claude action; route selection/copy/phone/MCP cannot invoke configuration. No new remote admin endpoint. Cold setup verifies the packaged minimum plugin version against the actual installed manifest, performs one supported official user-scope update if older, verifies readback and enablement, and repairs missing non-secret hostUrl while retaining configured credentials. It never copies an existing secret or rotates it just to fill a missing address. A healthy live publisher is still reused without administrative commands. Prepared, authenticated loaded, notification tool availability and an exact WAITING registration are different gates; none establishes DELIVERED without a stored native notice row. No waits inferred from past conversation or whole-app access; no test waits/prompts on live owner sessions.
@@ -5,9 +43,19 @@ The Claude assistant guide keeps MCP read/dispatch and native notification/owner
 
 The Codex command now documents reviewed CREATE_CHAT and AUTO follow-ups. It adds no new native Claude hooks or Claude MCP write/create capability. Current owner replies do not silently queue while busy/offline; Queue is explicit. Claude Bridge sends require idle/ready. Native decision/permission and UNKNOWN/no-replay protections remain. Refresh MCP discovery after updating Host to see CREATE_CHAT/current action input. The native prompt.submit contract waits for idle; this release does not simulate guidance with abort/asUser/hidden peer messages.
 
+## Local Claude plugin authorization
+On Windows, Settings → AI Assistant → Claude Code shows the last local plugin authorization's expiration. Choose 30, 90, 180, 365 (default), or 730 days. The saved duration applies to new credentials and the next explicitly opted-in renewal.
+Changing the duration alone leaves existing credentials and the separate assistant MCP grant untouched.
+[Local owner CLI](../tools/agbrio-control/README.md#claude-plugin-connection-on-windows)
+provides ConnectClaudePlugin and SetClaudePluginAutoRenew. The latter defaults to OFF.
+Legacy 30-day authorizations retain their original expiry until an owner-authorized renewal.
+The 24-hour warning remains active while the credential is approaching expiry.
+
+Only Claude task notices less than 10 minutes old may be pushed automatically. Older unclaimed notices are marked BACKLOG, including old questions. The manager can inspect them in `starling_read_app` → `management.zones[].notificationBacklog`; nothing is sent for reading the backlog. Results stay in the original conversations. Delivery with uncertain native receipts is never retried as a new notice.
+
 ## Codex result reminders
 
-Update both Agbrio and its Claude plugin (0.1.9), then reload the plugin when the current task is idle. Ask Claude to notify this conversation when a selected Codex turn finishes. The native `codex_wait` tool registers one exact turn; it also supports checking and cancelling the reminder. Keep the requesting session open. The default expiry is one hour, with an explicit maximum of 24 hours. Result, attention or failure ends the one-shot wait. Cancelling does not stop Codex.
+Update both Starling and its Claude plugin (0.1.9), then reload the plugin when the current task is idle. Ask Claude to notify this conversation when a selected Codex turn finishes. The native `codex_wait` tool registers one exact turn; it also supports checking and cancelling the reminder. Keep the requesting session open. The default expiry is one hour, with an explicit maximum of 24 hours. Result, attention or failure ends the one-shot wait. Cancelling does not stop Codex.
 
 The notice contains only identity and status. Claude reads the actual result through your existing authorized MCP connection and follows only your existing instructions. Unknown delivery is not resent automatically. Updating does not create reminders for old requests.
 
@@ -19,7 +67,7 @@ Plugin0.1.7 adds native owner question/permission capture through the existing a
 
 Owner screenshot reopened acceptance: a direct reply failed before entering the plugin queue. Its prior publisher was stale; a replacement instance registered about10 seconds after the failed attempt. The UI promised queueing while disconnected but enqueue required a fresh plugin. Explicit owner intent now persists for the exact observed native session/canonical root under its authorized connection; physical dispatch still requires the live authenticated publisher, unchanged root/generation, native approval/writer fences and an at-most-once offer.
 
-The target transcript contained only a local /agbrio-status command, incorrectly treated as a perpetual model turn. Status now skips local command context, preserves an earlier genuine running turn and marks only a fully read command-only transcript EMPTY/idle. A bounded/oversized scan cannot prove idle. EMPTY maps to IDLE in the composer; queued text can dispatch at that confirmed idle state. No Claude shared backend, model session launcher, autonomous/MCP write permission or uncertain-send retry is added.
+The target transcript contained only a local /starling-status command, incorrectly treated as a perpetual model turn. Status now skips local command context, preserves an earlier genuine running turn and marks only a fully read command-only transcript EMPTY/idle. A bounded/oversized scan cannot prove idle. EMPTY maps to IDLE in the composer; queued text can dispatch at that confirmed idle state. No Claude shared backend, model session launcher, autonomous/MCP write permission or uncertain-send retry is added.
 
 Prior disposable unauthenticated CLI SENT receipts do not establish this real desktop target works. Installed signed rc33 actual-desktop acceptance passed: the exact conversation from the owner failure screenshot received the original test text once through authenticated PWA; a unique plugin-origin native user row and independent SENT receipt were observed, followed by a normal native model end_turn acknowledgement. Earlier failed attempt retained. Core242/private Host276/public Host271/WatchChat18 and signature/manifest/tamper checks pass. No new shared Claude backend or model/permission change. Hidden-page foreground emulation verified the real reply renders; physical-phone adoption and long-duration stability remain unverified. Installer is a local candidate, not a published release.
 
@@ -50,6 +98,18 @@ Owner approved local adjustment: show the native conversation title first, direc
 
 The current Mods API does not expose a documented title getter. ClaudeCodeAdapter's Desktop leaf projects only the native session-file metadata prefix (cliSessionId, cwd, title), and only after exact registered UUID + canonical root validation. It stops before transcript/configuration/approval fields, rejects unknown prefix layouts, skips links/ambiguous names, limits discovery and caches titles for60s. Never imports private chat bodies or creates registrations from files. This is a narrowly approved display-metadata exception to older no-private-file wording; the native event stream remains the sole reply/status source.
 
+Since Windows rc.162, metadata key order may place title before identity; both must
+still appear before the payload boundary. If desktop title metadata is unavailable,
+the catalog and observed-chat display may read a bounded native transcript fallback
+for an already known exact UUID/root: native custom title first, then the first
+public user prompt's first line (80 characters). Only head/tail 128 KiB windows and
+lines up to 16 KiB are inspected; prompt fallback comes only from the head. Meta,
+tool, sidechain and local-command content is excluded. Cached display titles track
+file length/modification time. This display fallback creates no registrations,
+provider calls, model activity or transcript/store writes and is never routing
+authority. Missing or unverifiable sources stay unnamed. Desktop titles win in
+list projections; existing archive/lease filters remain in force.
+
 Desktop's explicit Connect Claude Code action discovers the bundled supported native engine and uses only official plugin administrative CLI commands. No session launch/resume, prompt, model call, force reload or interruption. Reuse a proven live publisher before any administrative command. Otherwise inspect both installed and SDK-inline configuration identities; complete saved config returns WAITING_SESSION without rotating credentials. First configuration uses stdin only, no secret argv/file/clipboard/IPC response. A refused/partial attempt revokes only its newly minted credential, retains original tasks and does not claim connected. Different Host configuration is not overwritten. Only a real fresh callback is CONNECTED. Mobile and MCP have no administrative connect surface; manual setup is hidden under connection management.
 
 560frontend/61files,229Core/2ignored,236Host/33ignored + main1 PASS;9scoped Host cases cover identity/privacy/duplicate/failed/repeated setup. Read-only actual Desktop title projection PASS with an existing registered session, no provider/model/write. Fictional desktop1280x900/phone430x932 has no horizontal overflow, visible footer, exact duplicate-title selection/keyboard routing, connect1/manual-setup0/send0. First-time app-owned real installation/configuration and complete naturally arriving Bridge reply remain unverified. Existing caller environment's blocked agent credential-write operation was not retried or moved behind this feature; new secret-writing native checks are fixtures only. Public Windows/release/install gates pending.
@@ -64,7 +124,7 @@ a separate diagnostic update; successful installation is not live acceptance.
 ## 2026-10-12 continuation: live observation authorized
 
 The owner is already using Desktop Code and asked to see naturally arriving replies
-in Agbrio. Observation setup, packaging and safe activation may continue; the
+in Starling. Observation setup, packaging and safe activation may continue; the
 original no-send/no-extra-model-request restriction remains. Do not restart the
 active Code engine, force plugin reload, submit a prompt or resume a duplicate CLI
 session. A pending cache-invalidating reload must be left pending. Native observation
@@ -77,6 +137,18 @@ scope repaired that compatibility error; strict validation and7offline fixtures 
 Permission observation has a native error handler that passes through unchanged.
 These results prove packaging/API compatibility, not an observed real reply.
 
+## Diagnosing an absent publisher
+
+Claude Code 2.1.345 rejects 0.1.30 before activation because the hook passes
+the SDK handle to a nested helper. Keep all helpers receiving that handle at
+module scope. From 0.1.31, `/starling-status` registers before session identity
+and reports missing or invalid options even if publishing cannot start.
+A module rejected before activation cannot supply a command. In that case
+run the local owner CLI `CheckClaudePlugin` (rc.258+) to check the package and
+the user cache. After a compatible update reload the original idle session,
+then check a fresh authenticated heartbeat and that session's input readiness
+on its next normal turn. A transcript update alone cannot confirm recovery.
+
 ## Implemented boundary
 
 `CLAUDE_CODE` is an exact-role Bridge provider. `ClaudeCodeAdapter` owns native
@@ -85,7 +157,7 @@ session UUID + canonical local cwd verification, supported engine version,
 Display labels and Desktop panes never route. Only explicit owner binding creates
 a business endpoint; catalog registration is not automatic takeover.
 
-The official Mods plugin in `tools/claude-code-plugin` registers observation
+The official Mods plugin in `tools/starling-plugin` registers observation
 hooks only. Desktop Mods require Claude Code2.1.286 or later per the current
 official documentation. An executable's Desktop app version is not the engine
 version and does not prove compatibility. Runtime acceptance is still OPEN.
@@ -115,7 +187,7 @@ revocation. Generating/copying config does not install, start or configure Claud
 Mobile may inspect the directory/select a live session but cannot mint credentials.
 
 The plugin's `hostUrl` accepts only a literal loopback HTTP origin and port from
-Agbrio. Its token option is marked `sensitive` for Claude's secure config storage.
+Starling. Its token option is marked `sensitive` for Claude's secure config storage.
 Do not paste this private setup into dot or publish it. The event endpoint rejects
 browser Origin and public proxy/Cloudflare headers; mobile/OAuth credentials do
 not grant event publishing. Catalog responses contain metadata only. Registered
@@ -206,7 +278,7 @@ and a real reply at the bound Bridge remain OPEN until observed.
    generate one observation configuration. Keep it local and private.
 2. Add the shown packaged plugin directory as a local marketplace:
    `claude plugin marketplace add "<plugin-directory>"`.
-3. Install `claude plugin install agbrio-bridge@agbrio-observation --scope user`.
+3. Install `claude plugin install starling-agents@starling --scope user`.
    This administrative command does not start a model session.
 4. Fill `hostUrl` and the sensitive `token` in the native plugin configuration
    dialog. A trusted local tool may use `plugin configure ... --values-stdin`;
@@ -215,7 +287,7 @@ and a real reply at the bound Bridge remain OPEN until observed.
    safe. Do not use `--force` or spend an uncached request just for validation.
    If warned about cost/cache or restricted policy, leave activation pending.
    Never start/resume a duplicate CLI task to work around it.
-6. Select the published native session UUID + canonical root in Agbrio, explicitly
+6. Select the published native session UUID + canonical root in Starling, explicitly
    save the chosen role, then verify the next naturally occurring complete answer.
    No test message is needed. Binding changes revision; old scoped event filters
    require an explicit client update and cannot be silently treated as current.
@@ -230,7 +302,7 @@ separate authorization rules; this setup does not broaden them.
 Observed defect: callback/init errors were swallowed, leaving no visible failure
 phase. Plugin0.1.2 records sanitized identity/API/delivery stages, HTTP status and
 bounded queue counters; reports only changed failures through the native log; and
-adds immediate `/agbrio-status` without a model/prompt/control call. Initialization
+adds immediate `/starling-status` without a model/prompt/control call. Initialization
 errors pass the original session through. Credential/public-callback guards and
 production write-disable remain unchanged. Loader refusal precedes this command,
 so an absent command requires the actual reload result/load error, not speculation.
@@ -253,14 +325,14 @@ separate Host correction yet. Source publication is not desktop installation.
 
 A live Desktop engine2.1.295 loads local plugin directories through Agent SDK
 initialization. The same cache directory has two administrative configuration
-identities: installed `agbrio-bridge@agbrio-observation` reports hostUrl/token
+identities: installed `starling-agents@starling` reports hostUrl/token
 configured, but `claude --plugin-dir "<exact-plugin-directory>" plugin configure
-agbrio-bridge@inline --json` reports both unset. This is a verified configuration
+starling-agents@inline --json` reports both unset. This is a verified configuration
 namespace difference; fixing it still requires genuine publisher acceptance and
 must not be called the proven complete root cause before that result.
 
 An actual Desktop `/reload-plugins` local-command result was recorded, but no
-publisher registration followed. `/agbrio-status` subsequently appeared as plain
+publisher registration followed. `/starling-status` subsequently appeared as plain
 user text with no native local-command receipt and encountered the plan limit.
 Do not recommend this slash diagnostic in the current Desktop integration until
 the running command registry is independently proven. Do not use a prompt or
@@ -281,7 +353,7 @@ Host correction is published source only; no replacement installer was released.
 
 ## Live publisher registration after owner-local inline configuration
 
-The owner saved hostUrl/token under agbrio-bridge@inline using official CLI stdin locally; no secret was submitted to the assistant. The Host now records the exact original session/root, engine2.1.295 and a continuously refreshed publisher lease. This is genuine callback registration, beyond installation or fixture proof. No complete natural reply is recorded yet. Numeric binding remainsrev1 with its former Codex sides and8ACTIVE event subscriptions unchanged; native selection/save and natural reply acceptance remain pending. Rebinding changes revision, so old event filters need an explicit client update. No agent prompt, model request, engine restart or auto-resume modification occurred.
+The owner saved hostUrl/token under starling-agents@inline using official CLI stdin locally; no secret was submitted to the assistant. The Host now records the exact original session/root, engine2.1.295 and a continuously refreshed publisher lease. This is genuine callback registration, beyond installation or fixture proof. No complete natural reply is recorded yet. Numeric binding remainsrev1 with its former Codex sides and8ACTIVE event subscriptions unchanged; native selection/save and natural reply acceptance remain pending. Rebinding changes revision, so old event filters need an explicit client update. No agent prompt, model request, engine restart or auto-resume modification occurred.
 
 ## Selected files and completion notices
 
@@ -289,23 +361,67 @@ Phone and desktop owners can attach selected images/files to an existing Claude 
 
 Plugin0.1.11 supports128 simultaneous exact-turn completion waits; settled history no longer blocks future notices. Unknown delivery is never retried. Update the installed plugin and reload only while the conversation is idle; application installation alone does not update a running plugin. Authenticated heartbeat diagnostics report the loaded version when available.
 
-For an existing official directory installation, refresh only the Agbrio marketplace and update its plugin:
+For an existing official directory installation, refresh only the Starling marketplace and update its plugin:
 
 ```powershell
-claude plugin marketplace update agbrio-observation
-claude plugin update agbrio-bridge@agbrio-observation --scope user
+claude plugin marketplace update starling
+claude plugin update starling-agents@starling --scope user
 ```
 
 Then use Claude Code’s official `/reload-plugins` when the conversation is idle. Never stop a running task merely to update a plugin. The CLI cache version does not prove an already-open session adopted it.
 
+Plugin 0.1.26 keeps observation delivery independent of a queued native prompt's
+completion. The bounded queue (64 content events / 4 MB, plus one coalesced
+heartbeat) reports `AGBRIO_ADAPTER_QUEUE_FULL` and `droppedEvents` instead of
+permanently stopping the publisher. Already admitted event identities remain
+queued and retry on subsequent activity; excess new observation events are
+rejected visibly. This does not discard Host task notices or resend prompts.
+For an affected 0.1.25 session, update the plugin using the official command
+above, then reload in the original session and verify `/starling-status` reports
+0.1.26 and advancing delivery counters. Verify a fresh Host session lease;
+installation alone is not recovery. Host BACKLOG notices remain available for
+read-only review, and UNKNOWN native attempts are never automatically replayed.
+
 
 ## 持续接收 Codex 任务提醒
 
-加载 Agbrio 插件0.1.15后，管理助手可对已经明确委托的 Codex 原生目标使用 `codex_wait` 的 `followGoal: true`。新问题单独提醒，目标最终完成或受阻另行提醒，中间普通进度不打扰。订阅由电脑Host持久保存，重载插件后继续核对，不必每轮重新注册。目标发生替换时只提醒原订阅范围已变，不自动跟随新目标。
+加载 Starling 插件0.1.15后，管理助手可对已经明确委托的 Codex 原生目标使用 `codex_wait` 的 `followGoal: true`。新问题单独提醒，目标最终完成或受阻另行提醒，中间普通进度不打扰。订阅由电脑Host持久保存，重载插件后继续核对，不必每轮重新注册。目标发生替换时只提醒原订阅范围已变，不自动跟随新目标。
 
 MCP连接可读写获授权的Codex对话，但不等于Claude原生通知组件已加载。更新后打开原管理会话；会话仍使用旧插件时，待空闲执行 `/reload-plugins`。重载不等于安装，首次使用请在应用内完成「安装并连接 Claude 完整功能」。原生会话和电脑都需在线；提示已待发不代表实际送达或助手已处理。UNKNOWN不自动重试，只有对应原生用户行回执证明送达。原生提问的回答、任务控制和其他写权限仍受原有授权约束。
 
 
 ## 资源告警过期保护
 
-插件0.1.17对自身持久资源记录做2分钟采样期限校验，包括原生提示真正进入处理前的门。过期只回报失效，不重发；未知的历史发送保留原回执边界。该门不阻止用户直接输入、手机用户回复或Codex任务通知。更新插件缓存后，还需在原会话空闲执行 `/reload-plugins`；查看真实心跳版本，不以安装包/缓存版本代替已加载证明。已在线连接可能被复用，点击连接不等于升级了插件缓存；使用Claude插件管理的更新操作或官方 `claude plugin update agbrio-bridge@agbrio-observation --scope user`。
+插件0.1.17对自身持久资源记录做2分钟采样期限校验，包括原生提示真正进入处理前的门。过期只回报失效，不重发；未知的历史发送保留原回执边界。该门不阻止用户直接输入、手机用户回复或Codex任务通知。管理装后查看 Diagnostics 的在线心跳版本，等待会话自动加载新版；不要要求用户逐个会话执行 reload。已在线连接可能被复用，点击连接不等于升级了插件缓存；使用Claude插件管理的更新操作或官方 `claude plugin update starling-agents@starling --scope user`。
+
+## 2026-11-26 owner default: queue all new Claude messages
+Owner 2026-12-23 supersedes the old QUEUE default: ordinary Claude messages use AUTO (idle SEND, busy native STEER). Only explicitly requested QUEUE waits for idle. Preserve original reviewed payloads and UNKNOWN identities.
+
+## 原生管理会话离线与待送达提示
+
+Claude 通知接收依赖原管理会话中运行的插件和有效心跳租约，独立于 MCP 授权。
+未打开原会话时，Desktop 可能没有该会话的活动插件；Host 无法把持久排队等同于
+原生送达，更不能证明模型开始处理。管理区显示接收在线状态、等待送达和 UNKNOWN
+数量。接收离线且完成通知积压至少一分钟时，Host 会发一次本地桌面提醒；无需开启
+巡检，不调用 Claude API，不自行打开/聚焦原生窗口。操作系统可能屏蔽桌面提醒，
+管理区状态仍可查看。恢复方式是在 Claude Desktop 打开原管理对话，核对插件心跳。
+Host 保留原通知身份；UNKNOWN 不因重连、提示或刷新自动重发。此提示和告警不代表
+Claude Desktop 的后台会话保活问题已解决。
+
+## 0.1.30 原会话恢复
+
+在本机所有者 CLI 执行 `ConnectClaudePlugin` 并检查插件更新到 0.1.30。升级时已指定 `-ConnectClaudePlugin` 的，先核对该次结果，不重复调用。
+待原会话空闲，在该会话执行 `/reload-plugins`。如果重载没有触发会话开始事件，
+在同一原生会话输入一句话，主回合开始或结束都能补建身份。只有回合结束时，
+缺少匹配开轮证据的答复保留为待核实。子会话不能唤醒主会话。每个插件实例只建
+一组定时器。已停止实例等同一原生会话重新活动才恢复。
+
+`Diagnostics` 的 `claude.connectionState` 和 `latestExpiresAt` 描述 Host 的授权。
+`ReadConversation` 的 `inputReady` 和 `inputBlocker` 描述这条对话。
+授权有效时，短暂断线由心跳恢复。若 Host 明确拒收心跳并报告缺少注册，
+插件最多补注册两次，直到心跳成功才重置次数。授权过期必须由所有者重新连接。
+手机和桌面的对话框会显示原因。已续权仍使用旧授权的实例需要重载。
+检查原会话的心跳时间重新推进、`inputReady=true`，并确认已加载版本。
+安装、重载和续权都不重发业务消息，UNKNOWN 保留原回执等待核对。
+
+Direct input policy (owner 2026-12-23): use a complete verified local native ID; watching, manager membership and Bridges are not prerequisites. Claude AUTO sends when idle and steers while RUNNING; only explicit QUEUE waits for idle. Native approval/plugin readiness and UNKNOWN non-replay checks remain.

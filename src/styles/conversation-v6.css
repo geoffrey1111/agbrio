@@ -1,4 +1,4 @@
-/* v6 conversation list, add sheet and conversation reader.
+﻿/* v6 conversation list, add sheet and conversation reader.
    Native-app rhythm: hairline rows, one accent for what needs the owner,
    state as small pills. Built on the existing --awr tokens. */
 .v6-home{display:flex;flex-direction:column;gap:6px;padding-bottom:24px}
@@ -23,7 +23,7 @@
 .v6-avatar{position:relative;flex:none;width:42px;height:42px}
 .v6-avatar img{display:block;width:100%;height:100%;border-radius:14px;background:var(--awr-shell)}
 .v6-badge{position:absolute;right:-3px;bottom:-3px;display:grid;place-items:center;width:17px;height:17px;border-radius:6px;border:2px solid var(--awr-canvas);font-size:9px;font-style:normal;font-weight:800;color:#fff;line-height:1}
-.v6-codex{background:#2b2926}
+.v6-codex{background:#2a2928}
 .v6-claude{background:#c2603a}
 .v6-bridge{background:var(--awr-accent)}
 .v6-row-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
@@ -38,7 +38,7 @@
 .v6-state i{position:relative;width:6px;height:6px;border-radius:50%;background:currentColor}
 .v6-state i::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;animation:v6-ring 1.4s cubic-bezier(.2,.6,.3,1) infinite}
 @keyframes v6-ring{from{transform:scale(1);opacity:.7}to{transform:scale(3.2);opacity:0}}
-.v6-unread{position:absolute;right:0;top:36px;width:9px;height:9px;border-radius:50%;background:var(--awr-accent)}
+.v6-unread{position:absolute;right:0;top:36px;width:9px;height:9px;border-radius:50%;background:var(--v7-accent)}
 @keyframes v6-pulse{50%{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.v6-state i::after{animation:none;opacity:0}}
 .v6-empty{display:grid;justify-items:center;gap:8px;padding:48px 16px;text-align:center;color:var(--awr-muted)}
@@ -67,6 +67,15 @@
 .v6-bridge-form{display:flex;flex-direction:column;gap:8px;padding-bottom:4px}
 .v6-bridge-form label{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--awr-muted)}
 .v6-bridge-form input{min-height:44px;padding:10px 12px;border:1px solid var(--awr-line);border-radius:10px;background:var(--awr-canvas);color:var(--awr-ink);font:inherit;font-size:16px}
+.v6-new-conversation-form{flex:1;min-height:0;overflow:hidden;padding-bottom:4px}
+.v6-creation-fields{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:8px}
+.v6-creation-fields>label,.v6-creation-fields>p,.v6-creation-fields>.v6-creation-readiness{flex-shrink:0}
+.v6-new-conversation-form>label,.v6-new-conversation-form>p,.v6-new-conversation-form>button,.v6-creation-readiness{flex-shrink:0}
+.v6-creation-readiness{font-size:13px;line-height:1.5;color:var(--awr-muted)}
+.v6-creation-readiness p{margin:4px 0;overflow-wrap:anywhere}
+.v6-creation-readiness button{min-height:36px;border:1px solid var(--awr-line);border-radius:8px;padding:6px 10px;background:var(--awr-canvas);color:var(--awr-ink);font:inherit}
+.v6-new-conversation-form :is(input,select,textarea){box-sizing:border-box;min-width:0;width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--awr-line);border-radius:10px;background:var(--awr-canvas);color:var(--awr-ink);font:inherit;font-size:16px}
+.v6-new-conversation-form textarea{resize:vertical}
 
 /* conversation reader: native chat layout on top of the existing WatchChat */
 /* The reader fills the content area; only its message list scrolls, so the header and composer stay put. */
@@ -114,10 +123,10 @@
 .v4-watch-chat.v6-chat .v4-chat-message[data-role=user]{transform-origin:100% 100%}
 .v4-watch-chat.v6-chat .v4-chat-message[data-role=assistant]{transform-origin:0 0}
 @keyframes v6-msg{from{opacity:0;transform:translateY(10px) scale(.96)}}
-.v4-watch-chat.v6-chat .v4-chat-send{transition:transform .25s cubic-bezier(.3,1.6,.5,1),background .2s}
+.v4-watch-chat.v6-chat .v4-chat-send{transition:scale .25s cubic-bezier(.3,1.6,.5,1),background .2s}
 .v4-watch-chat.v6-chat .v4-chat-send:not(:disabled){transform:scale(1)}
 .v4-watch-chat.v6-chat .v4-chat-send:disabled{transform:scale(.88)}
-.v4-watch-chat.v6-chat .v4-chat-send:active:not(:disabled){transform:scale(.82)}
+.v4-watch-chat.v6-chat .v4-chat-send:active:not(:disabled){scale:.82}
 .v4-watch-chat.v6-chat .v4-chat-live[data-active=true] svg{animation:v6-spin 1s linear infinite}
 @keyframes v6-spin{to{transform:rotate(360deg)}}
 .v4-watch-chat.v6-chat .v6-followup{animation:v6-msg .3s cubic-bezier(.2,.9,.3,1.25) both}
@@ -136,7 +145,7 @@
 
 .list-pull-indicator>span{max-width:100%;padding-inline:4px;line-height:1.45}.list-pull-indicator{font-size:13px}
 html:has(.list-pull-refresh),body:has(.list-pull-refresh){overscroll-behavior-y:none}
-.v6-pi-child-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:calc(100% - 76px);margin:0 16px 8px 60px;padding:8px 12px;border:0;border-radius:10px;background:transparent;color:var(--text-muted,#857d75);font:inherit;font-size:13px;text-align:left;cursor:pointer}
-@media(hover:hover) and (pointer:fine){.v6-pi-child-toggle:hover{background:var(--surface-muted,#f2f0ed)}}
-.v6-pi-child-list{margin:0 12px 12px 40px;padding:0 0 0 8px;border-inline-start:1px solid var(--border-subtle,#e9e5e0)}
+.v6-pi-child-toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;width:calc(100% - 76px);margin:0 16px 8px 60px;padding:8px 12px;border:0;border-radius:10px;background:transparent;color:var(--text-muted,#817e7a);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+@media(hover:hover) and (pointer:fine){.v6-pi-child-toggle:hover{background:var(--surface-muted,#f1f0ef)}}
+.v6-pi-child-list{margin:0 12px 12px 40px;padding:0 0 0 8px;border-inline-start:1px solid var(--border-subtle,#e7e5e3)}
 .v6-pi-child-list .v6-row{padding-inline:12px}

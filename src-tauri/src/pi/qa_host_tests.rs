@@ -24,11 +24,9 @@ fn isolated_browser_and_native_manager_host() {
     );
     let manager = std::env::var("CODEX_THREAD_ID").expect("actual current Codex thread identity");
     assert!(uuid::Uuid::parse_str(&manager).is_ok());
-    // This path connects only the existing owner-selected shared backend. It
+    // This path connects only through the named transport. It
     // cannot launch a fallback provider or submit a prompt to the parent.
-    let command = crate::shared_codex::transport_command()
-        .unwrap()
-        .expect("existing shared Codex required");
+    let command = crate::codex_light::live_gate_transport_command();
     let mut adapter =
         crate::codex::adapter::CodexAdapter::start_shared_validation(command, Arc::new(|_| {}))
             .unwrap();
@@ -48,12 +46,11 @@ fn isolated_browser_and_native_manager_host() {
         Arc::new(router_core::store::RouterStore::open_at(profile.join("router.db")).unwrap());
     let core = RouterCore {
         store: store.clone(),
-        chatgpt: Arc::default(),
+        
         session: Arc::new(Mutex::new(Session {
             adapter: Some(adapter),
             ..Default::default()
         })),
-        completed_chatgpt_responses: Arc::default(),
     };
     if !profile.join("ready.json").exists() {
         store

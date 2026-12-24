@@ -1,0 +1,14 @@
+{
+  "name": "starling",
+  "owner": {
+    "name": "Starling"
+  },
+  "plugins": [
+    {
+      "name": "starling-agents",
+      "source": "./",
+      "description": "Claude session observation and on-demand Codex conversation messaging through Starling."
+    }
+  ],
+  "description": "Starling plugin for exact local Claude Code sessions."
+}

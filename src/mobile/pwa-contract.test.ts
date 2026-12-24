@@ -70,8 +70,8 @@ describe("MOBILE_WEB_PUSH_V1 PWA contract", () => {
   it("has the installable mobile manifest contract", () => {
     expect(manifest).toMatchObject({
       id: "/mobile",
-      name: "Agbrio · Agent Bridge",
-      short_name: "Agbrio",
+      name: "Starling Agents",
+      short_name: "Starling",
       start_url: "/mobile",
       display: "standalone",
     });

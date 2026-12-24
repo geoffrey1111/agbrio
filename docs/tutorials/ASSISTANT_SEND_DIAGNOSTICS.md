@@ -4,7 +4,7 @@
 claim can leave an approved handoff without `sentAt`. Never replace its hash or
 create another handoff to retry it blindly.
 
-Read `agbrio_receipt` with the original `handoffId` and `expectedHash`. Historical
+Read `starling_receipt` with the original `handoffId` and `expectedHash`. Historical
 receipts use the live grant's exact Bridge/direction/hash scope; reading one does
 not adopt its draft or grant permission to send it. Writes retain draft ownership,
 current binding/source head, actual decision answers and one-attempt claim checks.
@@ -23,7 +23,7 @@ turn or infer completion from SENT. Normal active-turn delivery still uses the
 exact expected turn; idle delivery keeps the existing start path.
 
 If the assistant platform reports only `INVALID_ARGUMENT`, preserve that original
-error, the call time and the original IDs. A new stage/cause from Agbrio can locate
+error, the call time and the original IDs. A new stage/cause from Starling can locate
 the responsible server boundary. An old empty receipt cannot retroactively reveal
 which check failed; current successful metadata reads do not prove the historical
 failure is resolved. Do not disable authentication or repeat a production send
@@ -31,11 +31,11 @@ as a diagnostic test. No credentials, OAuth query URLs or conversation text are
 needed in a bug report.
 
 An UNKNOWN original-chat reply can block later Bridge sends even while the native
-conversation is idle. Read `agbrio_read_chat` and its exact `state.replies` first.
+conversation is idle. Read `starling_read_chat` and its exact `state.replies` first.
 To release future work without claiming old delivery, prepare the existing global
 action flow with operation `ACKNOWLEDGE_UNKNOWN_CHAT` and input
-`{threadId, replyId, generation}`. Ask the owner through `agbrio_ask_action_decision`,
-record the actual answer/reference with `agbrio_answer_action`, and execute with
+`{threadId, replyId, generation}`. Ask the owner through `starling_ask_action_decision`,
+record the actual answer/reference with `starling_answer_action`, and execute with
 `ruleId=null, useOwnerAnswer=true`. Routine review and brief rules cannot bypass
 this operation's owner-answer requirement. It applies the existing checked-but-
 still-unknown marker, never sends and never makes the old request replayable.

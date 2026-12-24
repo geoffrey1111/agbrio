@@ -9,7 +9,7 @@ pub(super) fn eligible(c:&Connection,seq:i64)->Result<Option<bool>,String>{
 }
 impl RouterStore {
  pub fn child_result_event_target(&self,seq:i64)->Result<Option<(String,String)>,String>{self.with_connection(|c|c.query_row("SELECT root,child FROM child_result_events WHERE sequence=?1",[seq],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(db_error))}
- pub fn child_results_enabled(&self,root:&str)->Result<bool,String>{self.with_connection(|c|{let w=codex_watch::chat_context(c,root)?;c.query_row("SELECT EXISTS(SELECT 1 FROM child_result_preferences WHERE root=?1 AND cwd=?2 AND generation=?3 AND enabled=1)",params![root,w.cwd,w.generation],|r|r.get(0)).map_err(db_error)})}
+ pub fn child_results_enabled(&self,root:&str)->Result<bool,String>{self.with_connection(|c|{let w=codex_watch::send_context(c,root)?;c.query_row("SELECT EXISTS(SELECT 1 FROM child_result_preferences WHERE root=?1 AND cwd=?2 AND generation=?3 AND enabled=1)",params![root,w.cwd,w.generation],|r|r.get(0)).map_err(db_error)})}
  pub fn set_child_results(&self,root:&str,generation:i64,enabled:bool,baseline:&[(String,String)])->Result<(),String>{self.with_connection(|c|{
   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;let w=codex_watch::chat_context(&tx,root)?;if !w.enabled||w.generation!=generation{return Err("REPLY_TARGET_CHANGED_REFRESH".into())}
   tx.execute("INSERT INTO child_result_preferences VALUES(?1,?2,?3,?4,?5) ON CONFLICT(root) DO UPDATE SET cwd=excluded.cwd,generation=excluded.generation,enabled=excluded.enabled,enabled_at=excluded.enabled_at",params![root,w.cwd,generation,enabled,now()]).map_err(db_error)?;

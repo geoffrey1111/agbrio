@@ -1,3 +1,4 @@
+import {badgeLogo} from './AgentLogo';
 import {useState,type CSSProperties} from 'react';
 import {ChevronRight} from 'lucide-react';
 import {t,tc,useLanguage} from '../../i18n';
@@ -10,7 +11,7 @@ export function ChildTreeList({model,onOpen,selectedKey,label,expandEnded=false}
  useLanguage();
  const [endedOpen,setEndedOpen]=useState(expandEnded);
  const node=(e:ChildEntry)=><button type="button" key={`${e.kind}:${e.key}`} className="v7-tree-node" data-tone={e.tone} data-kind={e.kind} data-depth={Math.min(e.depth,3)} style={{'--v7-tree-depth':Math.min(Math.max(e.depth,1),3)-1} as CSSProperties} aria-current={selectedKey===e.key?'true':undefined} onClick={()=>onOpen(e)}>
-  <span className={`v7-tree-badge v7-tree-${e.kind}`} aria-hidden>{e.kind==='pi'?'π':'✳'}</span>
+  <span className={`v7-tree-badge v7-tree-${e.kind}`} style={badgeLogo(e.kind==='pi'?'pi':'claude')} aria-hidden/>
   <span className="v7-tree-title" title={e.title}>{e.title}</span>
   {e.tone==='new'&&<i className="v7-result-dot" role="img" aria-label={t('有新结果')}/>}
   <span className="v7-status" data-tone={statusTone(e)}>{e.label}</span>

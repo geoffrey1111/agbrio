@@ -1,0 +1,8 @@
+/* Each app's own mark, always on white. */
+html .agent-mark{display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;border-radius:9px;background:var(--v7-bg-sunken);color:var(--v7-ink-2);font-size:13px;font-weight:650;letter-spacing:-.01em}
+html .agent-mark[data-logo=true]{border:1px solid var(--v7-line);background:#fff center/62% no-repeat}
+html .v6-avatar .v6-badge[data-logo],html .v7-tree-badge:is(.v7-tree-pi,.v7-tree-claude){background-color:#fff;background-position:center;background-size:72%;background-repeat:no-repeat}
+html .v6-avatar .v6-badge[data-logo]{width:19px;height:19px;right:-4px;bottom:-4px;border-radius:50%;border:0;box-shadow:0 0 0 1px var(--v7-line-strong)}
+html .v6-pi-child-list .v6-avatar .v6-badge[data-logo],html .v6-todo-title .v6-avatar .v6-badge[data-logo]{width:16px;height:16px}
+.agent-mark+strong{flex:1;min-width:0;text-align:start}
+html .first-run-agent-options .agent-mark{flex:0 0 32px;min-width:32px}

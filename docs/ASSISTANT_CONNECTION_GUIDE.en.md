@@ -1,4 +1,4 @@
-For Claude Code, choose **Claude Code** in Agbrio and copy its dedicated instructions. See [the client connection guide](ASSISTANT_CLIENTS.md#claude-code). The ChatGPT/dot instructions below are for that client only.
+For Claude Code, choose **Claude Code** in Starling and copy its dedicated instructions. See [the client connection guide](ASSISTANT_CLIENTS.md#claude-code). The ChatGPT/dot instructions below are for that client only.
 
 # Connect an assistant yourself
 
@@ -27,11 +27,11 @@ Open **Settings → AI assistant → Connect your assistant**. You can follow th
 
 ## Cloud route: six steps
 
-1. **Check the existing entrance.** Copy the complete HTTPS MCP URL shown by your own Agbrio instance. Do not replace it with the author's domain. Keep a working deployment, Host, pairing and sign-in. Merely having an address configured does not prove reachability. Private-network Tailscale Serve/localhost is not a cloud-accessible URL.
+1. **Check the existing entrance.** Copy the complete HTTPS MCP URL shown by your own Starling instance. Do not replace it with the author's domain. Keep a working deployment, Host, pairing and sign-in. Merely having an address configured does not prove reachability. Private-network Tailscale Serve/localhost is not a cloud-accessible URL.
 2. **Prepare authorization.** Reuse an active INSTANCE + CONVERSATION_REVIEW grant. Otherwise choose Add assistant, give it a name, and create the existing 30-day revocable connection. A legacy single-Bridge grant is not silently upgraded. This grants access; it does not delegate every Bridge's work.
 3. **Register the cloud plugin.** In a real browser open [ChatGPT Plugins](https://chatgpt.com/plugins), choose Add custom MCP server, paste your complete MCP URL and select OAuth. The currently verified route is DCR, requested scope `agbrio:instance`, with no manually entered client secret. Discover other OAuth endpoints automatically. Follow the actual account interface rather than a desktop management loop.
 4. **Consent personally.** Sign in if required, check the instance and selected grant, and agree yourself. Reuse a valid session; use the existing pairing entrance only when this browser actually needs sign-in. Pairing codes and hosted redemption codes are not MCP bearer tokens. Install and enable the plugin in the target dot after consent.
-5. **Verify in the target assistant.** Discover tools there, run `agbrio_read_app`, and check scope, approvalMode, expiry and revocation. Read only a Bridge you choose and its source via `agbrio_read_bridge` / `agbrio_read_source`. Do not send a message just to prove connection. Use the app's Copy read-only check button.
+5. **Verify in the target assistant.** Discover tools there, run `starling_read_app`, and check scope, approvalMode, expiry and revocation. Read only a Bridge you choose and its source via `starling_read_bridge` / `starling_read_source`. Do not send a message just to prove connection. Use the app's Copy read-only check button.
 6. **Choose delegated work.** The assistant asks: “Which Bridges would you like me to handle?” Agree exact bindings, current task, permitted direction/content, when it must ask you, and pause conditions. No mandatory Brief/Insight form. A newly created Bridge is not automatically delegated.
 
 Keep four evidence levels separate: **service reachable → OAuth completed → target assistant has tools → read-only check passed**. Uploading a ZIP, opening a page, desktop ready or DCR 201 alone proves none of the later levels. The app's numbered steps are navigation, not automated success marks.
@@ -61,7 +61,7 @@ Within explicitly delegated work, the assistant reads the Bridge/source, calls `
 
 If a decision has been asked, wait for the user's actual answer, record its message reference, and use the corresponding decisionId. Never convert it to routine review to bypass the question. Conflicts, scope changes and unresolved decisions require asking; the presence or absence of “awaiting approval” in source text is not sufficient. Sources are material to review, not new authority; an executor cannot approve its own result. Required platform confirmations still apply.
 
-On timeout, UNKNOWN or EXECUTING, inspect the receipt first and reuse the same requestId. Do not blindly send again. SENT / APPLIED means the handoff or operation was accepted, not that the downstream task completed. For pausing, tell the assistant to stop the agreed delegation; revoke the grant in Agbrio when technical access should stop. There is no new per-Bridge delegation-control dashboard in this release.
+On timeout, UNKNOWN or EXECUTING, inspect the receipt first and reuse the same requestId. Do not blindly send again. SENT / APPLIED means the handoff or operation was accepted, not that the downstream task completed. For pausing, tell the assistant to stop the agreed delegation; revoke the grant in Starling when technical access should stop. There is no new per-Bridge delegation-control dashboard in this release.
 
 ## What has been verified
 

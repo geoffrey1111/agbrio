@@ -13,8 +13,8 @@ if($Installer){
  # missing branded entries must be recreated and legacy/pinned links retargeted.
  $qaDesktop=[Environment]::GetFolderPath('DesktopDirectory')
  $qaPrograms=[Environment]::GetFolderPath('Programs')
- $qaShortcut=Join-Path $qaDesktop 'Agbrio.lnk'
- $qaMenu=Join-Path $qaPrograms 'Agbrio/Agbrio.lnk'
+ $qaShortcut=Join-Path $qaDesktop 'Starling.lnk'
+ $qaMenu=Join-Path $qaPrograms 'Starling/Starling.lnk'
  $qaOld=Join-Path $agbrioRoot 'Legacy App With Spaces'
  New-Item -ItemType Directory -Path $qaOld -Force|Out-Null
  [IO.File]::WriteAllText((Join-Path $qaOld 'ai-work-router.exe'),'fictional old install; never executed')
@@ -43,11 +43,9 @@ if($Installer){
 }else{throw 'Installer or diagnostic InstalledImage required.'}
 $agbrioExecutable=Join-Path $agbrioInstall 'ai-work-router.exe'
 if(!(Test-Path -LiteralPath $agbrioExecutable)){throw 'Installed application missing.'}
-# The default installer must retain shared helpers while omitting Chromium.
-if(Test-Path -LiteralPath (Join-Path $agbrioInstall 'browser-executor/chromium/chrome.exe')){throw 'CHROMIUM_STILL_BUNDLED'}
-if(!(Test-Path -LiteralPath (Join-Path $agbrioInstall 'browser-executor/node_modules/ws/index.js'))){throw 'SHARED_WS_MISSING_FROM_LITE_PACKAGE'}
-if(!(Test-Path -LiteralPath (Join-Path $agbrioInstall 'browser-executor/browser-package.mjs'))){throw 'OPTIONAL_BROWSER_PREPARATION_MISSING'}
-@{chromiumBundled=$false;sharedWsPresent=$true;preparationPresent=$true}|ConvertTo-Json|Set-Content (Join-Path $agbrioRoot 'optional-browser-proof.json') -Encoding utf8
+# The installer ships the Node runtime for the hosted connector and no browser component.
+if(!(Test-Path -LiteralPath (Join-Path $agbrioInstall 'browser-executor-node.exe'))){throw 'NODE_RUNTIME_MISSING'}
+if(Test-Path -LiteralPath (Join-Path $agbrioInstall 'browser-executor')){throw 'BROWSER_COMPONENT_STILL_BUNDLED'}
 
 $agbrioStart=[Diagnostics.ProcessStartInfo]::new($agbrioExecutable)
 $agbrioStart.UseShellExecute=$false
@@ -67,9 +65,9 @@ try{
  if(!$agbrioSession){throw 'Fresh installed Host did not start.'}
  # Verify the actual installed reminder payload and route, without registering
  # a wait, creating a credential or contacting any native provider.
- $agbrioPlugin=Join-Path $agbrioInstall 'claude-code-plugin'
+ $agbrioPlugin=Join-Path $agbrioInstall 'starling-plugin'
  $agbrioPluginManifest=Get-Content -LiteralPath (Join-Path $agbrioPlugin '.claude-plugin/plugin.json') -Raw | ConvertFrom-Json
- $agbrioExpectedPluginVersion=(Get-Content -LiteralPath 'tools/claude-code-plugin/.claude-plugin/plugin.json' -Raw | ConvertFrom-Json).version
+ $agbrioExpectedPluginVersion=(Get-Content -LiteralPath 'tools/starling-plugin/.claude-plugin/plugin.json' -Raw | ConvertFrom-Json).version
 if($agbrioPluginManifest.version -cne $agbrioExpectedPluginVersion){throw 'Installed Claude plugin version mismatch'}
  if(!(Test-Path -LiteralPath (Join-Path $agbrioPlugin 'hooks/codex-wait.mjs'))){throw 'Installed Codex wait module missing'}
  $agbrioProbe=@{sessionId='10000000-0000-4000-8000-000000000001';instanceId='20000000-0000-4000-8000-000000000001';cwd=$agbrioRoot;threadId='30000000-0000-4000-8000-000000000001';generation=1;turnId='40000000-0000-4000-8000-000000000001'} | ConvertTo-Json
@@ -110,8 +108,6 @@ public static class AgbrioSmokeWindow{[DllImport("user32.dll")]public static ext
  if($LASTEXITCODE -ne 0){throw 'Native accessibility harness compile failed.'}
  & $agbrioHarness ($agbrioProcess.MainWindowHandle.ToInt64()) $agbrioRoot
  if($LASTEXITCODE -ne 0){throw 'Fresh installed desktop UI gate failed.'}
- if(Test-Path -LiteralPath (Join-Path $agbrioData 'AIWorkRouter/browser-executor/browser-runtime')){throw 'BROWSER_COMPONENT_DOWNLOADED_DURING_STARTUP'}
- @{chromiumBundled=$false;sharedWsPresent=$true;preparationPresent=$true;startupDownload=$false}|ConvertTo-Json|Set-Content (Join-Path $agbrioRoot 'optional-browser-proof.json') -Encoding utf8
 
 }finally{
  # Only this isolated runner-owned process, never an existing user installation.

@@ -1,14 +1,14 @@
 {
-  "name": "agbrio-observation",
+  "name": "starling",
   "owner": {
-    "name": "Agbrio"
+    "name": "Starling"
   },
   "plugins": [
     {
-      "name": "agbrio-bridge",
-      "source": "./tools/claude-code-plugin",
-      "description": "Claude conversation observation and on-demand Codex messaging through Agbrio."
+      "name": "starling-agents",
+      "source": "./tools/starling-plugin",
+      "description": "Claude session observation and on-demand Codex conversation messaging through Starling."
     }
   ],
-  "description": "Agbrio for Claude Code: follow conversations and communicate with selected Codex threads."
+  "description": "Starling plugin for exact local Claude Code sessions."
 }

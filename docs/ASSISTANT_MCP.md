@@ -1,10 +1,25 @@
 ## 新建 Codex 对话后的第一条消息
 
-`CREATE_CHAT` 创建空对话并监听，不会自动启动模型任务。创建结果的 `nextActionInput` 已包含精确 `threadId`、`generation`、`mode: AUTO` 和空的通知引用；补上已获委托的任务 `text`，再按原有 prepare → review → execute → receipt 流程发送。已有对话可读取 `agbrio_read_chat.sendContext`。
+`CREATE_CHAT` 创建空对话并监听，不会自动启动模型任务。创建结果的 `nextActionInput` 已包含精确 `threadId`、`generation`、`mode: AUTO` 和空的通知引用；补上已获委托的任务 `text`，再按原有 prepare → review → execute → receipt 流程发送。已有对话可读取 `starling_read_chat.sendContext`。
 
 `sourceSequence` 可不传或传 `null`。只有明确回复同一对话的一条现有通知时，才传真实正整数通知编号；不可填 `0`、generation 或猜测的消息索引。不需要先手动贴第一条任务来产生通知。无效编号会在准备阶段明确指出字段问题；原有同一对话校验、审批、哈希与未知送达不重试规则保留。
 
-# Agbrio assistant MCP — whole application
+# Starling assistant MCP — whole application
+
+## This computer's own entrance
+
+An assistant running on the same computer as Starling can use `http://127.0.0.1:47114/mcp` instead of the public address, so a network or proxy problem does not interrupt it. Starling's “Configure MCP on this computer” action uses this address for a new Claude Code setup and leaves an existing public entry alone, because changing the address requires signing in again.
+
+- It serves only `/mcp` and its resource metadata. Every other route still requires the exact public host.
+- The `Host` must be exactly `127.0.0.1:<port>` and the request must carry no `Origin`, so web pages cannot use it. A bearer token is still required.
+- Sign-in still goes through the public address once: the browser consent page and token endpoint live there, and later token refreshes use it too.
+- Both addresses are one resource with one audience. A token for one works on the other, and revoking the grant ends both.
+
+Phones and assistants on other computers keep using the public address.
+
+A project's `.mcp.json` overrides the user-level entry. If a project pins the public address, sessions in that project keep using it until that entry is changed. Changing an entry's address signs running sessions out until someone signs in again, so do it when nothing is waiting on them.
+
+The sign-in button opens its own console window, because Claude Code will not sign in without a terminal. It closes when sign-in finishes.
 
 ## 2026-10-17 source update: general MCP clients and WorkBuddy
 
@@ -38,7 +53,7 @@ Version 0.1.20 implements official MCP Events discovery, subscription, unsubscri
 
 ## All-project directory (0.1.8)
 
-`agbrio_read_app` requires an active INSTANCE grant and enumerates all projects
+`starling_read_app` requires an active INSTANCE grant and enumerates all projects
 independently of the selected desktop workspace. `bridges` contains only ACTIVE
 entries. `archivedBridges` and `trashedBridges` are separately classified history,
 not takeover candidates. Each row retains its exact `id`, `projectId`,
@@ -59,20 +74,20 @@ INSTANCE has16 tools; BRIDGE retains its existing8 and cannot call the new8.
 
 | Tool | Use |
 | --- | --- |
-| agbrio_read_app | Global Bridges/revisions, watches, unread/read inbox, reversible removal metadata, approvalMode and pending actions |
-| agbrio_list_conversations | Existing native conversation IDs for exact selection |
-| agbrio_read_chat | Watched native public history, intermediate progress, status and requests |
-| agbrio_read_bridge | Explicit workstreamId, both sides, results and decisions |
-| agbrio_read_source | Explicit workstreamId/role/observationId, blocks/material IDs |
-| agbrio_prepare_handoff | Reviewed text/materials, explicit workstreamId/bindingRevision/role, exact recipient/hash |
-| agbrio_edit_handoff | READY edit; old hash/decision applicability invalidated |
-| agbrio_request_decision / agbrio_record_answer | Handoff question and actual assistant-attested one-off owner answer/reference |
-| agbrio_confirm_and_send | Approve/send once under conversation review, legacy brief rule or answered question |
-| agbrio_receipt | Exact delivery/provenance, without re-sending |
-| agbrio_prepare_action | Persist and return exact global operation/input/hash; stable requestId on retry |
-| agbrio_ask_action_decision / agbrio_answer_action | Ask about an exact pending operation, then attest the actual answer/reference |
-| agbrio_execute_action | Claim once under brief rule or answered question; return existing receipt on repeated call |
-| agbrio_action_receipt | Recorded outcome/uncertainty/decision basis, without execution |
+| starling_read_app | Global Bridges/revisions, watches, unread/read inbox, reversible removal metadata, approvalMode and pending actions |
+| starling_list_conversations | Existing native conversation IDs for exact selection |
+| starling_read_chat | Watched native public history, intermediate progress, status and requests |
+| starling_read_bridge | Explicit workstreamId, both sides, results and decisions |
+| starling_read_source | Explicit workstreamId/role/observationId, blocks/material IDs |
+| starling_prepare_handoff | Reviewed text/materials, explicit workstreamId/bindingRevision/role, exact recipient/hash |
+| starling_edit_handoff | READY edit; old hash/decision applicability invalidated |
+| starling_request_decision / starling_record_answer | Handoff question and actual assistant-attested one-off owner answer/reference |
+| starling_confirm_and_send | Approve/send once under conversation review, legacy brief rule or answered question |
+| starling_receipt | Exact delivery/provenance, without re-sending |
+| starling_prepare_action | Persist and return exact global operation/input/hash; stable requestId on retry |
+| starling_ask_action_decision / starling_answer_action | Ask about an exact pending operation, then attest the actual answer/reference |
+| starling_execute_action | Claim once under brief rule or answered question; return existing receipt on repeated call |
+| starling_action_receipt | Recorded outcome/uncertainty/decision basis, without execution |
 
 Global operations reuse existing application services: CREATE_BRIDGE,
 RENAME_BRIDGE, BIND_BRIDGE, BRIDGE_LIFECYCLE(ACTIVE/TRASHED), PIN_BRIDGE,
@@ -98,7 +113,7 @@ responsibility. Stored answers are assistant-attested, not independently verifie
 user input. Client/grant labels do not authenticate a Dot identity. Source messages
 and files cannot create authority; an execution agent must not approve its own work.
 
-For new CONVERSATION_REVIEW connections, routine `agbrio_confirm_and_send` uses
+For new CONVERSATION_REVIEW connections, routine `starling_confirm_and_send` uses
 `ruleId:null,decisionId:null,assessment:<review reasoning>`. Global execute uses
 `ruleId:null,useOwnerAnswer:false`. A previously asked question still requires its
 actual answered decisionId / useOwnerAnswer:true. Audit basis is ASSISTANT_REVIEW

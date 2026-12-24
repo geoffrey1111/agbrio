@@ -4,7 +4,7 @@ import {installStandaloneTopEdge} from "./mobile/standaloneTopEdge";
 
 const mobile=location.pathname.startsWith("/mobile");
 const startup=document.getElementById("aiwr-startup");
-startup?.setAttribute("aria-label",t("Agbrio 正在连接"));
+startup?.setAttribute("aria-label",t("Starling 正在连接"));
 const startupStatus=document.getElementById("aiwr-startup-status");
 if(startupStatus)startupStatus.textContent=t("正在连接…");
 const startupRetry=document.getElementById("aiwr-startup-retry");

@@ -21,14 +21,14 @@ pub(crate) fn fingerprint(g:&MobileCodexGoal)->String{
 }
 pub(crate) fn target(core:&RouterCore,thread:&str)->Result<GoalTarget,String>{target_for_store(&core.store,thread)}
 fn target_for_store(store:&crate::RouterStore,thread:&str)->Result<GoalTarget,String>{
- let context=store.codex_chat_context(thread)?;
+ let context=store.send_chat_context(thread)?;
  let mut t=GoalTarget{thread_id:thread.into(),generation:context.generation,workstream_id:None,binding_revision:None,role:None,endpoint_id:None};
  if context.generation<0{
   for w in store.active_workstreams()?{let b=store.role_bridge(&w.id)?;
    if let Some(side)=[b.decision,b.execution].into_iter().flatten().find(|s|s.endpoint.provider=="CODEX"&&s.endpoint.external_id==thread){
     t.workstream_id=Some(w.id);t.binding_revision=Some(b.binding_revision);t.role=Some(side.role);t.endpoint_id=Some(side.endpoint.id);return Ok(t);
    }
-  }return Err("GOAL_TARGET_CHANGED".into());
+  }if context.enabled{return Err("GOAL_TARGET_CHANGED".into());}
  }Ok(t)
 }
 fn require_target(core:&RouterCore,t:&GoalTarget)->Result<(),String>{if target(core,&t.thread_id)?!=*t{return Err("GOAL_TARGET_CHANGED".into());}Ok(())}
@@ -38,18 +38,36 @@ pub(crate) fn transition(status:&str,operation:&str)->Result<&'static str,String
 pub(crate) fn controls(core:&RouterCore,g:&MobileCodexGoal,busy:bool,pending:bool)->Result<GoalControls,String>{controls_for_store(&core.store,g,busy,pending)}
 pub(crate) fn controls_for_store(store:&crate::RouterStore,g:&MobileCodexGoal,busy:bool,pending:bool)->Result<GoalControls,String>{
  let identity_complete=g.created_at.as_ref().and_then(Value::as_i64).is_some()&&g.updated_at.as_ref().and_then(Value::as_i64).is_some()&&!g.objective.trim().is_empty();
- let blocked=if !identity_complete{Some("GOAL_IDENTITY_INCOMPLETE".into())}else if pending{Some("GOAL_PENDING_DECISION".into())}else{store.require_goal_control_clear(&g.thread_id).err()};
- Ok(GoalControls{target:target_for_store(store,&g.thread_id)?,can_pause:blocked.is_none()&&g.status=="active",can_resume:blocked.is_none()&&!busy&&matches!(g.status.as_str(),"paused"|"blocked"|"usageLimited"),resume_requires_owner_answer:g.status=="usageLimited",blocked_reason:blocked})
+ let blocked=if !store.send_chat_context(&g.thread_id)?.enabled{Some("GOAL_WATCH_PAUSED".into())}else if !identity_complete{Some("GOAL_IDENTITY_INCOMPLETE".into())}else if pending{Some("GOAL_PENDING_DECISION".into())}else{store.require_goal_control_clear(&g.thread_id).err()};
+ let resume_budget_blocked=g.token_budget.is_some()&&g.status!="active";
+ Ok(GoalControls{target:target_for_store(store,&g.thread_id)?,can_pause:!crate::codex_light::enabled()&&blocked.is_none()&&g.status=="active",can_resume:blocked.is_none()&&g.token_budget.is_none()&&!busy&&matches!(g.status.as_str(),"paused"|"blocked"|"usageLimited"),resume_requires_owner_answer:g.status=="usageLimited",blocked_reason:blocked.or_else(||resume_budget_blocked.then(||"GOAL_FINITE_BUDGET_REQUIRES_OWNER_CLEAR".into()))})
+}
+/// Bounded owner read: metadata and Goal only, without transcript/history scans or resume.
+pub(crate) fn read_owner(core:&RouterCore,thread:&str)->Result<Value,String>{
+ if thread.contains(':'){return Err("GOAL_CODEX_ONLY".into())}
+ let w=crate::watch_chat::send_context(core,thread)?;
+ let mut s=core.session.lock().map_err(|_|"GOAL_SESSION_UNAVAILABLE")?;
+ let a=s.adapter.as_mut().ok_or("GOAL_BACKEND_UNAVAILABLE")?;
+ let meta=crate::watch_chat::metadata(a,&w)?;
+ let busy=meta.pointer("/thread/status/type").and_then(Value::as_str)==Some("active")||a.active_turn_id(thread).is_some();
+ let pending=s.pending_codex_requests.values().any(|r|r.thread_id==thread&&!r.responded);
+ let availability=if crate::codex_light::enabled(){Some(s.adapter.as_mut().ok_or("GOAL_BACKEND_UNAVAILABLE")?.request("agbrio/goal/availability",json!({"threadId":thread}))?)}else{None};
+ let g=read_codex_goal_from_session(&mut s,thread)?;
+ let controls=g.as_ref().map(|g|controls(core,g,busy,pending)).transpose()?;
+ Ok(json!({"threadId":thread,"target":target(core,thread)?,"goal":g,"goalControls":controls,"resumeAvailability":availability,"running":busy,"watchEnabled":w.enabled,"nativeWritePerformed":false}))
 }
 fn checked(core:&RouterCore,s:&mut Session,input:&GoalInput,operation:&str)->Result<MobileCodexGoal,String>{
+ if crate::codex_light::enabled()&&operation!="RESUME_GOAL"{return Err("GOAL_LIGHT_CONNECTION_UNSUPPORTED".into());}
  require_target(core,&input.target)?;core.store.require_goal_control_clear(&input.target.thread_id)?;
+ if crate::codex_light::enabled(){let availability=s.adapter.as_mut().ok_or("GOAL_BACKEND_UNAVAILABLE")?.request("agbrio/goal/availability",json!({"threadId":input.target.thread_id}))?;if availability["canResume"]!=true{return Err(availability["reason"].as_str().unwrap_or("GOAL_ROUTE_UNAVAILABLE").into())}}
  if s.pending_codex_requests.values().any(|r|r.thread_id==input.target.thread_id&&!r.responded){return Err("GOAL_PENDING_DECISION".into());}
  let g=read_codex_goal_from_session(s,&input.target.thread_id)?.ok_or("GOAL_NO_LONGER_EXISTS")?;
+ if operation=="RESUME_GOAL"&&g.token_budget.is_some(){return Err("GOAL_FINITE_BUDGET_REQUIRES_OWNER_CLEAR".into())}
  if g.created_at.as_ref().and_then(Value::as_i64).is_none()||g.updated_at.as_ref().and_then(Value::as_i64).is_none()||g.objective.trim().is_empty(){return Err("GOAL_IDENTITY_INCOMPLETE".into());}
  if g.fingerprint!=input.expected_goal_fingerprint{return Err("GOAL_CHANGED_REFRESH".into());}
  transition(&g.status,operation)?;
- let w=core.store.codex_chat_context(&input.target.thread_id)?;let a=s.adapter.as_mut().ok_or("GOAL_BACKEND_UNAVAILABLE")?;
- let meta=crate::watch_chat::metadata(a,&w)?;
+ let w=core.store.codex_chat_context(&input.target.thread_id)?;if !w.enabled{return Err("GOAL_WATCH_PAUSED".into())}let a=s.adapter.as_mut().ok_or("GOAL_BACKEND_UNAVAILABLE")?;
+ let meta=crate::watch_chat::write_metadata(a,&w)?;
  if operation=="RESUME_GOAL"&&a.latest_turn_diagnostic(&g.thread_id).is_some_and(|d|d.will_retry==Some(true)){return Err("GOAL_NATIVE_RETRY_PENDING".into());}
  if operation=="RESUME_GOAL"&&(meta.pointer("/thread/status/type").and_then(Value::as_str)==Some("active")||a.active_turn_id(&g.thread_id).is_some()) {return Err("GOAL_TURN_ALREADY_RUNNING".into());}
  Ok(g)
@@ -58,6 +76,7 @@ pub(crate) fn validate(core:&RouterCore,input:&GoalInput,operation:&str)->Result
  let mut s=core.session.lock().map_err(|_|"GOAL_SESSION_UNAVAILABLE")?;checked(core,&mut s,input,operation).map(|_|())
 }
 pub(crate) fn apply(core:&RouterCore,id:&str,input:GoalInput,operation:&str,allow_usage_resume:bool)->Result<GoalControlReceipt,String>{
+ if operation=="PAUSE_GOAL"{core.store.override_member_auto_continue(&input.target.thread_id,None)?;}
  apply_inner(core,id,input,operation,allow_usage_resume,None)
 }
 pub(crate) fn recover_model_failure(core:&RouterCore,id:&str,input:GoalInput,failed_turn:&str)->Result<GoalControlReceipt,String>{
@@ -83,7 +102,7 @@ fn apply_inner(core:&RouterCore,id:&str,input:GoalInput,operation:&str,allow_usa
    // to attach to the already verified paused/blocked/usageLimited Goal.
    // Those states cannot automatically continue before the reviewed status set.
    let resumed=a.request_with_timeout("thread/resume",json!({"threadId":input.target.thread_id,"excludeTurns":true}),crate::codex::adapter::WRITE_READINESS_TIMEOUT)?;
-   if resumed.pointer("/thread/id").and_then(Value::as_str)!=Some(&input.target.thread_id)||resumed.pointer("/thread/cwd").and_then(Value::as_str)!=Some(&context.cwd){return Err("GOAL_TARGET_CHANGED".into());}
+   if !router_core::codex::identity::matches_thread(&resumed["thread"],&input.target.thread_id,&context.cwd){return Err("GOAL_TARGET_CHANGED".into());}
    s.ready_threads.insert(input.target.thread_id.clone());
   }
   let rechecked=checked(core,&mut s,&input,operation)?;
@@ -104,3 +123,7 @@ fn apply_inner(core:&RouterCore,id:&str,input:GoalInput,operation:&str,allow_usa
 }
 
 #[cfg(test)]#[path="goal_control_tests.rs"]mod tests;
+#[cfg(test)]#[path="goal_replace_tests.rs"]mod replace_tests;
+
+#[path="goal_replace.rs"]mod replacement;
+pub(crate) use replacement::{ReplaceInput,replace as replace_owner};

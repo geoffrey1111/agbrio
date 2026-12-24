@@ -1,5 +1,7 @@
 # Native Goal status and controls
 
+On Windows the [light connection](CODEX_LIGHT_CONNECTION.md) does not write Goals, so Starling shows Goal status there and changes are made in Codex itself. This covers the controls on platforms that keep the independent app-server.
+
 Agbrio0.1.27 synchronizes the existing Codex Goal. It displays native objective,
 status, elapsed accounting, usage and current turn diagnostics, and controls the
 same Goal through the native protocol. It does not implement another Goal engine.
@@ -30,12 +32,12 @@ permission to replay an old handoff.
 
 ## Assistant workflow
 
-1. Read `agbrio_read_chat` for the exact delegated chat. `state.goal` includes
+1. Read `starling_read_chat` for the exact delegated chat. `state.goal` includes
    the native fields plus fingerprint; `state.goalControls.target` carries exact
    threadId/generation and the current Bridge/revision/role/endpoint when bound.
    Check native pending questions, owner decisions, original UNKNOWN/SENDING
    receipts, latest turn diagnostics and the owner's current instructions.
-2. Prepare `PAUSE_GOAL` or `RESUME_GOAL` through `agbrio_prepare_action`, using
+2. Prepare `PAUSE_GOAL` or `RESUME_GOAL` through `starling_prepare_action`, using
    input `{target: state.goalControls.target, expectedGoalFingerprint: state.goal.fingerprint}`.
    Keep one requestId and review its exact payloadHash. Do not write an objective,
    tokenBudget, accounting, new chat input or a replayed handoff in this operation.

@@ -4,9 +4,9 @@ import {describe, expect, it} from "vitest";
 
 const css = readFileSync(resolve(process.cwd(), "src/styles/agbrio-v7.css"), "utf8");
 
-describe("agbrio v7 token layer", () => {
-  it("keeps the brand accent and warm neutrals", () => {
-    for (const token of ["--v7-accent:#b4532a", "--v7-bg:#f7f6f4", "--v7-ink:#1e1b18", "--v7-muted:#766e66", "--v7-run:#2c7a57", "--v7-fail:#c0453a"]) expect(css).toContain(token);
+describe("starling v7 token layer", () => {
+  it("keeps the brand accent on softly warm paper", () => {
+    for (const token of ["--v7-accent:#b84d0c", "--v7-bg:#f8f6f2", "--v7-ink:#1d1c1a", "--v7-muted:#6b6761", "--v7-run:#1d6f63", "--v7-fail:#b23a30"]) expect(css).toContain(token);
   });
   it("re-maps the shared tokens older surfaces read", () => {
     for (const token of ["--awr-canvas", "--awr-ink", "--awr-muted", "--awr-accent", "--awr-line", "--awr-warning", "--r2-accent", "--r2-muted"]) expect(css).toMatch(new RegExp(`${token}:var\\(--v7-`));

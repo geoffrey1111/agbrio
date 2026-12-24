@@ -1,4 +1,4 @@
-.claude-task-tree,.v4-chat-collaboration{margin:12px 0;padding:10px 14px;border:1px solid var(--line,#d8d5d0);border-radius:12px;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.claude-task-tree,.v4-chat-collaboration{margin:12px 0;padding:10px 14px;border:1px solid var(--line,#d7d5d3);border-radius:12px;min-width:0;overflow-wrap:anywhere;font-size:14px}
 .claude-task-tree summary,.v4-chat-collaboration summary{cursor:pointer;min-height:24px;line-height:1.6}
 .claude-task-tree summary:focus-visible,.v4-chat-collaboration summary:focus-visible{outline:2px solid currentColor;outline-offset:4px}
 .claude-task-tree p{font-size:13px;line-height:1.6;margin:8px 0}
@@ -9,7 +9,7 @@
 .claude-task-tree [data-state=FAILED],.claude-task-tree [data-state=WAITING_DECISION]{font-weight:600}
 .v4-chat-collaboration{align-self:stretch;max-width:100%;background:transparent}
 
-.claude-child-result{min-width:0;width:100%}.claude-child-result>summary{display:flex;justify-content:space-between;gap:12px}.claude-child-result>summary>span:last-child{flex-shrink:0;font-size:13px}.claude-child-messages{padding:8px 0;max-height:55dvh;overflow:auto}.claude-child-messages article{margin:12px 0}.claude-child-messages article>span{font-size:12px;color:var(--text-muted,#777)}.claude-child-toggle{display:flex;align-items:center;gap:8px;min-height:44px}.claude-child-toggle input{width:18px;height:18px}.claude-child-messages button{min-height:44px}.claude-child-user{padding:8px 12px;background:var(--surface-muted,#f3f1ee);border-radius:12px}
+.claude-child-result{min-width:0;width:100%}.claude-child-result>summary{display:flex;justify-content:space-between;gap:12px}.claude-child-result>summary>span:last-child{flex-shrink:0;font-size:13px}.claude-child-messages{padding:8px 0;max-height:55dvh;overflow:auto}.claude-child-messages article{margin:12px 0}.claude-child-messages article>span{font-size:12px;color:var(--text-muted,#777)}.claude-child-toggle{display:flex;align-items:center;gap:8px;min-height:44px}.claude-child-toggle input{width:18px;height:18px}.claude-child-messages button{min-height:44px}.claude-child-user{padding:8px 12px;background:var(--surface-muted,#f2f1f0);border-radius:12px}
 
 .claude-task-tree ul:has(.claude-child-result[open]){max-height:none;overflow:visible}.claude-child-messages{max-height:none;overflow:visible}
 

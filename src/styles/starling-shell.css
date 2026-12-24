@@ -1,0 +1,71 @@
+/* Starling shell: three places in the navigation, MCP & CLI always in sight, settings at the edge. */
+html .r2-router .r2-brand{gap:10px;font-size:18px;letter-spacing:-.01em}
+html .r2-router .r2-rail .agbrio-automation-trigger{min-height:44px;margin-top:8px;padding:6px 13px;border:0;background:var(--v7-ink);color:var(--v7-bg);font-weight:600}
+html .r2-router .r2-rail .agbrio-automation-trigger svg{color:var(--v7-star)}
+html .r2-router .r2-rail .agbrio-automation-trigger:hover{background:var(--v7-ink-2)}
+html .r2-router .r2-rail-settings{position:relative;flex:none;display:flex;align-items:center;justify-content:flex-start;gap:10px;min-height:40px;margin-top:auto;padding:8px 13px;border:0;border-radius:var(--v7-r-ctl);background:transparent;color:var(--v7-ink-2);font-size:var(--v7-fs-row)}
+html .r2-router .r2-rail-settings:hover{background:var(--v7-hover)}
+html .r2-router .r2-rail-settings[aria-current=page]{background:var(--v7-surface);box-shadow:var(--v7-raise);color:var(--v7-ink);font-weight:600}
+html .r2-router .r2-header-settings{display:none}
+
+/* workbench: to-dos and boards share one page */
+.wb-tabs{flex:none;display:flex;gap:4px;align-self:flex-start;margin:0 28px 8px;padding:3px;border-radius:12px;background:var(--v7-bg-sunken)}
+.wb-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:84px;min-height:36px;padding:4px 14px;border:0;border-radius:9px;background:transparent;color:var(--v7-muted);font:inherit;font-size:var(--v7-fs-row);cursor:pointer}
+.wb-tabs button[aria-pressed=true]{background:var(--v7-surface);color:var(--v7-ink);font-weight:600;box-shadow:var(--v7-raise)}
+.wb-tabs button:focus-visible{outline:2px solid var(--v7-act);outline-offset:2px}
+.wb-tabs b{min-width:18px;padding:0 5px;border-radius:9px;background:var(--v7-accent);color:#fff;font-size:var(--v7-fs-meta);font-weight:600;line-height:18px;text-align:center}
+
+@media(max-width:760px),(hover:none) and (pointer:coarse) and (max-width:1100px){
+ html .r2-router .r2-header-settings{display:grid;place-items:center;position:relative;flex:none;width:44px;height:44px;padding:0;background:transparent;color:var(--v7-ink-2)}
+ /* a thin, quiet bar: no panel, no blur, three labels */
+ html .r2-router .r2-mobile-navigation{padding-top:0;background:var(--v7-bg);border-top:1px solid var(--v7-line);backdrop-filter:none;-webkit-backdrop-filter:none}
+ html .r2-router .r2-tabbar{height:50px;max-width:420px;margin:0 auto;padding:0 12px}
+ html .r2-router .r2-tabbar button{height:50px;gap:1px;padding:4px}
+ html .r2-router .r2-tabbar button[aria-current=page]{color:var(--v7-ink);font-weight:600}
+ html .r2-router .r2-tabbar button[aria-current=page] svg{color:var(--v7-ink)}
+ html .r2-router.v3-surface-notifications .v7-head-count{display:none}
+ .wb-tabs{align-self:stretch;margin:0 18px 8px}
+ .wb-tabs button{flex:1;min-height:40px}
+}
+
+/* one sheet of paper: rail, lists and pages share the ground, only cards are lighter */
+html .r2-router .r2-rail{background:var(--v7-bg)}
+html .r2-router :is(.v7-detail-pane,.r2-workspace,.r2-stage,.r2-header){background:var(--v7-bg)}
+html .r2-router:not(.v3-surface-workspace):not(:has(.r2-watch-mount)) .r2-content{background:var(--v7-bg)}
+html .r2-router .r2-rail nav .r2-nav-selection{background:var(--v7-selected)!important;box-shadow:none}
+html .r2-router .r2-rail nav.r2-navigation button[aria-current=page],html .r2-router .r2-rail nav button[aria-current=page][aria-current],html .r2-router .r2-rail-settings[aria-current=page]{background:var(--v7-selected);box-shadow:none}
+/* unknown models say nothing useful in a list */
+html .r2-router .v6-row-meta .v7-model[data-unknown]{display:none}
+.v6-creation-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;flex-shrink:0}
+.v6-creation-pair>label{display:grid;gap:6px;min-width:0}
+
+@media(min-width:761px) and (hover:hover){
+ /* the rail already says where you are, so the page starts with its tools */
+ html .r2-router:is(.v3-surface-management,.v3-surface-notifications,.v3-surface-board,.v3-surface-settings):not([data-detail=true]) .r2-header{position:absolute;width:1px;height:1px;min-height:0;padding:0;overflow:hidden;clip-path:inset(50%)}
+ html .r2-router .management-page{margin-inline:auto;padding-top:24px}
+ html .r2-router .wb-tabs{align-self:center;margin:24px auto 12px}
+ html .r2-router .wb-tabs button{min-width:112px}
+ html .r2-router .settings-index:not([hidden]){margin-inline:auto;padding-top:16px}
+ html .r2-router .settings-jump{background:transparent}
+ html .r2-router .r2-settings .v7-set-item .v7-set-btn{min-width:104px}
+}
+/* one frame per setting, never a frame inside a frame */
+html .r2-router .settings-index .settings-fold-body :is(.v4-shared-codex,.v7-help,.v7-help .r2-settings-group){margin:0;padding-inline:0;border-radius:0;background:transparent;box-shadow:none}
+html .r2-router .settings-index .settings-fold-body .v7-help .r2-connection-row{padding-inline:0}
+@media(max-width:760px),(hover:none) and (pointer:coarse) and (max-width:1100px){
+ html .r2-router .r2-header>.r2-header-settings{margin-left:auto}
+ html .r2-router .r2-header>.r2-icon.r2-accent+.r2-header-settings{margin-left:0}
+ html .r2-router .r2-settings button.r2-settings-automation{justify-content:flex-start}
+ html .r2-router .v6-row-body>.v6-row-meta:has(~.v6-state)::before{content:none}
+ html .r2-router .r2-directory .v6-row,html .r2-router .r2-directory .v6-list{background:transparent}
+}
+html .r2-router .v6-chips button{border-radius:999px}
+@media(min-width:761px) and (hover:hover){.v6-sheet .v6-grab{visibility:hidden}}
+
+/* boards by name, right under their entry */
+html .r2-router .r2-rail .r2-destinations .board-links{display:grid;gap:2px;margin:-3px 0 2px 21px;padding-left:12px;border-left:1px solid var(--v7-line)}
+html .r2-router .r2-rail .r2-destinations .board-links button{display:block;width:100%;height:auto;min-height:32px;padding:5px 11px;overflow:hidden;color:var(--v7-muted);font-size:var(--v7-fs-meta);text-align:left;text-overflow:ellipsis;white-space:nowrap}
+html .r2-router .r2-rail .r2-destinations .board-links button:hover{background:var(--v7-hover);color:var(--v7-ink)}
+html .r2-router .r2-rail .r2-destinations .board-links button[aria-pressed=true]{color:var(--v7-ink);font-weight:600}
+/* the computer has its own entries for to-dos and boards */
+@media(min-width:761px) and (hover:hover),(min-width:1101px){html .r2-router .wb-tabs{display:none}}

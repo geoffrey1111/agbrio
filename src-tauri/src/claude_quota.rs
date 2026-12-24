@@ -1,4 +1,4 @@
-//! Claude Code subscription usage, read from the small file Agbrio's owner-enabled
+//! Claude Code subscription usage, read from the small file Starling's owner-enabled
 //! status line script writes (`rate_limits` from Claude Code's status line input).
 //! Read-only: no independent CLI login, model calls, credential reads or live-task control.
 use crate::codex_quota::{Bucket, Quota, Window};
@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_BYTES: u64 = 8 * 1024;
 
 pub(crate) fn usage_path() -> Option<PathBuf> {
-    router_core::platform::local_data_base().ok().map(|local| local.join("AIWorkRouter").join("data").join("claude-usage.json"))
+    std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("AIWorkRouter").join("data").join("claude-usage.json"))
 }
 fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64 }
 fn unavailable(reason: &'static str) -> Quota { Quota { status: "UNAVAILABLE", reason: Some(reason), observed_at: now(), buckets: vec![] } }
@@ -51,7 +51,7 @@ pub(crate) fn read() -> Quota {
     // redirected LocalCache. Read only its bounded usage file, never credentials.
     let roots = crate::claude_code_desktop::data_roots();
     if let Some(desktop) = desktop_at(&roots, None, now()) { return desktop; }
-    let logs = router_core::platform::user_home().ok().map(|h| h.join(".claude").join("projects"));
+    let logs = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".claude").join("projects"));
     logs.as_deref().map(|root| estimate(root, now())).unwrap_or_else(|| unavailable("NOT_ENABLED"))
 }
 
@@ -258,7 +258,7 @@ fn native_snapshot()->Option<Quota>{
  use super::*;use std::sync::{Arc,Mutex};use serde_json::{json,Value};
  #[test]#[ignore="isolated native quota publisher/authenticated phone reader; run alone, no provider"]
  fn original_desktop_account_quota_reaches_phone_without_cli_login(){
- let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().into_owned();let store=Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap());let core=crate::host_application::RouterCore{chatgpt:Arc::default(),session:Arc::new(Mutex::new(crate::host_application::Session::default())),completed_chatgpt_responses:Arc::default(),store:store.clone()};
+ let d=tempfile::tempdir().unwrap();let root=d.path().to_string_lossy().into_owned();let store=Arc::new(crate::RouterStore::open_at(d.path().join("router.db")).unwrap());let core=crate::host_application::RouterCore{session:Arc::new(Mutex::new(crate::host_application::Session::default())),store:store.clone()};
  let sid="10000000-0000-4000-8000-000000000001";let instance="20000000-0000-4000-8000-000000000001";let pair=store.create_claude_connection().unwrap();let event=router_core::claude_code::Event{event_id:uuid::Uuid::new_v4().to_string(),session_id:sid.into(),instance_id:instance.into(),sequence:1,cwd:root.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None};store.ingest_claude_event(&pair.token,&event).unwrap();
  struct Reset;impl Drop for Reset{fn drop(&mut self){*TEST_NATIVE_PATH.lock().unwrap()=None;}}let path=d.path().join("desktop-usage.json");*TEST_NATIVE_PATH.lock().unwrap()=Some(path.clone());let _reset=Reset;
  let host=crate::HostRuntime::default();let auth=Arc::new(crate::web_auth::WebAuth::open(None).unwrap());let code=auth.issue().unwrap();let session=auth.exchange(&code.code,"phone",false).unwrap();*host.test_web_auth.lock().unwrap()=Some(auth);

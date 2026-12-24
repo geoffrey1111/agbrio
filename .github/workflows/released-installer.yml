@@ -35,7 +35,7 @@ jobs:
           $declared=(Get-Content docs/RELEASE_BUILD.json -Raw | ConvertFrom-Json).version
           if($declared -cne $env:RELEASE_VERSION){throw 'Version differs from main build declaration'}
           New-Item -ItemType Directory -Path runtime/released -Force | Out-Null
-          $name='Agbrio_'+$env:RELEASE_VERSION+'_x64-setup.exe'
+          $name='Starling_'+$env:RELEASE_VERSION+'_x64-setup.exe'
           $path=Join-Path runtime/released $name
           $url='https://github.com/geoffrey1111/agbrio/releases/download/v'+$env:RELEASE_VERSION+'/'+$name
           # Authenticated same-repository download also validates a draft before
@@ -52,6 +52,5 @@ jobs:
           path: |
             runtime/clean-windows/proof.json
             runtime/clean-windows/entrypoints-proof.json
-            runtime/clean-windows/optional-browser-proof.json
             runtime/clean-windows/*.png
 

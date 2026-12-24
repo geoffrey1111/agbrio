@@ -20,11 +20,11 @@ fn action(core: &RouterCore, grant: &str, request: &str, operation: &str, input:
     let a = crate::assistant_mcp::call(
         core,
         grant,
-        "agbrio_prepare_action",
+        "starling_prepare_action",
         json!({"requestId":request,"operation":operation,"input":input}),
     )
     .unwrap();
-    let r=crate::assistant_mcp::call(core,grant,"agbrio_execute_action",json!({"actionId":a["id"],"expectedHash":a["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Explicit owner-authorized isolated read-only OpenAI recovery acceptance; never touch a real management/project conversation."})).unwrap();
+    let r=crate::assistant_mcp::call(core,grant,"starling_execute_action",json!({"actionId":a["id"],"expectedHash":a["payloadHash"],"ruleId":null,"useOwnerAnswer":false,"assessment":"Explicit owner-authorized isolated read-only OpenAI recovery acceptance; never touch a real management/project conversation."})).unwrap();
     r
 }
 fn settled(core: &RouterCore, id: &str) -> Value {
@@ -56,8 +56,7 @@ fn real_openai_readonly_same_session_cold_failure_resume() {
         let core = RouterCore {
             store: Arc::new(RouterStore::open_at(root.join("router.db")).unwrap()),
             session: Arc::new(Mutex::default()),
-            chatgpt: Arc::default(),
-            completed_chatgpt_responses: Arc::default(),
+            
         };
         let owned = Owned { core };
         let core = &owned.core;
@@ -106,8 +105,7 @@ fn real_openai_readonly_same_session_cold_failure_resume() {
     let core = RouterCore {
         store: Arc::new(RouterStore::open_at(root.join("router.db")).unwrap()),
         session: Arc::new(Mutex::default()),
-        chatgpt: Arc::default(),
-        completed_chatgpt_responses: Arc::default(),
+        
     };
     let owned = Owned { core };
     let core = &owned.core;

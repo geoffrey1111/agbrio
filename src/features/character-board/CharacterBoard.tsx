@@ -131,7 +131,7 @@ export function CharacterBoard({active}:{active:boolean}){
   }catch{/* last good page stays visible */}finally{refreshRunning.current=false;setChecking(false);}}
   return <section className="character-board" aria-label={uiText('看板')}>
     <div className="character-board-toolbar"><span role="status">{checking?uiText('正在重新读取看板…'):error||notice||(snapshot?uiText('与电脑上的看板自动同步'):uiText('正在读取看板…'))}</span><button type="button" className="r2-icon" aria-label={uiText('刷新看板')} aria-busy={checking} disabled={checking} onClick={()=>void refresh()}><RefreshCw size={18} className={checking?'v4-progress-spinner':undefined}/></button></div>
-    {!snapshot&&error&&<div className="r2-empty"><h2>{uiText('暂时无法打开看板')}</h2><p>{uiText('请确认电脑上的看板文件夹仍可访问，Agbrio 保持运行。')}</p></div>}
+    {!snapshot&&error&&<div className="r2-empty"><h2>{uiText('暂时无法打开看板')}</h2><p>{uiText('请确认电脑上的看板文件夹仍可访问，Starling 保持运行。')}</p></div>}
     {snapshot&&<iframe ref={frame} title={uiText('看板页面')} sandbox="allow-scripts" referrerPolicy="no-referrer" src={isTauri()?nativeUrl:undefined} srcDoc={isTauri()?undefined:document} data-board-channel={channel} data-board-revision={snapshot.revision} onLoad={()=>frame.current?.contentWindow?.postMessage({channel,kind:'init',assets:snapshot.assets,state:viewState.current,reviewReady:verifiedRevision===snapshot.revision},'*')}/>}
   </section>;
 }

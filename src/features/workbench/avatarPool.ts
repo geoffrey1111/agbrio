@@ -19,3 +19,8 @@ export function avatarFor(id:string){
 }
 export function useAvatars(ids:string[]){const key=ids.join("|");return useMemo(()=>Object.fromEntries(ids.map(id=>[id,avatarFor(id)])),[key]);}
 export function resetAvatarMemoryForTests(){memory=null;}
+
+/** Native client may seed only its own saved presentation assignments. */
+export function restoreAvatarAssignments(input:Record<string,unknown>){const map=load();for(const [key,value] of Object.entries(input))if(Number.isInteger(value)&&Number(value)>=0&&Number(value)<AVATARS.length&&!(key in map))map[key]=Number(value);}
+
+export function avatarAssignments(){return [Object.assign({},load())];}

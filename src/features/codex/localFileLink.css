@@ -1,0 +1,8 @@
+.r2-local-file-link{display:inline}
+.r2-file-path-status{margin-inline-start:6px;font-size:12px;color:var(--r2-muted,#626b78)}
+/* a name mentioned in a message: reads as code, not as a promise that a file exists */
+.r2-mentioned-file [role=button]{cursor:pointer;overflow-wrap:anywhere}
+.r2-mentioned-file [role=button]:hover{text-decoration:underline dotted;text-underline-offset:3px}
+.r2-mentioned-file [role=button]:focus-visible{outline:2px solid var(--v7-accent,#b84d0c);outline-offset:2px;border-radius:4px}
+.r2-mentioned-file [role=button][aria-busy]{opacity:.6}
+.r2-mentioned-file small{margin-inline:6px;font-size:12px;color:var(--v7-muted,#6b6863)}

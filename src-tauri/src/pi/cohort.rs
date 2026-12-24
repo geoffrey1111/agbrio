@@ -23,6 +23,13 @@ pub(super) fn status()->Value{
  *guard=None;json!({"ready":false,"mode":"NOT_PREPARED"})
 }
 pub(super) fn require_ready()->Result<(),String>{if status()["ready"]==true{Ok(())}else{Err("PI_ADMIN_BACKEND_PREPARE_ON_DESKTOP".into())}}
+/// Administrator is a ceiling the owner may prepare for system-level work, never a requirement:
+/// without a prepared backend the same task runs with the ordinary rights of this account.
+pub(super) fn run_as_administrator(allowed:bool)->bool{
+ if !allowed{return false;}
+ for _ in 0..100{let now=status();if now["busy"]!=true{return now["ready"]==true;}std::thread::sleep(Duration::from_millis(40));}
+ false
+}
 pub(super) fn shutdown(){if let Ok(mut guard)=CURRENT.lock(){*guard=None;}}
 pub(super) fn launch(request:&Path,digest:&str)->Result<(),String>{
  let mut guard=CURRENT.lock().map_err(|_|"PI_ADMIN_BACKEND_UNAVAILABLE")?;
@@ -45,7 +52,7 @@ fn prepare_native()->Result<Cohort,String>{
  let owner=identity(None)?;let task_helper=super::elevation::script()?;
  let helper=task_helper.with_file_name("cohort.ps1");
  if fs::read(&helper).map_err(|_|"PI_ELEVATION_HELPER_UNAVAILABLE")?!=include_bytes!("../../../tools/pi-adapter/cohort.ps1"){return Err("PI_ELEVATION_HELPER_CHANGED".into());}
- let base=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("PI_OWNER_UNAVAILABLE")?).join("AIWorkRouter/data/pi-elevation");
+ let base=crate::storage_layout::app_root()?.join("data/pi-elevation");
  fs::create_dir_all(&base).map_err(|_|"PI_ELEVATION_STORAGE_UNAVAILABLE")?;super::permissions::canonical_directory(&super::session::plain(&base))?;
  let directory=base.join(uuid::Uuid::new_v4().to_string());fs::create_dir(&directory).map_err(|_|"PI_ELEVATION_STORAGE_UNAVAILABLE")?;
  let listener=TcpListener::bind(("127.0.0.1",0)).map_err(|_|"PI_ELEVATION_CHANNEL_UNAVAILABLE")?;listener.set_nonblocking(true).map_err(|_|"PI_ELEVATION_CHANNEL_UNAVAILABLE")?;
@@ -84,6 +91,11 @@ fn prepare_native()->Result<Cohort,String>{Err("PI_PLATFORM_UNVERIFIED".into())}
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]
+ fn a_task_never_waits_for_windows_consent(){
+  assert!(!run_as_administrator(false));
+  assert_eq!(run_as_administrator(true),identity(None).unwrap().administrator,"without a prepared backend only an elevated host runs as administrator");
+ }
  #[test]
  #[ignore="owned native elevated relay handshake/disconnect; no model task"]
  fn elevated_cohort_native_lifecycle(){

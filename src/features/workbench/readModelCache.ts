@@ -10,6 +10,11 @@ const STORAGE = "agbrio.private-read-cache.v1";
 // Cache-first start shows the last week of presentation while the live check runs.
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const MAX_CHARS = 1_500_000;
+// A full copy is written out each time, so continuous refreshes share one write.
+const SAVE_EVERY = 10_000;
+// Conversations are the largest snapshots; only the latest few stay warm after leaving them.
+const INACTIVE_CONVERSATIONS = 12;
+const isConversation = (key:string) => /^(chat|history):/.test(key);
 function persistentView(key:string,value:unknown){
  if(key.startsWith('chat:')&&value&&typeof value==='object'&&Array.isArray((value as {replies?:unknown}).replies))return {...value,replies:[]};
  return value;
@@ -20,13 +25,14 @@ export class ReadModelCache {
   private epoch = 0;
   private timer?: ReturnType<typeof setInterval>;
   private saveTimer?: ReturnType<typeof setTimeout>;
+  private savedAt = 0;
   private running = 0;
-  private wake = () => { if (this.background || document.visibilityState !== "hidden") {for(const e of this.entries.values())if(e.failed||(!this.background&&(e.listeners.size>0||Date.now()-e.at>=e.period))){e.due=0;e.failed=false;}void this.tick();} };
+  private wake = () => { if (document.visibilityState === "hidden") this.flush(); if (this.background || document.visibilityState !== "hidden") {for(const e of this.entries.values())if(e.failed||(!this.background&&(e.listeners.size>0||Date.now()-e.at>=e.period))){e.due=0;e.failed=false;}void this.tick();} };
   constructor(private storage: () => Storage | undefined = () => localStorage, private background=false) {}
   setScope(scope: string | null) {
     if (this.scope === scope) return;
     this.epoch++; this.entries.clear(); this.scope = scope;
-    clearTimeout(this.saveTimer);
+    clearTimeout(this.saveTimer); this.saveTimer = undefined; this.savedAt = 0;
     try {
       const raw = this.storage()?.getItem(STORAGE);
       const saved = raw && raw.length <= MAX_CHARS ? JSON.parse(raw) : null;
@@ -40,7 +46,7 @@ export class ReadModelCache {
   stats() { let bytes=0;for(const e of this.entries.values()){try{bytes+=new TextEncoder().encode(JSON.stringify(e.value)??'').length;}catch{}}return {bytes,entries:this.entries.size,retentionDays:7,persistedLimitBytes:MAX_CHARS*2}; }
   clear() {
     this.epoch++; for (const e of this.entries.values()) { e.version++; e.value = undefined; e.at = 0; e.due = 0; e.listeners.forEach(fn => fn()); }
-    this.entries.clear(); clearTimeout(this.saveTimer);
+    this.entries.clear(); clearTimeout(this.saveTimer); this.saveTimer = undefined;
     try { this.storage()?.removeItem(STORAGE); } catch { /* private storage unavailable */ }
   }
   peek<T>(key: string): T | undefined { return this.entries.get(key)?.value as T | undefined; }
@@ -104,23 +110,30 @@ export class ReadModelCache {
         throw new SupersededRead();
       }
       return value;
-    }).catch(error => { if (epoch === this.epoch && version === e.version){e.failed=true;e.due = !this.background&&error?.name==="AbortError"?0:Date.now() + Math.max(10000, e.period);} throw error; })
+    }).catch(error => { if (epoch === this.epoch && version === e.version){e.failed=true;e.due = !this.background&&error?.name==="AbortError"?0:Date.now() + (e.listeners.size>0?Math.min(3000,e.period):Math.max(10000, e.period));} throw error; })
       .finally(() => { if (e.pending === promise) e.pending = undefined; this.running--; });
     e.pending = promise; return promise;
   }
   private async tick() {
     if (!this.background && document.visibilityState === "hidden") return;
     const now = Date.now();
-    const due = [...this.entries.entries()].filter(([, e]) => e.loader && !e.pending && e.due <= now && (e.listeners.size || now - e.touched < 20 * 60 * 1000)).sort((a,b) => Number(b[1].listeners.size>0)-Number(a[1].listeners.size>0)||a[1].due-b[1].due);
+    // Leaving a chat must not keep its full state/history on a five-second
+    // clock for twenty minutes. Visible subscribers retain their live cadence;
+    // inactive conversation caches may stay warm at most twice per minute.
+    const due = [...this.entries.entries()].filter(([key, e]) => e.loader && !e.pending && e.due <= now && (e.listeners.size || now - e.touched < 20 * 60 * 1000) && (e.listeners.size || !isConversation(key) || e.value === undefined || now-e.at >= 30000)).sort((a,b) => Number(b[1].listeners.size>0)-Number(a[1].listeners.size>0)||a[1].due-b[1].due);
     for (const [key, e] of due) { if (this.running >= (e.listeners.size?6:2)) continue; void this.load(key, e).catch(() => undefined); }
     const inactive = [...this.entries.entries()].filter(([, e]) => !e.listeners.size && !e.pending).sort((a,b) => b[1].touched - a[1].touched);
     const expired = inactive.filter(([,e],index)=>index>=96||(e.at>0&&now-e.at>=MAX_AGE));
-    for (const [key] of expired) this.entries.delete(key);
+    const conversations = inactive.filter(([key]) => isConversation(key)).slice(INACTIVE_CONVERSATIONS);
+    for (const [key] of [...expired,...conversations]) this.entries.delete(key);
   }
   private save() {
     if (!this.scope || this.saveTimer) return;
-    this.saveTimer = setTimeout(() => {
-      this.saveTimer = undefined;
+    this.saveTimer = setTimeout(() => this.flush(), Math.max(250, this.savedAt + SAVE_EVERY - Date.now()));
+  }
+  private flush() {
+      if (!this.scope || !this.saveTimer) return;
+      clearTimeout(this.saveTimer); this.saveTimer = undefined; this.savedAt = Date.now();
       const rows: {key:string;at:number;value:unknown}[] = [];
       let size = 0;
       for (const [key, e] of [...this.entries.entries()].sort((a,b) => b[1].touched - a[1].touched)) {
@@ -130,9 +143,8 @@ export class ReadModelCache {
         if (size + length > MAX_CHARS - 1000) continue; rows.push(row); size += length;
       }
       try { this.storage()?.setItem(STORAGE, JSON.stringify({scope:this.scope, rows})); } catch { /* quota/private mode: memory cache continues */ }
-    }, 250);
   }
-  dispose() { clearInterval(this.timer); clearTimeout(this.saveTimer); this.timer = undefined; document.removeEventListener("visibilitychange", this.wake); window.removeEventListener("focus", this.wake); window.removeEventListener("online", this.wake); window.removeEventListener("pageshow",this.wake); }
+  dispose() { clearInterval(this.timer); clearTimeout(this.saveTimer); this.timer = undefined; this.saveTimer = undefined; document.removeEventListener("visibilitychange", this.wake); window.removeEventListener("focus", this.wake); window.removeEventListener("online", this.wake); window.removeEventListener("pageshow",this.wake); }
 }
 export const readModels = new ReadModelCache(()=>localStorage,isTauri());
 if (typeof location !== "undefined" && !location.pathname.startsWith("/mobile")) readModels.setScope(`desktop:${location.origin}`);

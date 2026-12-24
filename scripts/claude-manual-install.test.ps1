@@ -13,11 +13,11 @@ $fixture=Join-Path $boundary ('manual-fixture-'+[guid]::NewGuid())
 $savedLocal=$env:LOCALAPPDATA;$savedRoaming=$env:APPDATA
 try {
  $env:LOCALAPPDATA=Join-Path $fixture 'Local';$env:APPDATA=Join-Path $fixture 'Roaming'
- $app=Join-Path $fixture 'Agbrio'
- $manifestRoot=Join-Path $app 'claude-code-plugin/.claude-plugin'
+ $app=Join-Path $fixture 'Starling'
+ $manifestRoot=Join-Path $app 'starling-plugin/.claude-plugin'
  New-Item -ItemType Directory -Path $manifestRoot -Force | Out-Null
- '{"name":"agbrio-bridge","version":"0.1.12"}'|Set-Content (Join-Path $manifestRoot 'plugin.json')
- '{"name":"agbrio-observation"}'|Set-Content (Join-Path $manifestRoot 'marketplace.json')
+ '{"name":"starling-agents","version":"0.1.12"}'|Set-Content (Join-Path $manifestRoot 'plugin.json')
+ '{"name":"starling"}'|Set-Content (Join-Path $manifestRoot 'marketplace.json')
  foreach($path in @((Join-Path $env:LOCALAPPDATA 'Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.308/build/claude.exe'),(Join-Path $env:APPDATA 'Claude/claude-code/2.1.300/build/claude.exe'))) {
   New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($path)) -Force|Out-Null
   [IO.File]::WriteAllText($path,'not executable; CLI calls are mocked')
@@ -25,39 +25,39 @@ try {
  $script:apps=@([pscustomobject]@{ExecutablePath=(Join-Path $app 'ai-work-router.exe')})
  function Get-CimInstance {param($ClassName,$Filter) if($ClassName -ne 'Win32_Process' -or $Filter -ne "Name='ai-work-router.exe'"){throw 'Unexpected process query'};return $script:apps}
  $script:calls=[Collections.Generic.List[object]]::new();$script:installed=$false;$script:enabled=$false;$script:failInstall=$false
- function Invoke-AgbrioPluginCli {
+ function Invoke-StarlingPluginCli {
   param([string]$Executable,[string[]]$CliArguments)
   if($Executable -notlike '*Claude-Data*2.1.308*'){throw 'Did not choose newest modern engine'}
   $script:calls.Add(@($CliArguments))
   if($CliArguments -contains 'configure'){throw 'Manual installation must not configure credentials'}
   switch($CliArguments[1]) {
    'marketplace' {return '{"ok":true}'}
-   'list' {if(!$script:installed){return '[]'};return (ConvertTo-Json -Compress -InputObject @(@{id='agbrio-bridge@agbrio-observation';scope='user';enabled=$script:enabled;version='0.1.12'}))}
+   'list' {if(!$script:installed){return '[]'};return (ConvertTo-Json -Compress -InputObject @(@{id='starling-agents@starling';scope='user';enabled=$script:enabled;version='0.1.12'}))}
    'install' {if($script:failInstall){throw 'fixture original install error'};$script:installed=$true;return '{"ok":true}'}
    'update' {return '{"ok":true}'}
    'enable' {$script:enabled=$true;return '{"ok":true}'}
    default {throw 'Unexpected CLI operation'}
   }
  }
- Install-AgbrioClaudePlugin | Out-Null
+ Install-StarlingClaudePlugin | Out-Null
  if(!$script:installed -or !$script:enabled -or @($script:calls|Where-Object {$_[1] -eq 'install'}).Count -ne 1){throw 'Fresh install not completed'}
- $script:calls.Clear();Install-AgbrioClaudePlugin|Out-Null
+ $script:calls.Clear();Install-StarlingClaudePlugin|Out-Null
  if(@($script:calls|Where-Object {$_[1] -eq 'update'}).Count -ne 1 -or @($script:calls|Where-Object {$_[1] -eq 'install'}).Count){throw 'Existing installation was not updated'}
  $script:calls.Clear();$script:installed=$false;$script:failInstall=$true;$failed=$false
- try{Install-AgbrioClaudePlugin|Out-Null}catch{if($_.Exception.Message -ne 'fixture original install error'){throw};$failed=$true}
+ try{Install-StarlingClaudePlugin|Out-Null}catch{if($_.Exception.Message -ne 'fixture original install error'){throw};$failed=$true}
  if(!$failed -or $script:calls[-1][1] -ne 'install'){throw 'Failed install continued'}
  $script:failInstall=$false;$script:calls.Clear()
  '{"name":"foreign-plugin"}'|Set-Content (Join-Path $manifestRoot 'plugin.json')
- $failed=$false;try{Install-AgbrioClaudePlugin|Out-Null}catch{if($_.Exception.Message -notlike 'Unexpected bundled plugin*'){throw};$failed=$true}
+ $failed=$false;try{Install-StarlingClaudePlugin|Out-Null}catch{if($_.Exception.Message -notlike 'Unexpected bundled plugin*'){throw};$failed=$true}
  if(!$failed -or $script:calls.Count){throw 'Foreign package executed'}
- '{"name":"agbrio-bridge"}'|Set-Content (Join-Path $manifestRoot 'plugin.json')
- $script:apps=@();$failed=$false;try{Install-AgbrioClaudePlugin|Out-Null}catch{if($_.Exception.Message -notlike 'Keep one installed*'){throw};$failed=$true}
+ '{"name":"starling-agents"}'|Set-Content (Join-Path $manifestRoot 'plugin.json')
+ $script:apps=@();$failed=$false;try{Install-StarlingClaudePlugin|Out-Null}catch{if($_.Exception.Message -notlike 'Keep one installed*'){throw};$failed=$true}
  if(!$failed -or $script:calls.Count){throw 'Missing app was ignored'}
  $script:apps=@([pscustomobject]@{ExecutablePath=(Join-Path $app 'ai-work-router.exe')})
  $modern=Join-Path $env:LOCALAPPDATA 'Claude-Data/claude_pzs8sxrjxfjjc/claude-code/2.1.308/build/claude.exe'
  Remove-Item -LiteralPath $modern
  $legacy=Join-Path $env:APPDATA 'Claude/claude-code/2.1.300/build/claude.exe';Remove-Item -LiteralPath $legacy
- $failed=$false;try{Install-AgbrioClaudePlugin|Out-Null}catch{if($_.Exception.Message -notlike 'Open a local Code*'){throw};$failed=$true}
+ $failed=$false;try{Install-StarlingClaudePlugin|Out-Null}catch{if($_.Exception.Message -notlike 'Open a local Code*'){throw};$failed=$true}
  if(!$failed -or $script:calls.Count){throw 'Missing engine was ignored'}
  Write-Output '{"checks":6,"nativeCommandsExecuted":0,"credentialWrites":0}'
 }finally {

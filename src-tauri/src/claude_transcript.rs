@@ -38,7 +38,7 @@ pub(crate) static TEST_PROJECTS: std::sync::Mutex<Option<PathBuf>> = std::sync::
 pub(crate) fn projects_root() -> Option<PathBuf> {
     #[cfg(test)] { return TEST_PROJECTS.lock().ok().and_then(|p| p.clone()); }
     #[allow(unreachable_code)]
-    router_core::platform::user_home().ok().map(|h| h.join(".claude").join("projects"))
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".claude").join("projects"))
 }
 /// The transcript named by the exact native session id, in any project folder.
 pub(crate) fn find(root: &Path, session: &str) -> Option<PathBuf> {
@@ -50,18 +50,22 @@ pub(crate) fn find(root: &Path, session: &str) -> Option<PathBuf> {
         .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
 }
 
-/// Newer Claude Code stores an Agbrio-relayed prompt inside its own framing; show
+/// Newer Claude Code stores a Starling-relayed prompt inside its own framing; show
 /// the owner's original text.
 fn unwrap_plugin_prompt(text: &str) -> String {
-    const PREFIX: &str = "The agbrio-bridge plugin sent a message:\n";
+    // The name shown is Claude's choice (plugin id or display name); the row's origin proves it.
+    const PREFIX: &str = " plugin sent a message:\n";
     const SUFFIX: &str = "\n\nThis is how Claude Code surfaces a prompt a plugin submits";
-    let Some(body) = text.strip_prefix(PREFIX) else { return text.to_owned() };
+    let Some(body) = text.strip_prefix("The ").and_then(|rest| {
+        let end = rest.find('\n')? + 1;
+        (end <= 128 && rest[..end].ends_with(PREFIX)).then(|| &rest[end..])
+    }) else { return text.to_owned() };
     body.rfind(SUFFIX).map_or(body, |end| &body[..end]).to_owned()
 }
 fn local_command(text:&str)->bool {
     ["<command-", "<local-command-", "Caveat: The messages below"].iter().any(|p|text.trim_start().starts_with(p))
 }
-fn prompt_text(content: &Value) -> Option<String> {
+pub(crate) fn prompt_text(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(s) => s.clone(),
         Value::Array(items) => {
@@ -265,11 +269,38 @@ fn page_awaiting_reply(page:&Page)->bool{
  for m in messages {if m.role=="user"&&m.kind=="PUBLIC"{return false;}if m.card.as_ref().is_some_and(|c|c["question"].as_str().is_some_and(|s|!s.trim().is_empty())||c["actions"].as_array().is_some_and(|a|!a.is_empty())){return true;}}
  false
 }
+/// Claude Code can coalesce multiple queued plugin prompts into
+/// one `origin={kind:"plugin",name:"starling-agents"}` user message joined by `\n`.
+/// Only exact segment-boundary matches (start/end or `\n`-delimited) settle a receipt.
+pub(crate) fn contains_exact_plugin_segment(unwrapped: &str, expected: &str) -> bool {
+    segment(unwrapped, expected) || earlier_wording(expected).is_some_and(|text| segment(unwrapped, &text))
+}
+/// Rows written before the rename, or by a conversation that has not reloaded its plugin
+/// yet, differ only in the origin name and in the first word of a notice.
+const PLUGIN_NAMES: [&str; 2] = ["starling-agents", "agbrio-bridge"];
+fn plugin_origin(row: &Value) -> bool { row["origin"]["name"].as_str().is_some_and(|name| PLUGIN_NAMES.contains(&name)) }
+pub(crate) fn earlier_wording(text: &str) -> Option<String> { text.strip_prefix("Starling ").map(|rest| format!("Agbrio {rest}")) }
+fn segment(unwrapped: &str, expected: &str) -> bool {
+    if unwrapped == expected { return true; }
+    if expected.is_empty() || expected.len() > unwrapped.len() { return false; }
+    let mut offset = 0;
+    while let Some(pos) = unwrapped[offset..].find(expected) {
+        let start = offset + pos;
+        let end = start + expected.len();
+        let left_ok = start == 0 || unwrapped.as_bytes()[start - 1] == b'\n';
+        let right_ok = end == unwrapped.len() || unwrapped.as_bytes()[end] == b'\n';
+        if left_ok && right_ok { return true; }
+        offset = start + 1;
+        while offset < unwrapped.len() && !unwrapped.is_char_boundary(offset) { offset += 1; }
+    }
+    false
+}
 /// The native row a plugin submission produced: this session, origin
-/// `agbrio-bridge`, written at or after the offer, unwrapped text exactly `text`.
+/// plugin, written at or after the offer, unwrapped text exactly `text`
+/// (or an exact `\n`-bounded segment when Claude Code coalesced queued plugin prompts).
 pub(crate) fn find_plugin_prompt_batch(path:&Path,session:&str,texts:&[String])->Vec<Option<String>>{
  let mut found=vec![None;texts.len()];let Ok(mut file)=File::open(path)else{return found};let Ok(metadata)=file.metadata()else{return found};let start=metadata.len().saturating_sub(RECEIPT_SCAN);if file.seek(SeekFrom::Start(start)).is_err(){return found;}let mut bytes=Vec::new();if file.take(RECEIPT_SCAN).read_to_end(&mut bytes).is_err(){return found;}
- for line in bytes.split(|b|*b==b'\n').rev(){if line.len()>MAX_LINE{continue;}let Ok(v)=serde_json::from_slice::<Value>(line)else{continue};if v["sessionId"]!=session||v["type"]!="user"||v["origin"]["kind"]!="plugin"||v["origin"]["name"]!="agbrio-bridge"||v["isSidechain"]==true{continue;}let content=&v["message"]["content"];let raw=match content{Value::String(s)=>s.clone(),Value::Array(a)=>a.iter().filter(|b|b["type"]=="text").filter_map(|b|b["text"].as_str()).collect::<Vec<_>>().join(""),_=>continue};let text=unwrap_plugin_prompt(&raw);for(i,expected)in texts.iter().enumerate(){if found[i].is_none()&&text==*expected{found[i]=v["uuid"].as_str().filter(|id|native(id)).map(str::to_owned);}}if found.iter().all(Option::is_some){break;}}
+ for line in bytes.split(|b|*b==b'\n').rev(){if line.len()>MAX_LINE{continue;}let Ok(v)=serde_json::from_slice::<Value>(line)else{continue};if v["sessionId"]!=session||v["type"]!="user"||v["origin"]["kind"]!="plugin"||!plugin_origin(&v)||v["isSidechain"]==true{continue;}let content=&v["message"]["content"];let raw=match content{Value::String(s)=>s.clone(),Value::Array(a)=>a.iter().filter(|b|b["type"]=="text").filter_map(|b|b["text"].as_str()).collect::<Vec<_>>().join(""),_=>continue};let text=unwrap_plugin_prompt(&raw);for(i,expected)in texts.iter().enumerate(){if found[i].is_none()&&contains_exact_plugin_segment(&text,expected){found[i]=v["uuid"].as_str().filter(|id|native(id)).map(str::to_owned);}}if found.iter().all(Option::is_some){break;}}
  found
 }
 pub(crate) fn find_plugin_prompt(path: &Path, session: &str, text: &str, since_ms: i64) -> Option<String> {
@@ -281,14 +312,14 @@ pub(crate) fn find_plugin_prompt(path: &Path, session: &str, text: &str, since_m
     for line in bytes.split(|b| *b == b'\n').rev() {
         if line.len() > MAX_LINE { continue; }
         let Ok(line) = std::str::from_utf8(line) else { continue };
-        if !line.contains("\"agbrio-bridge\"") || !line.contains("\"type\":\"user\"") { continue; }
+        if !PLUGIN_NAMES.iter().any(|name| line.contains(name)) || !line.contains("\"type\":\"user\"") { continue; }
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        if v["sessionId"].as_str() != Some(session) || v["origin"]["kind"] != "plugin" || v["origin"]["name"] != "agbrio-bridge" || v["isSidechain"] == true { continue; }
+        if v["sessionId"].as_str() != Some(session) || v["origin"]["kind"] != "plugin" || !plugin_origin(&v) || v["isSidechain"] == true { continue; }
         let at = v["timestamp"].as_str().and_then(crate::claude_quota::parse_utc_ms).unwrap_or(0);
         if at + 60_000 < since_ms { continue; }
         let content = &v["message"]["content"];
         let raw = match content { Value::String(s) => s.clone(), Value::Array(items) => items.iter().filter(|i| i["type"] == "text").filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join(""), _ => continue };
-        if unwrap_plugin_prompt(&raw) == text { return v["uuid"].as_str().filter(|u| native(u)).map(str::to_owned); }
+        if contains_exact_plugin_segment(&unwrap_plugin_prompt(&raw), text) { return v["uuid"].as_str().filter(|u| native(u)).map(str::to_owned); }
     }
     None
 }
@@ -299,7 +330,8 @@ pub(crate) fn find_plugin_prompt(path: &Path, session: &str, text: &str, since_m
 pub(crate) fn find_plugin_inline_notice(path:&Path,session:&str,id:&str,text:&str,nonce:&str,since_ms:i64)->Option<String>{
     let mut file=File::open(path).ok()?;let len=file.metadata().ok()?.len();file.seek(SeekFrom::Start(len.saturating_sub(RECEIPT_SCAN))).ok()?;
     let mut bytes=Vec::new();file.take(RECEIPT_SCAN).read_to_end(&mut bytes).ok()?;
-    let marker="[Agbrio task notice: ";let ending=format!("]\n{text}\n[/Agbrio task notice]");
+    let frame=|name:&str,text:&str|(format!("[{name} task notice: "),format!("]\n{text}\n[/{name} task notice]"));
+    let mut frames=vec![frame("Starling",text),frame("Agbrio",text)];if let Some(earlier)=earlier_wording(text){frames.push(frame("Agbrio",&earlier));}
     for line in bytes.split(|b|*b==b'\n').rev().filter(|line|line.len()<=MAX_LINE){
         let Ok(row)=serde_json::from_slice::<Value>(line)else{continue};
         if row["sessionId"]!=session||row["type"]!="user"||row["isSidechain"]==true{continue;}
@@ -307,10 +339,10 @@ pub(crate) fn find_plugin_inline_notice(path:&Path,session:&str,id:&str,text:&st
         for block in row["message"]["content"].as_array().into_iter().flatten().filter(|b|b["type"]=="tool_result"){
             let Some(tool)=block["tool_use_id"].as_str()else{continue};
             let content=match &block["content"]{Value::String(v)=>v.clone(),Value::Array(v)if v.iter().all(|b|b["type"]=="text"&&b["text"].is_string())=>v.iter().filter_map(|b|b["text"].as_str()).collect::<String>(),_=>continue};
-            for(start,_)in content.match_indices(marker){let rest=&content[start+marker.len()..];let Some(end)=rest.find("]\n")else{continue};
+            for(marker,ending)in &frames{for(start,_)in content.match_indices(marker.as_str()){let rest=&content[start+marker.len()..];let Some(end)=rest.find("]\n")else{continue};
                 let Ok(proof)=serde_json::from_str::<Value>(&rest[..end])else{continue};
-                if proof["noticeId"]==id&&proof["proofNonce"]==nonce&&proof["toolUseId"]==tool&&rest[end..].starts_with(&ending){return row["uuid"].as_str().filter(|v|native(v)).map(str::to_owned);}
-            }
+                if proof["noticeId"]==id&&proof["proofNonce"]==nonce&&proof["toolUseId"]==tool&&rest[end..].starts_with(ending.as_str()){return row["uuid"].as_str().filter(|v|native(v)).map(str::to_owned);}
+            }}
         }
     }None
 }
@@ -322,6 +354,7 @@ pub(crate) fn find_plugin_inline_notice(path:&Path,session:&str,id:&str,text:&st
     std::fs::write(&path,value.to_string()).unwrap();
     assert_eq!(find_plugin_inline_notice(&path,sid,&id,text,nonce,0).as_deref(),Some(row));
     assert!(find_plugin_inline_notice(&path,sid,&id,text,"wrong-nonce",0).is_none());assert!(find_plugin_inline_notice(&path,row,&id,text,nonce,0).is_none());
+    let mut renamed=value.clone();renamed["message"]["content"][0]["content"]=serde_json::json!(format!("original{frame}").replace("Agbrio task notice","Starling task notice"));std::fs::write(&path,renamed.to_string()).unwrap();assert_eq!(find_plugin_inline_notice(&path,sid,&id,text,nonce,0).as_deref(),Some(row));
     let mut wrong=value.clone();wrong["message"]["content"][0]["tool_use_id"]=serde_json::json!("other-tool");std::fs::write(&path,wrong.to_string()).unwrap();assert!(find_plugin_inline_notice(&path,sid,&id,text,nonce,0).is_none());
     let mut side=value;side["isSidechain"]=serde_json::json!(true);std::fs::write(&path,side.to_string()).unwrap();assert!(find_plugin_inline_notice(&path,sid,&id,text,nonce,0).is_none());
 }
@@ -625,6 +658,30 @@ mod presentation_tests {
 
 #[cfg(test)]mod batch_receipt_tests{use super::*;use serde_json::json;
  #[test]fn only_original_native_plugin_rows_settle_requested_metadata(){let d=tempfile::tempdir().unwrap();let path=d.path().join("native.jsonl");let sid="10000000-0000-4000-8000-000000000001";let id="20000000-0000-4000-8000-000000000001";let rows=[json!({"type":"user","sessionId":sid,"uuid":id,"origin":{"kind":"plugin","name":"agbrio-bridge"},"message":{"content":"exact metadata"}}),json!({"type":"user","sessionId":sid,"uuid":id,"origin":{"kind":"user"},"message":{"content":"foreign origin"}})];std::fs::write(&path,rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n")).unwrap();assert_eq!(find_plugin_prompt_batch(&path,sid,&["exact metadata".into(),"foreign origin".into()]),vec![Some(id.into()),None]);assert_eq!(find_plugin_prompt_batch(&path,id,&["exact metadata".into()]),vec![None]);}
+ #[test]fn a_row_from_the_renamed_plugin_settles_under_either_shown_name(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("renamed.jsonl");let sid="10000000-0000-4000-8000-000000000001";let id="20000000-0000-4000-8000-000000000001";
+  for shown in ["starling-agents","Starling"]{let row=json!({"type":"user","sessionId":sid,"uuid":id,"timestamp":"2026-12-24T04:37:08.941Z","origin":{"kind":"plugin","name":"starling-agents"},"message":{"content":format!("The {shown} plugin sent a message:\n正文\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.")}});std::fs::write(&path,row.to_string()).unwrap();
+   assert_eq!(find_plugin_prompt(&path,sid,"正文",0).as_deref(),Some(id));assert_eq!(find_plugin_prompt_batch(&path,sid,&["正文".into()]),vec![Some(id.into())]);}
+  let other=json!({"type":"user","sessionId":sid,"uuid":id,"origin":{"kind":"plugin","name":"another-plugin"},"message":{"content":"正文"}});std::fs::write(&path,other.to_string()).unwrap();assert!(find_plugin_prompt(&path,sid,"正文",0).is_none());
+ }
+ #[test]fn coalesced_plugin_prompt_rows_reconcile_each_exact_segment_without_false_matches(){
+  let d=tempfile::tempdir().unwrap();let path=d.path().join("coalesced.jsonl");
+  let sid="10000000-0000-4000-8000-000000000001";let mid="20000000-0000-4000-8000-000000000002";
+  let manual="【待审】第一段正文\n第二行正文";
+  let notice="Agbrio Codex task notice (metadata only)\nnoticeId: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nkind: TURN_RESULT · state: completed";
+  let merged=format!("The agbrio-bridge plugin sent a message:\n{manual}\n{notice}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.");
+  let row=json!({"type":"user","sessionId":sid,"uuid":mid,"timestamp":"2026-12-18T04:37:08.941Z","origin":{"kind":"plugin","name":"agbrio-bridge"},"message":{"role":"user","content":merged}});
+  let foreign=json!({"type":"user","sessionId":sid,"uuid":"20000000-0000-4000-8000-000000000003","timestamp":"2026-12-18T04:38:00.000Z","origin":{"kind":"user"},"message":{"role":"user","content":"同意新建"}});
+  std::fs::write(&path,format!("{row}\n{foreign}\n")).unwrap();
+  let since=crate::claude_quota::parse_utc_ms("2026-12-18T04:29:00.000Z").unwrap();
+  assert_eq!(find_plugin_prompt(&path,sid,manual,since).as_deref(),Some(mid));
+  assert_eq!(find_plugin_prompt(&path,sid,notice,since).as_deref(),Some(mid));
+  // The Host now words a notice with the new name; the row an earlier plugin wrote still settles it.
+  let renamed=notice.replacen("Agbrio ","Starling ",1);assert_eq!(find_plugin_prompt(&path,sid,&renamed,since).as_deref(),Some(mid));
+  // Partial substring without line boundary must NOT match, nor foreign origin.
+  assert!(find_plugin_prompt(&path,sid,"第一段",since).is_none());
+  assert!(find_plugin_prompt(&path,sid,"同意新建",since).is_none());
+ }
     #[test]
     #[ignore="explicit owner-selected native card; read-only, no prompt or decision"]
     fn owner_selected_label_card_read_only(){

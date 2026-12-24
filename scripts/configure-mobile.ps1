@@ -13,7 +13,7 @@ if($Method.StartsWith('TAILSCALE_') -and !$agbrioUri.Host.EndsWith('.ts.net')){t
 $agbrioExe=$null
 if($ExecutablePath){
  $agbrioExe=(Resolve-Path -LiteralPath $ExecutablePath).Path
- if([IO.Path]::GetFileName($agbrioExe) -ne 'ai-work-router.exe'){throw 'ExecutablePath must point to the installed Agbrio executable.'}
+ if([IO.Path]::GetFileName($agbrioExe) -ne 'ai-work-router.exe'){throw 'ExecutablePath must point to the installed Starling executable.'}
 }
 $agbrioData=[IO.Path]::GetFullPath($DataDirectory)
 $agbrioRequest=Join-Path $agbrioData 'mobile-setup-request.json'
@@ -44,4 +44,4 @@ while((Get-Date) -lt $agbrioDeadline){
  }
  Start-Sleep -Milliseconds 400
 }
-throw 'Setup has not completed. Start the current Agbrio release and check Devices. No agent or existing tunnel was stopped.'
+throw 'Setup has not completed. Start the current Starling release and check Devices. No agent or existing tunnel was stopped.'

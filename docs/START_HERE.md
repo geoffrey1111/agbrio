@@ -1,23 +1,40 @@
-# Start using Agbrio
+# Get started
 
-## Connect your work
+[简体中文](START_HERE.zh-CN.md)
 
-[Download the Windows app](https://github.com/geoffrey1111/agbrio/releases/latest), open it and choose Codex, Claude Code or both in the first-run guide. Agbrio configures supported local connections for you; confirm personal permissions when asked. You can skip and reopen setup from Settings. In Chats, choose the conversation you want to follow. To pass work between two conversations, create a Bridge and review the destination before sending.
+## 1. Install
 
-## Take it to your phone
+[Download the installer](https://github.com/geoffrey1111/agbrio/releases/latest) for Windows 10/11 x64 and open it. Windows may ask before opening, because the file has no Windows publisher certificate; compare its SHA-256 with the one on the release page.
 
-The same guide prepares the phone connection, offers a hosted trial or activation code, and pairs your phone. Existing HTTPS connections are reused. Follow the iPhone or Android home-screen instructions and enable notifications on the phone when wanted. You can also manage pairing later in Settings → Devices. Keep the computer and Agbrio online.
+## 2. Follow the setup
 
-## Create your first board
+1. **Choose.** Tick the agents you use and pick the one you want to talk to. Missing ones can be installed here from their official source.
+2. **Connect.** Press the button. If an app needs your own sign-in, finish that in its window.
+3. **Rules.** Keep the working rules you like. Two are required, because without them agents cannot work through Starling.
+4. **Team.** Choose the manager and its executors. You can skip this and make an area later.
+5. **Phone.** Optional. Scan the code to pair.
 
-Open Board to explore examples. If a board is already connected, choose Create board. Explore a progress page, a comparison or a report, then copy the instructions to your desktop agent. Ask for the content you want; its published board appears here and follows updates to the project files.
+You can skip any step, and run the setup again from Settings.
 
-![Choose a board example](assets/en/boards-guide.png)
+## 3. Give your main agent something to do
 
-## Ask Claude to talk to Codex
+Say what you want in its own app, the way you already do. For example:
 
-In the Agbrio Claude Code plugin, use `/agbrio-bridge:codex` with a Codex conversation link or thread ID and what you want to send or read. Complete the Agbrio MCP connection when prompted. You do not need to bind a Bridge. [Plugin guide](../tools/claude-code-plugin/README.md).
+> Use Starling. Ask Codex to fix the failing order tests, check the result yourself, and tell me what is left.
 
-## Need more help?
+It hands out the work, waits for the results, checks them and comes back to you.
 
-[Connection walkthrough](SETUP.md) · [Boards](BOARDS.md) · [Connect an assistant](ASSISTANT_CONNECTION_GUIDE.en.md) · [Troubleshooting](FAQ.md)
+## 4. Watch, or not
+
+- **Areas** shows every manager and executor and who is stuck.
+- **To-do** holds only the things that need you.
+- **Chats** lets you read or answer any conversation.
+- **Board** shows pages your agents publish. [Boards](BOARDS.md)
+
+To be interrupted less, open an area and set its members to notify only for important things.
+
+## If something does not work
+
+Settings → Connections says what each agent needs and gives you a button for it. If that is not enough, see [troubleshooting](FAQ.md) or [report a problem](https://github.com/geoffrey1111/agbrio/issues/new/choose). Never paste passwords, tokens or pairing codes into a report.
+
+More: [phone](PHONE_SETUP.md) · [command line](../tools/agbrio-control/README.md) · [Claude Code plugin](../tools/starling-plugin/README.md) · [web assistants](ASSISTANT_CONNECTION_GUIDE.en.md)

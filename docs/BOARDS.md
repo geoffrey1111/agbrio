@@ -5,9 +5,9 @@ A board gives your project a page you can revisit on your phone: progress, resul
 1. Open **Board**. If a board is already connected, choose **Create board**.
 2. View an example and **copy the instructions for your agent**.
 3. Send them to the agent working on your computer. Tell it what you want to see.
-4. Open the new board in Agbrio. Ask the agent to update the same folder when the project changes.
+4. Open the new board in Starling. Ask the agent to update the same folder when the project changes.
 
-The board uses your existing phone connection. A hosted activation already provides your private entrance; you do not need another domain or tunnel. Your computer and Agbrio must stay online. Expiry or revocation stops hosted access and retains the local project files.
+The board uses your existing phone connection. A hosted activation already provides your private entrance; you do not need another domain or tunnel. Your computer and Starling must stay online. Expiry or revocation stops hosted access and retains the local project files.
 
 You can keep multiple published boards and switch between them. Your previously connected website or local board stays available. Existing website boards keep their own login and interaction behavior.
 
@@ -22,10 +22,10 @@ Create a dedicated folder and an explicit file manifest named agbrio-board.json:
 {"schemaVersion":1,"title":"Project progress","entry":"index.html","files":["index.html","plot.png","data.json"]}
 ```
 
-Discover `boards.cliPath` with `agbrio_capabilities`, or use the installed application's `app-control/control.ps1`:
+Discover `boards.cliPath` with `starling_capabilities`, or use the installed application's `app-control/control.ps1`:
 
 ```powershell
-pwsh -NoProfile -File '<Agbrio>/app-control/control.ps1' -Command PublishBoard -Folder '<absolute-board-folder>'
+pwsh -NoProfile -File '<Starling>/app-control/control.ps1' -Command PublishBoard -Folder '<absolute-board-folder>'
 ```
 
 Use the returned board identity and revision to check publication. Registration is idempotent for the same canonical folder. Later file edits are picked up by the reader; do not repeatedly publish to trigger a refresh. After an uncertain CLI reply inspect the original registration rather than blindly retrying.

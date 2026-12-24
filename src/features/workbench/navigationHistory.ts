@@ -5,6 +5,11 @@ import type{WorkbenchSurface}from "./UnifiedWorkbench";
 // traversal before pushing the replacement sheet, so the old traversal cannot
 // accidentally dismiss the new sheet.
 let returningLayer:Promise<void>|null=null;
+function layerStack():string[]{
+ const state=history.state;
+ if(Array.isArray(state?.aiwrLayers))return state.aiwrLayers.filter((layer:unknown):layer is string=>typeof layer==='string');
+ return typeof state?.aiwrLayer==='string'?[state.aiwrLayer]:[];
+}
 function returnFromLayer(marker:string){
  if(history.state?.aiwrLayer!==marker)return;
  const traversal=new Promise<void>(resolve=>window.addEventListener("popstate",()=>{if(returningLayer===traversal)returningLayer=null;resolve();},{once:true}));
@@ -23,8 +28,9 @@ export function useBackLayer(active:boolean,close:()=>void,clearQuery?:string){
    const marker=crypto.randomUUID();entry.current=marker;
    const url=new URL(location.href);
    if(clearQuery){const base=new URL(url);base.searchParams.delete(clearQuery);history.replaceState(history.state,"",base);}
-   history.pushState({...history.state,aiwrLayer:marker},"",url);
-   pop=()=>{if(history.state?.aiwrLayer!==marker){entry.current=null;callback.current();}};
+   history.pushState({...history.state,aiwrLayer:marker,aiwrLayers:[...layerStack(),marker]},"",url);
+   // Returning from a child must retain every ancestor (including the chat).
+   pop=()=>{if(!layerStack().includes(marker)){entry.current=null;callback.current();}};
    window.addEventListener("popstate",pop);
   };
   if(returningLayer)void returningLayer.then(open);else open();
@@ -59,7 +65,7 @@ export function useWorkbenchHistory(surface:WorkbenchSurface,selected:string|nul
  useEffect(()=>{
   const pop=()=>{
    const route=history.state?.aiwrRoute;
-   if(!route||! ["MANAGEMENT","BRIDGES","WORKSPACE","NOTIFICATIONS","SETTINGS","NEW_BRIDGE","RUNTIME","RECYCLE","NOTIFICATION_LOG"].includes(route.surface))return;
+   if(!route||! ["MANAGEMENT","BOARD","BRIDGES","WORKSPACE","NOTIFICATIONS","SETTINGS","NEW_BRIDGE","RUNTIME","RECYCLE","NOTIFICATION_LOG"].includes(route.surface))return;
    if(route.surface===surface&&(route.surface!=="WORKSPACE"||route.selected===selected)){pendingPop.current=false;return;}
    pendingPop.current=true;
    if(route.surface==="WORKSPACE"&&typeof route.selected==="string")latest.current.select(route.selected);

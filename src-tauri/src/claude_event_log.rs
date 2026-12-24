@@ -1,4 +1,4 @@
-//! Small local diagnostic log of Claude Code plugin events Agbrio could not accept
+//! Small local diagnostic log of Claude Code plugin events Starling could not accept
 //! and of transcript-watcher failures: time, session prefix, event kind and reason
 //! code only. Never message text, paths or credentials. Kept under 1 MB.
 use std::io::Write;

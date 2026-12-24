@@ -1,55 +1,45 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
-import {Bot,ChevronRight,Monitor,Smartphone,Download} from 'lucide-react';
+import {AGENTS_CHANGED} from './AgentPage';
+import {ChevronRight,Monitor} from 'lucide-react';
 import {t,tc,useLanguage} from '../../i18n';
-import {FirstRunLauncher} from '../onboarding/DesktopFirstRun';
-import type {SharedCodexStatus} from './SharedCodexConnection';
+import type {CodexConnectionStatus} from './CodexConnection';
 import type {UpdateView} from './DesktopUpdateSettings';
 import type {RuntimePresentation} from './models';
+import type {SettingsTone} from './SettingsIndex';
 
-/** Settings › 概览 reads only existing interfaces, in parallel, and shows the
+/** Settings reads only existing interfaces, in parallel, and shows the
  * backend's actual readiness, never a saved preference. */
 export type OverviewApi={
- shared:()=>Promise<SharedCodexStatus>;
- pi:()=>Promise<{platformSupported?:boolean;installed:boolean;administratorBackend?:{ready:boolean;preparing?:boolean}}>;
- prepareAdministrator?:()=>Promise<{platformSupported?:boolean;installed:boolean;administratorBackend?:{ready:boolean;preparing?:boolean}}>;
+ shared:()=>Promise<CodexConnectionStatus>;
+ claude?:()=>Promise<{sessions:{leaseUntil:number;state:string}[]}>;
+ pi:()=>Promise<{installed:boolean;scopes?:{enabled:boolean}[]}>;
  devices:()=>Promise<unknown[]>;
  update:()=>Promise<UpdateView>;
 };
-export const desktopOverviewApi:OverviewApi={shared:()=>invoke('shared_codex_status'),pi:()=>invoke('pi_settings'),prepareAdministrator:()=>invoke('pi_prepare_administrator'),devices:()=>invoke('web_paired_devices'),update:()=>invoke('desktop_update_status')};
-export const desktopComputerIdentity=()=>invoke<import('./HostPiAvailability').ComputerIdentity>('computer_identity');
+export const desktopOverviewApi:OverviewApi={claude:()=>invoke('claude_code_sessions'),shared:()=>invoke('codex_connection_status'),pi:()=>invoke('pi_settings'),devices:()=>invoke('web_paired_devices'),update:()=>invoke('desktop_update_status')};
 type Read<T>={value?:T;failed?:boolean};
-type Snapshot={shared:Read<SharedCodexStatus>;pi:Read<Awaited<ReturnType<OverviewApi['pi']>>>;devices:Read<unknown[]>;update:Read<UpdateView>};
+type Snapshot={claude:Read<{sessions:{leaseUntil:number;state:string}[]}>;shared:Read<CodexConnectionStatus>;pi:Read<Awaited<ReturnType<OverviewApi['pi']>>>;devices:Read<unknown[]>;update:Read<UpdateView>};
 const settle=<T,>(r:PromiseSettledResult<T>):Read<T>=>r.status==='fulfilled'?{value:r.value}:{failed:true};
-export type OverviewTarget='CODEX'|'PI_SETTINGS'|'DEVICES'|'UPDATE';
 
-function Status({tone,children}:{tone:'ok'|'need'|'muted';children:string}){return <span className="v7-set-status" data-tone={tone}>{children}</span>;}
-export function DesktopOverview({api,onNavigate,onPair,piAvailable=true}:{api:OverviewApi;onNavigate:(target:OverviewTarget)=>void;onPair?:()=>void;piAvailable?:boolean}){
+export type SettingsReading={text:string;tone:SettingsTone;attention?:boolean};
+/** Real readiness from existing reads, refreshed only while settings are on screen. */
+export function useSettingsReadings(api:OverviewApi|undefined,active:boolean){
  useLanguage();
- const [snap,setSnap]=useState<Snapshot|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState('');
- const alive=useRef(true),pending=useRef(false),readGeneration=useRef(0);
- async function load(){const ticket=++readGeneration.current;const [shared,pi,devices,update]=await Promise.allSettled([api.shared(),piAvailable?api.pi():Promise.resolve({platformSupported:false,installed:false}),api.devices(),api.update()]);if(alive.current&&ticket===readGeneration.current)setSnap({shared:settle(shared),pi:settle(pi),devices:settle(devices),update:settle(update)});}
- useEffect(()=>{alive.current=true;void load();const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void load();},15000);return()=>{alive.current=false;readGeneration.current++;clearInterval(timer);};},[api,piAvailable]);
- async function prepare(){if(!api.prepareAdministrator||pending.current)return;pending.current=true;setBusy(true);setNotice('');setError('');try{await api.prepareAdministrator();if(alive.current)setNotice(t('管理员后台已就绪。'));}catch(reason){if(alive.current)setError(t(String(reason).includes('UAC_CANCELLED')?'已取消 Windows 授权，未启动管理员后台。':'管理员后台没有准备好。请到 Pi 子任务页查看后重试。'));}finally{pending.current=false;if(alive.current){setBusy(false);void load();}}}
- const shared=snap?.shared.value,pi=snap?.pi.value,devices=snap?.devices.value,update=snap?.update.value;
- const sharedText=!snap?t('正在读取…'):snap.shared.failed?t('暂时无法读取'):shared?.state==='UNSUPPORTED'?t('该平台尚未支持'):!shared?.enabled?t('未开启'):shared.ready&&shared.desktopConnected?t('已接入'):shared.ready?t('已准备，Desktop 未接入'):t('未就绪');
- const sharedTone=shared?.ready&&shared.desktopConnected?'ok':'muted';
- const adminText=shared?.currentAdministrator===true?t('管理员权限'):shared?.currentAdministrator===false?t('普通权限'):'';
- const piReady=Boolean(pi?.administratorBackend?.ready);
- const piText=!snap?t('正在读取…'):snap.pi.failed?t('暂时无法读取'):pi?.platformSupported===false?t('该平台尚未支持'):!pi?.installed?t('本机尚未安装 Pi'):piReady?t('已就绪'):pi.administratorBackend?.preparing?t('正在准备'):t('未准备');
- const deviceText=!snap?t('正在读取…'):snap.devices.failed?t('暂时无法读取'):devices?.length?tc('{0} 台已登录',devices.length):t('还没有配对的手机');
- const updateText=!snap?t('正在读取…'):snap.update.failed?t('暂时无法读取'):update?.state==='UNSUPPORTED'?t('该平台尚未支持'):update?.state==='UP_TO_DATE'?t('已是最新'):update?.state==='AVAILABLE'||update?.state==='MANUAL_AVAILABLE'?t('有新版本 {0}',update.version??''):update?.state==='READY'?t('更新已下载并验证签名'):t('可以检查新版本');
- return <section className="v7-overview" aria-label={t('概览')}>
-  <FirstRunLauncher/>
-  <h3 className="v7-set-cap">{t('这台电脑')}</h3>
-  <div className="v7-set-group">
-   <div className="v7-set-item"><span className="v7-set-icon"><Monitor size={18} aria-hidden/></span><button type="button" className="v7-set-main" onClick={()=>onNavigate('CODEX')}><strong>{t('Codex 共享连接')}</strong><small><Status tone={sharedTone}>{sharedText}</Status>{adminText&&` · ${adminText}`}</small></button><button type="button" className="v7-set-btn" onClick={()=>onNavigate('CODEX')}>{t('管理')}</button></div>
-   {piAvailable&&pi?.platformSupported!==false&&<div className="v7-set-item"><span className="v7-set-icon"><Bot size={18} aria-hidden/></span><button type="button" className="v7-set-main" onClick={()=>onNavigate('PI_SETTINGS')}><strong>{t('Pi 管理员后台')}</strong><small><Status tone={piReady?'ok':pi?.installed?'need':'muted'}>{piText}</Status>{pi?.installed&&!piReady?` · ${t('新 Pi 子任务需要它；重启 Agbrio 后要重新准备')}`:''}</small></button>{pi?.installed&&!piReady&&api.prepareAdministrator&&<button type="button" className="v7-set-btn" data-primary disabled={busy} onClick={()=>void prepare()}>{t(busy?'请在 Windows 弹窗中确认…':'准备')}</button>}</div>}
-   <div className="v7-set-item"><span className="v7-set-icon"><Smartphone size={18} aria-hidden/></span><button type="button" className="v7-set-main" onClick={()=>onPair?onPair():onNavigate('DEVICES')}><strong>{t('手机')}</strong><small><Status tone={devices?.length?'ok':'muted'}>{deviceText}</Status></small></button>{onPair&&<button type="button" className="v7-set-btn" onClick={onPair}>{t('配对新手机')}</button>}</div>
-   <div className="v7-set-item"><span className="v7-set-icon"><Download size={18} aria-hidden/></span><button type="button" className="v7-set-main" onClick={()=>onNavigate('UPDATE')}><strong>{t('Agbrio 版本')} {update?.currentVersion??''}</strong><small><Status tone={update?.state==='UP_TO_DATE'?'ok':update?.state==='READY'||update?.state==='AVAILABLE'?'need':'muted'}>{updateText}</Status></small></button><button type="button" className="v7-set-btn" onClick={()=>onNavigate('UPDATE')}>{t('检查更新')}</button></div>
-  </div>
-  {notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error}</p>}
- </section>;
+ const [snap,setSnap]=useState<Snapshot|null>(null);
+ useEffect(()=>{if(!api||!active)return;let alive=true;
+  const load=async()=>{const [shared,pi,devices,update,claude]=await Promise.allSettled([api.shared(),api.pi(),api.devices(),api.update(),api.claude?.()??Promise.reject(Error('UNSUPPORTED'))]);if(alive)setSnap({claude:settle(claude),shared:settle(shared),pi:settle(pi),devices:settle(devices),update:settle(update)});};
+  void load();const timer=setInterval(()=>{if(document.visibilityState!=='hidden')void load();},15000),now=()=>void load();window.addEventListener(AGENTS_CHANGED,now);return()=>{alive=false;clearInterval(timer);window.removeEventListener(AGENTS_CHANGED,now);};
+ },[api,active]);
+ if(!api)return null;
+ const reading=<T,>(value:Read<T>|undefined,read:(v:T)=>SettingsReading):SettingsReading=>!snap?{text:t('正在读取…'),tone:'muted'}:value?.value===undefined?{text:t('暂时无法读取'),tone:'muted'}:read(value.value);
+ return {
+  claude:api.claude?reading(snap?.claude,v=>v.sessions.some(s=>s.leaseUntil>Date.now()&&s.state!=='SESSION_END')?{text:t('已连接'),tone:'ok'}:{text:t('还没连上'),tone:'need'}):undefined,
+  codex:reading(snap?.shared,v=>v.state==='UNSUPPORTED'?{text:t('不需要设置'),tone:'muted'}:v.state==='SHARED_RETIRING'||v.state==='SHARED_RETIREMENT_BLOCKED'?{text:t('需要处理'),tone:'need',attention:true}:v.state==='SHARED_STOPPING'?{text:t('正在切换'),tone:'muted'}:v.ready&&(v.desktopConnected||v.codexAnswered)?{text:t('已连接'),tone:'ok'}:v.ready?{text:t('等待打开 Codex'),tone:'muted'}:{text:t('未就绪'),tone:'need'}),
+  pi:reading(snap?.pi,v=>!v.installed?{text:t('未安装'),tone:'muted'}:v.scopes?.some(s=>s.enabled)?{text:t('已就绪'),tone:'ok'}:{text:t('还没授权目录'),tone:'muted'}),
+  devices:reading(snap?.devices,v=>v.length?{text:tc('{0} 台已登录',v.length),tone:'ok'}:{text:t('还没有配对的手机'),tone:'muted'}),
+  update:reading(snap?.update,v=>v.state==='UP_TO_DATE'?{text:t('已是最新'),tone:'ok'}:v.state==='AVAILABLE'||v.state==='MANUAL_AVAILABLE'?{text:t('有新版本 {0}',v.version??''),tone:'need'}:v.state==='READY'?{text:t('可以安装更新'),tone:'need'}:{text:v.currentVersion??'',tone:'muted'}),
+ };
 }
 /** Phone: the computer this phone is paired with, from existing runtime checks. */
 export function ComputerStatusCard({runtime,identity,onOpen}:{runtime?:RuntimePresentation|null;identity?:()=>Promise<{hostName:string|null}>;onOpen?:()=>void}){

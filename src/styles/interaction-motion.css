@@ -21,7 +21,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
-/* Agbrio interaction layer. Tuning informed by open-claude-ui (MIT).
+/* Starling interaction layer. Tuning informed by open-claude-ui (MIT).
    No content reordering, loading choreography, animated heights or scroll locks. */
 :root{
  --agbrio-press:90ms;
@@ -35,16 +35,16 @@ SOFTWARE.
  -webkit-tap-highlight-color:transparent;
  -webkit-user-select:none;
  user-select:none;
- transition:background-color var(--agbrio-feedback) var(--agbrio-ease),color var(--agbrio-feedback) var(--agbrio-ease),box-shadow var(--agbrio-feedback) var(--agbrio-ease),transform var(--agbrio-press) var(--agbrio-ease);
+ transition:background-color var(--agbrio-feedback) var(--agbrio-ease),color var(--agbrio-feedback) var(--agbrio-ease),box-shadow var(--agbrio-feedback) var(--agbrio-ease),transform var(--agbrio-press) var(--agbrio-ease),scale var(--agbrio-press) var(--agbrio-ease);
 }
-:where(.r2-router,.r2-relay,.r2-menu,.r2-confirmation,.v5-binding-dialog,.v3-role-dialog,.v4-chat-sheet,.v4-web-login) button:active:not(:disabled){transform:scale(.98)}
+:where(.r2-router,.r2-relay,.r2-menu,.r2-confirmation,.v5-binding-dialog,.v3-role-dialog,.v4-chat-sheet,.v4-web-login) button:active:not(:disabled){scale:.98}
 :where(.r2-router,.r2-relay,.r2-confirmation,.v4-chat-sheet,.v4-web-login) :is(textarea,input,select){
  transition:border-color var(--agbrio-feedback),box-shadow var(--agbrio-feedback),background-color var(--agbrio-feedback);
 }
 .agbrio-segmented>button{position:relative;isolation:isolate}
 .r2-router .v4-notification-tabs.agbrio-segmented>button[aria-selected=true],
 .r2-router .agbrio-segmented>button[aria-pressed=true]{background:transparent;box-shadow:none}
-.agbrio-selection{position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;background:var(--r2-surface,#fffcf8);box-shadow:0 1px 4px #342d2717}
+.agbrio-selection{position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;background:var(--r2-surface,#fefcfa);box-shadow:0 1px 4px #312e2b17}
 .r2-action-symbol{display:inline-flex;align-items:center;justify-content:center;flex:none}
 [data-feedback=success] .r2-action-symbol{animation:agbrio-confirm var(--agbrio-enter) var(--agbrio-ease)}
 .r2-router .r2-toast{animation:agbrio-toast-in var(--agbrio-enter) var(--agbrio-ease)}
@@ -73,5 +73,5 @@ SOFTWARE.
  :is(.r2-router,.r2-relay,.r2-menu,.r2-confirmation,.v5-binding-dialog,.v3-role-dialog,.v4-chat-sheet,.v4-web-login,.r2-image-viewer),
  :is(.r2-router,.r2-relay,.r2-menu,.r2-confirmation,.v5-binding-dialog,.v3-role-dialog,.v4-chat-sheet,.v4-web-login,.r2-image-viewer) *,
  :is(.v3-role-dialog-overlay,.r2-menu-overlay,.r2-image-overlay,.v4-chat-sheet-overlay){animation:none!important;transition:none!important;scroll-behavior:auto!important}
- :where(.r2-router,.r2-relay,.r2-menu,.r2-confirmation,.v5-binding-dialog,.v3-role-dialog,.v4-chat-sheet,.v4-web-login) button:active:not(:disabled){transform:none}
+ :where(.r2-router,.r2-relay,.r2-menu,.r2-confirmation,.v5-binding-dialog,.v3-role-dialog,.v4-chat-sheet,.v4-web-login) button:active:not(:disabled){scale:none}
 }

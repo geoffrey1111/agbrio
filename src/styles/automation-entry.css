@@ -1,0 +1,44 @@
+.r2-rail .agbrio-automation-trigger{
+ display:flex;align-items:center;justify-content:flex-start;gap:10px;
+ align-self:stretch;min-height:38px;margin-top:4px;padding:5px 11px;
+ border:0;border-radius:var(--v7-r-ctl);
+ background:var(--v7-ink);color:var(--v7-bg);font-size:var(--v7-fs-row);font-weight:650;
+}
+.r2-rail .agbrio-automation-trigger:hover{background:var(--v7-hover)}
+.agbrio-automation-dialog{
+ position:fixed;z-index:1401;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+ width:min(760px,calc(100% - 32px));max-height:calc(100dvh - 48px);overflow:auto;overscroll-behavior:contain;
+ padding:24px;border-radius:var(--v7-r-card);background:var(--v7-bg);color:var(--v7-ink);box-shadow:var(--v7-pop);
+}
+.agbrio-automation-dialog>header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:18px}
+.agbrio-automation-dialog :is(h2,h3,p,pre){margin:0}
+.agbrio-automation-dialog h2{font-size:var(--v7-fs-title);line-height:1.35}
+.agbrio-automation-dialog p{font-size:var(--v7-fs-2);line-height:1.6;color:var(--v7-muted)}
+.agbrio-automation-close{display:grid;place-items:center;flex:none;width:36px;height:36px;border:0;border-radius:var(--v7-r-ctl);background:transparent;color:var(--v7-ink-2)}
+.agbrio-automation-close:hover{background:var(--v7-hover)}
+.agbrio-automation-dialog>section{padding:18px;border-radius:var(--v7-r-card);background:var(--v7-surface);box-shadow:0 0 0 1px var(--v7-line)}
+.agbrio-automation-dialog>section+section{margin-top:12px}
+/* same three columns in every block, so the copy buttons line up */
+.agbrio-automation-head{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:start;gap:4px 12px}
+.agbrio-automation-head>svg{margin-top:3px;color:var(--v7-ink-2)}
+.agbrio-automation-head h3{font-size:16px;font-weight:600;line-height:1.6}
+.agbrio-automation-head .r2-copy-label{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:148px;min-height:40px;padding:0 16px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-ink);color:var(--v7-surface);font:inherit;font-size:var(--v7-fs-2);font-weight:600;white-space:nowrap}
+.agbrio-automation-head .r2-copy-label:disabled{background:var(--v7-bg-sunken);color:var(--v7-muted);opacity:1}
+.agbrio-automation-dialog .r2-action-symbol{display:inline-flex}
+.agbrio-automation-dialog .r2-copy-error{grid-column:2/-1}
+.agbrio-automation-dialog pre{max-height:132px;margin:14px 0 0 32px;padding:12px 14px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:var(--v7-r-ctl);background:var(--v7-bg-sunken);color:var(--v7-ink-2);font-size:13px;line-height:1.6}
+.agbrio-automation-dialog :is(pre,pre code){font-family:var(--v6-font,system-ui)}
+.agbrio-automation-dialog section>ol{margin:14px 0 10px 32px;padding-inline-start:18px;font-size:var(--v7-fs-2);line-height:1.65;color:var(--v7-ink-2)}
+.agbrio-automation-dialog section>ol li+li{margin-top:4px}
+.agbrio-automation-dialog section>p{margin-left:32px;font-size:13px}
+.agbrio-automation-fallback{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;padding:14px 18px;border-radius:var(--v7-r-card);background:var(--v7-accent-soft)}
+.agbrio-automation-dialog .agbrio-automation-fallback p{color:var(--v7-accent-ink)}
+.agbrio-automation-fallback button{flex:none;min-height:40px;padding:0 14px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-ink);color:var(--v7-surface);font:inherit;font-size:var(--v7-fs-2);font-weight:600}
+.agbrio-automation-note{padding:16px 4px 0}
+@media(max-width:620px){
+ .agbrio-automation-dialog{padding:18px 16px}
+ .agbrio-automation-head{grid-template-columns:20px minmax(0,1fr)}
+ .agbrio-automation-head .r2-copy-label{grid-column:1/-1;width:100%;min-height:44px;margin-top:10px}
+ .agbrio-automation-dialog pre,.agbrio-automation-dialog section>ol,.agbrio-automation-dialog section>p{margin-left:0}
+ .agbrio-automation-fallback{align-items:stretch;flex-direction:column}
+}

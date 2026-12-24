@@ -1,95 +1,76 @@
-# Agbrio
+<div align="center">
 
-**Agent の作業は PC で。進捗の確認と次の指示はスマートフォンから。**
+<img src="docs/assets/starling/icon.png" width="88" height="88" alt="" />
 
-[![Download](https://img.shields.io/github/v/release/geoffrey1111/agbrio?label=download)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![Build](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml/badge.svg?branch=main)](https://github.com/geoffrey1111/agbrio/actions/workflows/windows-alpha.yml)
-[![MIT](https://img.shields.io/github/license/geoffrey1111/agbrio)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/geoffrey1111/agbrio/releases/latest)
-[![macOS Apple Silicon beta](https://img.shields.io/badge/macOS-Apple_Silicon_beta_rc.122-orange)](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)
+# Starling Agents
 
-**[Windows をダウンロード](https://github.com/geoffrey1111/agbrio/releases/latest) · [macOS テスト版をダウンロード（Apple Silicon）](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync)**
+**ひとりでも、エージェントのチームを率いられる。**
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+Claude Code、Codex、Antigravity、Pi は今までどおり使えます。話しかけるのは 1 つだけ。そのエージェントが Starling を通して他のエージェントに仕事を渡し、結果を確かめ、あなたの判断が必要なことだけを持ち帰ります。
 
-> Mac 公開テスト版：Apple Silicon のみ。実機検証は未実施です。[制限は Mac Beta 節を参照](#mac-beta)。
+**[Windows 版をダウンロード](https://github.com/geoffrey1111/agbrio/releases/latest)** &nbsp;·&nbsp; **[ブラウザで試す](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac ベータ](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)
 
-Codex と Claude Code の会話を確認し、返信して作業を進める。新しい結果や判断が必要なときは通知を受け取れます。計画と実行を分担したり、ひとつの管理会話に複数の実行会話を任せたりできます。
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · **日本語** · [한국어](README.ko.md)
 
-![Desktop conversation overview](docs/assets/en/conversations-current.png)
+</div>
 
-## 外出先でも、進捗を見て返信する
+<a href="https://starling-agents.pages.dev"><img src="docs/assets/starling/en/hero.png" width="100%" alt="管理役のいるエリア" /></a>
 
-実行中・確認待ち・子会話の状態を一覧で把握。元の会話で結果を読み、追加の指示や対応している質問への回答ができます。
+<div align="center"><sub>実際の画面、デモ用のデータ。</sub></div>
 
-<p align="center"><img src="docs/assets/en/mobile-conversations-current.png" width="300" alt="Phone conversation list and activity"> &nbsp; <img src="docs/assets/en/mobile-reply-current.png" width="300" alt="Reply to the original conversation from your phone"></p>
+## Starling を使う理由
 
-## 会話を選んで、監視や連携を始める
+- **開くアプリは 1 つ**：メインのエージェントが依頼を受け、分けて、渡して、確かめます。ウィンドウの間でコピーと貼り付けを繰り返す必要はありません。
+- **エージェントが本当に使える**：画面でできることは、MCP でもコマンドラインでもできます。書き込みのたびに確認用の控えが返ります。送信済みかもしれないメッセージを勝手に送り直すことはありません。
+- **利用枠は仕事に使う**：Starling 自身はモデルを呼び出しません。管理役を起こすのを、作業の区切りごとではなく、納品、質問、行き詰まりのときだけに設定できます。
+- **軽い**：Rust と Tauri で作り、Windows に入っている WebView を使います。ブラウザを同梱しません。
 
-PC 上の既存の会話を選択。ひとつの会話を追跡することも、計画役と実行役を Bridge でつなぐこともできます。転送する内容と相手を確認し、あなたが承認します。
+## できること
 
-<p align="center"><img src="docs/assets/en/select-conversation-current.png" width="300" alt="Choose a conversation to watch"> &nbsp; <img src="docs/assets/en/review-current.png" width="300" alt="Review content and recipient before sending"></p>
+<table>
+<tr><td width="58%"><img src="docs/assets/starling/en/team.png" width="100%" alt="管理役のいるエリア" /></td><td width="42%" valign="middle"><h3>管理役のいるエリア</h3><p>会話をエリアに入れます。どのアプリで動いていても、エリアごとに管理役 1 つと実行役がいます。誰が作業中で、誰が待っていて、誰が止まっているかが 1 枚の図でわかります。</p></td></tr>
+<tr><td width="42%" valign="middle"><h3>エージェントごとに 1 回押すだけ</h3><p>Starling がパソコンにあるエージェントを見つけ、必要なものを公式の配布元から入れて、接続します。各ページはまず使えるかどうかを示し、使えなければボタンを 1 つ出します。</p></td><td width="58%"><img src="docs/assets/starling/en/agents.png" width="100%" alt="エージェントごとに 1 回押すだけ" /></td></tr>
+<tr><td width="58%"><img src="docs/assets/starling/en/rules.png" width="100%" alt="協力のルールを内蔵" /></td><td width="42%" valign="middle"><h3>協力のルールを内蔵</h3><p>推測する前に聞く。最初の行に納品か、確認待ちか、行き詰まりかを書く。自分で確かめてから出す。失敗を覚えておく。実際のプロジェクトでの経験から生まれたもので、不要なものはオフにできます。</p></td></tr>
+<tr><td width="42%" valign="middle"><h3>会話、ボード、やること</h3><p>どの会話も読んで返信でき、エージェントが公開したページを見て、自分が決めるべきことだけを決められます。</p></td><td width="58%"><img src="docs/assets/starling/en/chat.png" width="100%" alt="会話、ボード、やること" /></td></tr>
+<tr><td width="58%" align="center"><img src="docs/assets/starling/en/phone.png" width="100%" alt="スマートフォンで" /></td><td width="42%" valign="middle"><h3>スマートフォンで</h3><p>コードを読み取ってペアリングすれば、アプリストアなしで使えます。会話を読み、質問に答え、承認し、通知を受け取れます。ホスト型の接続は無料で、自分で中継を立てることもできます。</p></td></tr>
+</table>
 
-![Choose a planning conversation and executor](docs/assets/en/binding-current.png)
+## はじめかた
 
-## 日々の確認を管理会話に任せる
+1. [インストーラーをダウンロード](https://github.com/geoffrey1111/agbrio/releases/latest)して開きます。
+2. ふだん使うエージェントと、話しかける 1 つを選びます。
+3. 接続を押します。足りないものを入れ、Starling へのサインインも自動で済ませます。
+4. メインのエージェントに、やりたいことを伝えます。
 
-ひとつの管理会話が複数の Codex 会話の進捗を読み、タスクを伝え、結果をまとめます。判断が必要な場面はあなたへ。管理側には Claude Code または Codex を使えます。
+## 対応アプリ
 
-```mermaid
-flowchart TD
-  U["あなた · 方針と重要な判断"] <--> M["管理会話 · Claude Code / Codex"]
-  M <--> A["Codex · 画面実装"]
-  M <--> B["Codex · API 開発"]
-  M <--> C["Codex · 検証"]
+| アプリ | 仕事を渡せる | Starling を使える |
+| --- | --- | --- |
+| Claude Code · Codex · Antigravity | はい | はい |
+| Pi | サブタスクのみ | いいえ |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | まだ | はい（MCP または CLI） |
+| Web 版の Claude、ChatGPT、Gemini | いいえ | はい（MCP アドレスを入力） |
+
+3 行目のアプリは、それぞれの公式の手順どおりに設定します。すべてを実際のアカウントで試したわけではありません。
+
+## 知っておいてほしいこと
+
+- **プレビュー版です**。バージョンはリリース候補で、頻繁に更新します。
+- **Windows**（x64）が主な対応環境です。インストーラーには更新用の署名がありますが、Windows の発行元証明書はないため、SmartScreen が確認を求めることがあります。リリースページの SHA-256 と照らし合わせてください。
+- **Mac** は Apple シリコン向けのベータです。GitHub 上でビルドと確認をしただけで、実機では検証していません。Windows 版の一部の機能はありません。[リリースページ](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-12-24-rc288)をご覧ください。
+- **データは自分のパソコンに残ります**。会話は元のアプリの中にあります。中継を通るのは、スマートフォン接続をオンにしたときだけです。[セキュリティ](SECURITY.md)
+- Starling は以前 Agbrio という名前でした。リポジトリ名と一部のフォルダー名は当時のままです。
+
+## 自分でビルドする
+
+Node.js 24、Rust 1.98、お使いの環境に応じた Tauri の前提ソフトが必要です。
+
+```sh
+npm ci
+npm run build:node-runtime
+npm run tauri dev
 ```
 
-委任したメッセージの送信先は Codex です。Claude Code にはスマートフォンから本人が返信できます。判断と委任範囲はあなたが管理します。
+[はじめに](docs/START_HERE.md) · [スマートフォン](docs/PHONE_SETUP.md) · [コマンドライン](tools/agbrio-control/README.md) · [Claude Code プラグイン](tools/starling-plugin/README.md) · [問題を報告](https://github.com/geoffrey1111/agbrio/issues/new/choose)
 
-## 使い始める
-
-1. Windows 版をダウンロードし、使用中の Agent を接続。
-2. 会話を選んで追跡するか、管理役と実行役を接続。
-3. 設定 → デバイスでスマートフォンをペアリングし、Agbrio の URL を開く。
-
-PC と Agbrio はオンラインにしておいてください。受信端末で通知を有効にしてください。
-
-[Download](https://github.com/geoffrey1111/agbrio/releases/latest) · [セットアップ](docs/START_HERE.md)
-
-<details>
-<summary>そのほかの便利な機能</summary>
-
-会話内の文書・画像・プロジェクトボードも閲覧できます。独自の連携には API / MCP を利用できます。
-
-</details>
-
-<sub>画像は現在の画面を使った架空のデモデータです。</sub>
-
-
-## Mac Beta
-
-Windows rc.122 の管理エリア、星図ビュー、初回ガイドを同期しました。Mac では Pi、共有 Codex、アプリ内更新は引き続き利用できません。初回ガイドでは未対応の共有 Codex をスキップします。Claude MCP は元の Code 会話で手動接続します。
-
-**Mac 公開テスト版：Apple Silicon（ARM64）のみ。正式な macOS 対応ではなく、協力者所有 Mac での実機検証は未実施です。不具合の可能性があります。** Intel Mac は対象外です。macOS 13.5 は宣言された最低版で、OS／機種の検証は未完了です。GitHub Mac CI は工程検証であり、実機 UAT や Windows 同等の証明ではありません。上記の一般紹介は主に Windows 向けで、Mac には本節の制限が適用されます。
-
-[Mac テスト Release](https://github.com/geoffrey1111/agbrio/releases/tag/macos-beta-2026-11-05-rc122-sync) · [DMG](https://github.com/geoffrey1111/agbrio/releases/download/macos-beta-2026-11-05-rc122-sync/Agbrio_0.1.0_aarch64.dmg) · [SHA-256](https://github.com/geoffrey1111/agbrio/releases/download/macos-beta-2026-11-05-rc122-sync/SHA256SUMS.txt) · [問題報告](https://github.com/geoffrey1111/agbrio/issues/new)
-
-### 未署名テスト app の初回起動・本人の許可
-
-**ad-hoc 署名のみ。Apple Developer ID 署名と公証はありません。**
-
-1. Release の DMG と `SHA256SUMS.txt` を取得し、macOS `shasum -a 256` で完全な SHA-256 を照合してください。
-2. DMG の `Agbrio.app` を Applications または自分の `~/Applications` にコピーし、DMG を取り出して Finder から起動します。
-3. ブロックされ、この取得物を信頼する場合は**システム設定 → プライバシーとセキュリティ → このまま開く**を選び、本人が「開く」を確認します。[Apple の手順](https://support.apple.com/en-us/102445)。マルウェア警告やチェックサム不一致なら停止・報告してください。
-4. 初回起動、通知、選択ファイル、ログイン項目の許可は本人が行います。Codex／Agent が代行してはいけません。アプリは quarantine を自動削除せず、システムの信頼設定を変更しません。
-
-メールのパスワードと MCP Events キーは現在のユーザーのキーチェーンを使います。ad-hoc 更新で再確認される場合があり、信頼する場合のみ本人が「許可／常に許可」を選んでください。拒否・未完了では利用できない場合があります。Keychain ACL は移行しません。実アカウント、権限画面、スマートフォンの一連の操作、長期動作は未検証です。
-
-### 利用できない機能
-
-- **Pi：**Mac の入口、タスク、`pi-adapter` リソースはありません。
-- **共有 Codex：**正式な準備／有効化／終了は未対応です。内部 app-server 模擬は実際の Codex Desktop 互換性を証明しません。他の CLI／アカウント連携も自分のインストールで検証が必要です。OpenAI インストーラー、SDK、profile は同梱・再配布しません。
-- **アプリ内更新：**未対応です。新版を手動取得・チェックサム照合し、Agbrio を通常終了して app を交換してください。データ、ペアリング、履歴を削除せず、Windows 認証情報／profile をコピーしないでください。Mac は更新マニフェストに追加しません。
-- **ホスト型スマートフォン接続・試用・有効化コード：**このテスト版で有効です。Mac CI は変更のないテスト用 Worker、実際の TLS/WSS、同梱 Node connector とブラウザーで、コード引き換え、試用開始、更新、ペアリング、模擬プロバイダーとの送受信を確認します。試用資格には IOPlatformUUID の用途限定ハッシュだけを使用し、元の UUID は保存・送信しません。取得できない場合はエラーにし、ランダム値で代用しません。実サービスのアカウント／利用権、実機 Mac・スマートフォンは未検証です。コードは接続用で、Codex／Claude の契約ではありません。
-
-自分の Mac とアカウントのみを使用してください。[Issues](https://github.com/geoffrey1111/agbrio/issues/new) にチップ／機種、macOS、Release タグ、再現手順と画像／ログを記載します。送信前に個人パス、アカウント、キー／token、会話を隠し、認証情報、profile、会話 DB は送らないでください。Windows の取得／更新は既存の [Windows Latest](https://github.com/geoffrey1111/agbrio/releases/latest) のままです。
+[MIT](LICENSE)。第三者ソフトウェアの表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。各アプリの名称とマークはそれぞれの所有者のもので、Starling は提携していません。

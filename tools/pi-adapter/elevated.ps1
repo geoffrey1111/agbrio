@@ -13,7 +13,9 @@ try {
  $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
  if (!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'PI_ADMINISTRATOR_REQUIRED' }
  $resolved=[IO.Path]::GetFullPath($Request)
- $base=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data/pi-elevation'))
+ $appRoot=Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'AIWorkRouter') -Force
+ $physicalAppRoot=if($appRoot.LinkType -eq 'Junction'){[IO.Path]::GetFullPath([string]@($appRoot.Target)[0])}else{$appRoot.FullName}
+ $base=[IO.Path]::GetFullPath((Join-Path $physicalAppRoot 'data/pi-elevation'))
  if (!$resolved.StartsWith($base+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($resolved) -ne 'request.json') { throw 'PI_ELEVATION_REQUEST_INVALID' }
  $directory=Split-Path -Parent $resolved
  if ((Split-Path -Leaf $directory) -notmatch '^[a-f0-9-]{36}$') { throw 'PI_ELEVATION_REQUEST_INVALID' }
@@ -44,7 +46,7 @@ try {
   if ($arg -eq '--mode' -and $value -ne 'rpc') { throw 'PI_ELEVATION_ARGUMENTS_INVALID' }
   if ($arg -eq '--tools' -and !(Test-AgbrioPiToolList $value $approvedResources ($spec.environment.AGBRIO_PI_WRITE -ceq '1') ($spec.environment.AGBRIO_PI_TERMINAL -ceq '1'))) { throw 'PI_ELEVATION_ARGUMENTS_INVALID' }
   if ($arg -eq '--extension') {
-   $guard=[IO.Path]::GetFullPath($value);$nativeBase=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AIWorkRouter/data/pi-executor'))
+   $guard=[IO.Path]::GetFullPath($value);$nativeBase=[IO.Path]::GetFullPath((Join-Path $physicalAppRoot 'data/pi-executor'))
    $guardOK=$guard.StartsWith($nativeBase+'\',[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($guard) -eq 'agbrio-guard.mjs' -and (Get-FileHash -LiteralPath $guard).Hash -ceq (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'guard.mjs')).Hash
    $shimOK=$guard.StartsWith($nativeBase+'\',[StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($guard) -eq 'agbrio-mcp.mjs' -and $approvedResources.mcpServers.Count -gt 0 -and (Get-FileHash -LiteralPath $guard).Hash -ceq (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'mcp.mjs')).Hash
    $extensionOK=@($approvedResources.extensions|Where-Object {[IO.Path]::GetFullPath([string]$_.path) -ieq $guard -and $_.sha256 -ceq (Get-FileHash -LiteralPath $guard).Hash.ToLowerInvariant()}).Count -eq 1

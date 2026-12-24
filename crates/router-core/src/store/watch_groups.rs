@@ -5,7 +5,7 @@ fn children(c:&Connection,parent:&str)->Result<Vec<String>,String>{
  let mut q=c.prepare("SELECT w.thread_id FROM pi_tasks p JOIN codex_watches w ON w.thread_id='pi:'||p.native_session_id JOIN codex_watches parent ON parent.thread_id=?1 LEFT JOIN management_members m ON m.thread_id=w.thread_id LEFT JOIN management_zones z ON z.id=m.zone_id WHERE w.thread_id!=?1 AND ((m.thread_id IS NOT NULL AND z.manager_id=?1) OR (m.thread_id IS NULL AND p.parent_cwd=parent.cwd AND CASE p.parent_provider WHEN 'CLAUDE_CODE' THEN 'claude_code:'||p.parent_external_id WHEN 'CODEX' THEN p.parent_external_id END=?1))").map_err(db_error)?;
  let rows=q.query_map([parent],|r|r.get(0)).map_err(db_error)?.collect::<Result<Vec<String>,_>>().map_err(db_error)?;Ok(rows)
 }
-pub(super) fn change(c:&Connection,parent:&str,removed:bool)->Result<(),String>{
+pub(super) fn change(c:&Connection,parent:&str,removed:bool,reserved:i64)->Result<(),String>{
  let prior:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM watch_removed_items WHERE kind='WATCH' AND id=?1)",[parent],|r|r.get(0)).map_err(db_error)?;
  if prior==removed{return Ok(())}
  let current=children(c,parent)?;
@@ -23,8 +23,9 @@ pub(super) fn change(c:&Connection,parent:&str,removed:bool)->Result<(),String>{
    let enabled:Option<bool>=c.query_row("SELECT was_enabled FROM watch_removed_items WHERE kind='WATCH' AND id=?1",[&child],|r|r.get(0)).optional().map_err(db_error)?;
    if let Some(enabled)=enabled{
     let count:i64=c.query_row("SELECT COUNT(*) FROM codex_watches WHERE enabled=1 AND thread_id!=?1",[&child],|r|r.get(0)).map_err(db_error)?;
-    if enabled&&count>=super::codex_watch::MAX_ACTIVE_WATCHES{return Err("WATCH_LIMIT_REACHED".into())}
+    if enabled&&count+reserved>=super::codex_watch::MAX_ACTIVE_WATCHES{return Err("WATCH_LIMIT_REACHED".into())}
     c.execute("UPDATE codex_watches SET enabled=?2,generation=generation+1,checked_at=0 WHERE thread_id=?1",params![child,enabled]).map_err(db_error)?;
+    if enabled{super::watch_retirement::observe(c,&child,now(),false,true,true)?;}
     c.execute("DELETE FROM watch_removed_items WHERE kind='WATCH' AND id=?1",[child]).map_err(db_error)?;
    }
   }

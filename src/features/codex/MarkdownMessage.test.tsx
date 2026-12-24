@@ -39,3 +39,5 @@ it("keeps a native file card GIF animated in thumbnail and enlarged preview",asy
  fireEvent.click(screen.getByRole('button',{name:'查看图片：效果.gif'}));
  expect(within(screen.getByRole('dialog')).getByRole('img')).toHaveAttribute('src',`data:image/gif;base64,${data}`);
 });
+
+it('retains a file URL for copying while owner clicks open the scoped preview',async()=>{const href='file:///D:/项目/火海/fire_single.mp4';const media=Object.assign(vi.fn(),{inspect:vi.fn(async()=>({filename:'fire_single.mp4',kind:'FILE' as const,mime:'video/mp4',size:4700000,url:'http://asset.localhost/fixture'}))});render(<MarkdownMessage text={`[fire_single.mp4](${href})`} media={media}/>);const link=screen.getByRole('link',{name:'fire_single.mp4'});expect(decodeURI(link.getAttribute('href')!)).toBe(href);expect((link as HTMLAnchorElement).href).not.toContain('tauri');fireEvent.click(link);const dialog=await screen.findByRole('dialog',{name:'fire_single.mp4'});expect(dialog.querySelector('video')).toHaveAttribute('src','http://asset.localhost/fixture');expect(media).not.toHaveBeenCalled();expect(media.inspect).toHaveBeenCalledTimes(1);});

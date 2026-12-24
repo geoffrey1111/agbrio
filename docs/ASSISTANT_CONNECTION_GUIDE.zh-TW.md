@@ -1,4 +1,4 @@
-使用 Claude Code 時，請在 Agbrio 選擇 **Claude Code** 並複製專用指令，或查看[客戶端接入說明](ASSISTANT_CLIENTS.md#claude-code)。下方 ChatGPT/dot 指令僅適用於該客戶端。
+使用 Claude Code 時，請在 Starling 選擇 **Claude Code** 並複製專用指令，或查看[客戶端接入說明](ASSISTANT_CLIENTS.md#claude-code)。下方 ChatGPT/dot 指令僅適用於該客戶端。
 
 # 自己操作：連接 AI 助手
 
@@ -31,7 +31,7 @@ ChatGPT / dot 雲端需要可達的 HTTPS 服務；Codex 本地分別連接與�
 2. **準備授權。** 沿用有效的 INSTANCE + CONVERSATION_REVIEW；沒有時新增助手，命名並建立既有的 30 天可撤銷連接。舊單 Bridge 不會默默升級；技術存取範圍不代表所有工作已委託。
 3. **註冊雲端插件。** 真正瀏覽器開啟 [ChatGPT 插件首頁](https://chatgpt.com/plugins)，新增自訂 MCP 伺服器，填寫完整實例位址，選 OAuth。已驗證路線為 DCR，scope agbrio:instance，不手填客戶端密鑰，其他端點自動探索。以帳號實際介面為準。
 4. **本人同意。** 必要時登入，核對實例及所選授權，再本人同意。有效登入直接沿用；新瀏覽器確實需要時才使用既有配對入口。配對碼與託管兌換碼不是 MCP token。隨後安裝並在目標 dot 啟用插件。
-5. **唯讀驗收。** 在目標助手實際發現工具，以 agbrio_read_app 核對 scope、approvalMode、期限及撤銷狀態，再讀自己選擇的 Bridge 與來源。使用「複製唯讀驗收指令」，不向真實對話發送測試訊息。
+5. **唯讀驗收。** 在目標助手實際發現工具，以 starling_read_app 核對 scope、approvalMode、期限及撤銷狀態，再讀自己選擇的 Bridge 與來源。使用「複製唯讀驗收指令」，不向真實對話發送測試訊息。
 6. **選擇 Bridge。** 助手問「你希望我接管哪些 Bridge？」。核對精確綁定與任務，確認內容、方向、必須詢問的情況、暫停條件；不強制填 Brief / Insight，新 Bridge 不自動委託。
 
 成功四層：**服務可達 → OAuth 完成 → 目標助手取得工具 → 唯讀驗收通過**。上傳 ZIP、網頁開啟、桌面 ready、註冊 201 都不能單獨證明 dot 接管成功。教學步驟只是導覽。
@@ -61,7 +61,7 @@ GET /mcp 的 405、未授權 POST 的 401 / invalid_token 可能是正常保護�
 
 已提出決策問題，必須等待實際回答、記錄訊息引用、使用對應 decisionId，不能改成一般審閱繞過。衝突、超出範圍或無法判斷才詢問；不能僅靠正文有無「等待批准」。來源是待審資料，不擴大權限，執行 Agent 不審批自己的產出；平台必要確認仍遵守。
 
-超時或 UNKNOWN / EXECUTING 先查回執，沿用原 requestId，不盲目重發。SENT / APPLIED 只表示接受，不代表下游完成。暫停時告訴助手停止委託；需要終止技術存取，在 Agbrio 撤銷授權。本版沒有新增逐 Bridge 委託控制台。
+超時或 UNKNOWN / EXECUTING 先查回執，沿用原 requestId，不盲目重發。SENT / APPLIED 只表示接受，不代表下游完成。暫停時告訴助手停止委託；需要終止技術存取，在 Starling 撤銷授權。本版沒有新增逐 Bridge 委託控制台。
 
 ## 驗證邊界
 

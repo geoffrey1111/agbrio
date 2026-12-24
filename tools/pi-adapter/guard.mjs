@@ -1,4 +1,4 @@
-// Fixed Agbrio-owned Pi extension. No automatic project extensions or MCP.
+// Fixed Starling-owned Pi extension. No automatic project extensions or MCP.
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import crypto from 'node:crypto';import {fileURLToPath} from 'node:url';
 const pathEqual=(a,b)=>process.platform==='win32'?path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase():path.resolve(a)===path.resolve(b);
 const sameFile=(a,b)=>{try{const x=fs.statSync(a,{bigint:true}),y=fs.statSync(b,{bigint:true});if(x.ino===0n||y.ino===0n)return pathEqual(fs.realpathSync(a),fs.realpathSync(b));return x.dev===y.dev&&x.ino===y.ino;}catch{return false;}};
@@ -80,7 +80,7 @@ export default function guard(pi){
  function verifySources(){for(const file of resources.integrationSources??[]){if(fs.lstatSync(file.path).isSymbolicLink()||crypto.createHash('sha256').update(fs.readFileSync(file.path)).digest('hex')!==file.sha256)throw Error('PI_INTEGRATION_SOURCE_CHANGED');}if(resources.appendFile){if(fs.lstatSync(resources.appendFile).isSymbolicLink()||crypto.createHash('sha256').update(fs.readFileSync(resources.appendFile)).digest('hex')!==resources.appendDigest)throw Error('PI_CONTEXT_CHANGED');}for(const rule of activeRules??resources.instructions??[]){checkedRoot(path.dirname(rule.path));if(fs.lstatSync(rule.path).isSymbolicLink()||rule.sourcePath&&!sameFile(rule.sourcePath,rule.path)||crypto.createHash('sha256').update(fs.readFileSync(rule.path)).digest('hex')!==rule.sha256)throw Error('PI_CONTEXT_CHANGED');}}
  const writable=process.env.AGBRIO_PI_WRITE==='1',terminal=process.env.AGBRIO_PI_TERMINAL==='1';let pending=null;const admitted=[];let logicalRun=null,runInputs=[],contextValidated=false,activeRules=null,recoveryAttempts=0;const skillReads=new Map();
  function fingerprint(text,images){const imageHash=crypto.createHash('sha256'),count=Buffer.alloc(4);count.writeUInt32BE((images??[]).length);imageHash.update(count);for(const image of images??[]){const mime=Buffer.from(image.mimeType,'utf8'),raw=Buffer.from(image.data,'base64'),mimeLength=Buffer.alloc(4),size=Buffer.alloc(8);mimeLength.writeUInt32BE(mime.length);size.writeBigUInt64BE(BigInt(raw.length));imageHash.update(mimeLength);imageHash.update(mime);imageHash.update(size);imageHash.update(raw);}return{textHash:crypto.createHash('sha256').update(text).digest('hex'),imagesHash:imageHash.digest('hex')};}
- pi.registerCommand('agbrio-control',{description:'Internal deterministic Agbrio intent receipt; not a model task',handler:async(args)=>{
+ pi.registerCommand('agbrio-control',{description:'Internal deterministic Starling intent receipt; not a model task',handler:async(args)=>{
   const fields=args.split(' ');if(fields.length!==5||fields[0]!==capability||!/^[a-zA-Z0-9_-]{1,128}$/.test(fields[1])||!fields.slice(2).every(v=>/^[a-f0-9]{64}$/.test(v)))throw Error('PI_CONTROL_DENIED');
   if(admitted.some(v=>v.requestId===fields[1]||(v.textHash===fields[3]&&v.imagesHash===fields[4])))throw Error('PI_IDENTICAL_INPUT_STILL_PENDING');
   pending={requestId:fields[1],payloadHash:fields[2],textHash:fields[3],imagesHash:fields[4]};pi.appendEntry('agbrio.intent',{requestId:pending.requestId,payloadHash:pending.payloadHash});
@@ -144,7 +144,7 @@ export default function guard(pi){
   try{const effective=accessPath(root,event.input?.path??root,['edit','write'].includes(event.toolName),grants,resources);if(['edit','write'].includes(event.toolName)&&/(?:^|[\\/])(?:AGENTS\.md|CLAUDE\.md|\.agents)(?:$|[\\/])/i.test(effective))return{block:true,reason:'PI_AUTHORITY_WRITE_NOT_GRANTED'};if(['grep','find'].includes(event.toolName)&&fs.statSync(effective).isDirectory())safeSearch(effective);if(event.toolName==='read'&&resources.skillFiles?.some(file=>sameFile(file.path,effective)))skillReads.set(event.toolCallId,{path:effective,sha256:crypto.createHash('sha256').update(fs.readFileSync(effective)).digest('hex')});event.input.path=effective;}catch(error){return{block:true,reason:error?.message==='PI_SEARCH_REQUIRES_NARROWER_PATH'?'PI_SEARCH_REQUIRES_NARROWER_PATH':'PI_PATH_SCOPE_DENIED'};}
  });
  // Registered last: discovery cannot report readiness after a partially loaded
- // extension. Agbrio checks this exact CLI resource before sending any prompt.
+ // extension. Starling checks this exact CLI resource before sending any prompt.
  for(const key of Object.keys(process.env))if(key.startsWith('AGBRIO_PI_'))delete process.env[key];
  pi.registerCommand('agbrio-capabilities',{description:'Internal read-only native capability receipt',handler:async(args)=>{
   if(args!==capability)throw Error('PI_CONTROL_DENIED');
@@ -154,5 +154,5 @@ export default function guard(pi){
   for(let i=0;i<40;i++){tools=pi.getActiveTools();if(names.every(n=>tools.some(t=>t.startsWith(`mcp__${n}__`))))break;await new Promise(r=>setTimeout(r,200));}
   pi.appendEntry('agbrio.capabilities',{runtimeId:crypto.createHash('sha256').update(capability).digest('hex'),toolSetSource:'ACTIVE_MODEL',tools,mcpServers:names,mcpReady:names.every(n=>tools.some(t=>t.startsWith(`mcp__${n}__`))),recoveryPolicy:{mode:pi.getSettings?.().retry?.enabled===true?'NATIVE_INHERITED':'BOUNDED_EMPTY_RESPONSE',maxAdditionalRetries:pi.getSettings?.().retry?.enabled===true?0:2,delaysMs:[5000,15000],rateLimitDelaysMs:[15000,45000],maxDelayMs:60000,requestOnly:true}});
  }});
- pi.registerCommand('agbrio-guard-ready',{description:'Agbrio guard protocol 1',handler:async()=>{throw Error('PI_GUARD_METADATA_ONLY');}});
+ pi.registerCommand('agbrio-guard-ready',{description:'Starling guard protocol 1',handler:async()=>{throw Error('PI_GUARD_METADATA_ONLY');}});
 }

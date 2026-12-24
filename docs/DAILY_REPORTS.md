@@ -1,6 +1,6 @@
 # Optional assistant daily reports
 
-Agbrio supplies read-only receipt accounting and a copyable configuration request.
+Starling supplies read-only receipt accounting and a copyable configuration request.
 The connected client owns scheduling and delivery. OAuth, connection, tutorial
 navigation and copying text do not create a scheduled task or consent to one.
 
@@ -32,7 +32,7 @@ and [dot tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory)
 describe saved schedules and management; they do not prove this user's tools or
 MCP availability during an actual run. A local client may support separate
 automations or none. Unsupported clients can make an explicitly requested manual
-read-only report. Agbrio never starts a background business-polling agent.
+read-only report. Starling never starts a background business-polling agent.
 
 ## Continuous windows and honest accounting
 
@@ -44,7 +44,7 @@ cutoffs using the selected timezone (including DST). A changed schedule retains
 its original accounting cursor. Advance after report delivery; explicitly retain
 any unverified interval for later reconciliation rather than dropping it.
 
-`agbrio_read_report` is INSTANCE-only and takes an explicit owner-delegated
+`starling_read_report` is INSTANCE-only and takes an explicit owner-delegated
 `workstreamIds` allowlist, `windowStart`, `windowEnd`, optional `limit` (1–200) and
 `cursor`. It reads stored local receipts, **never observes providers, sends,
 changes grants, creates subscriptions or schedules**. The same authorization
@@ -73,7 +73,7 @@ history "manual", fabricate old attribution, or treat grant totals as dot totals
 The API exposes `attributionComplete=false` and explicit warnings. SEND_CHAT
 records cover current exact Bridge generations; earlier rebindings/manual native
 writes may be unavailable. Coverage is **AGBRIO_STORED_RECEIPTS_ONLY**, not every
-message sent outside Agbrio. Such gaps require **PARTIALLY VERIFIED**, with known
+message sent outside Starling. Such gaps require **PARTIALLY VERIFIED**, with known
 counts and unknown items clearly separated. Scope never includes other users.
 
 Read authorized Bridge/source/native chat history for actual results, follow-ups,
