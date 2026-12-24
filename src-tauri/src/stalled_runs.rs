@@ -572,6 +572,19 @@ fn live_stop(core: &RouterCore, thread_id: &str, turn_id: &str) -> Result<Value,
     )
 }
 
+/// The native clock keeps moving while a Goal's own turn runs, so a paused Goal last touched
+/// before the turn began belongs to earlier work. Codex turn ids carry their start time.
+fn goal_older_than_turn(goal: &Value, turn_key: &str) -> bool {
+    let started = uuid::Uuid::parse_str(turn_key)
+        .ok()
+        .and_then(|id| id.get_timestamp())
+        .map(|time| time.to_unix().0 as i64);
+    let touched = goal["updatedAt"]
+        .as_i64()
+        .map(|at| if at > 100_000_000_000 { at / 1000 } else { at });
+    matches!((touched, started), (Some(touched), Some(started)) if touched < started)
+}
+
 fn live_recover(
     core: &RouterCore,
     member: &ObservedMember,
@@ -593,7 +606,9 @@ fn live_recover(
         if let Ok(goal_view) = crate::goal_control::read_owner(core, &member.thread_id) {
             if !goal_view["goal"].is_null() {
                 let status = goal_view["goal"]["status"].as_str().unwrap_or("");
-                if matches!(status, "paused" | "blocked" | "active") {
+                if status == "paused" && goal_older_than_turn(&goal_view["goal"], turn_key) {
+                    // Left over from earlier work: the stopped turn goes on, the old Goal stays paused.
+                } else if matches!(status, "paused" | "blocked" | "active") {
                     if !goal_view["goal"]["tokenBudget"].is_null() {
                         return Ok((
                             RecoveryMode::SkipGoalPolicy("GOAL_FINITE_BUDGET".into()),
@@ -1273,6 +1288,18 @@ mod tests {
         .unwrap();
         assert!(stops.borrow().is_empty(), "UNKNOWN reply must block auto stop");
         assert_eq!(*owner_alerts.borrow(), 1);
+    }
+
+    #[test]
+    fn only_a_goal_the_stopped_turn_was_working_on_is_resumed() {
+        // 2026-12-24T00:00:00Z as a version 7 id.
+        let started = 1_798_070_400_i64;
+        let turn = "01a2a558-f400-7000-8000-000000000001";
+        assert!(goal_older_than_turn(&json!({"updatedAt": started - 86_400}), turn));
+        assert!(goal_older_than_turn(&json!({"updatedAt": (started - 60) * 1000}), turn));
+        assert!(!goal_older_than_turn(&json!({"updatedAt": started + 60}), turn));
+        assert!(!goal_older_than_turn(&json!({"updatedAt": started - 86_400}), "turn-without-a-time"));
+        assert!(!goal_older_than_turn(&json!({}), turn));
     }
 
     #[test]

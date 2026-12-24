@@ -193,3 +193,22 @@ fieldset .team-name{margin-top:8px;font-weight:450}
 @media(prefers-reduced-motion:no-preference){.agent-more svg{transition:rotate .18s}.connect-list li[data-state=DONE]>svg,.rules-targets li[data-state=DONE]>svg{animation:setup-pop .32s cubic-bezier(.2,1.5,.4,1)}.agent-source,.agent-catalog{animation:setup-open .2s ease-out}}
 @keyframes setup-open{from{opacity:0;translate:0 -6px}}
 .team-unlinked{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0}
+/* Adding an app outside the catalog; the same form serves the guide and the settings. */
+.agent-own{margin-top:12px;border-radius:var(--v7-r-card,14px);background:var(--v7-surface);box-shadow:inset 0 0 0 1px var(--v7-line)}
+html .agent-own .agent-own-open,html .r2-router .r2-settings .agent-own .agent-own-open{justify-content:flex-start;height:auto;box-shadow:none;display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:10px 16px;border:0;border-radius:inherit;background:transparent;color:var(--v7-ink);font:inherit;text-align:start;cursor:pointer}
+.agent-own-open>span{display:grid;gap:2px;flex:1;min-width:0}
+.agent-own-open strong{font-size:15px;font-weight:550}
+.agent-own small{font-size:13px;line-height:1.5;color:var(--v7-muted)}
+.agent-own-open[aria-expanded=true]>svg:last-child{rotate:180deg}
+.agent-own form{display:grid;gap:14px;padding:4px 16px 16px}
+.agent-own label{display:grid;gap:6px}
+html .agent-own label>span{font-size:14px;font-weight:550;color:var(--v7-ink)}
+html .agent-own input{width:100%;height:42px;padding:0 14px;border:1px solid var(--v7-line-strong);border-radius:10px;background:var(--v7-bg);color:var(--v7-ink);font:15px var(--v6-font,system-ui)}
+.agent-own form>div{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+html .agent-own form .first-run-copy{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 16px;border:0;border-radius:10px;background:var(--v7-ink);color:var(--v7-surface);font:inherit;font-size:14px;cursor:pointer}
+html .agent-own form .first-run-copy:disabled{opacity:.45;cursor:default}
+.agent-own .agent-error{margin:0;font-size:14px;line-height:1.6;color:var(--v7-fail)}
+.agent-own-command code{display:block;margin-top:4px;overflow-wrap:anywhere;font-size:13px}
+.agent-catalog .agent-own{margin:8px 0;box-shadow:none;border-top:1px solid var(--v7-line);border-radius:0}
+.agent-catalog .agent-own .agent-own-open{padding-inline:0}
+.agent-catalog .agent-own form{padding-inline:0}

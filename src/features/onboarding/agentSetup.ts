@@ -1,22 +1,25 @@
 import {useCallback,useEffect,useState} from 'react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {SETUP_AGENTS,agentName,type SetupAgent} from './firstRunModel';
+import {ACP_AGENTS,addedLabel} from '../workbench/acpAgents';
 import {agentRules,readHarness,type AgentRules} from './starterHarness';
 
 /** What is on this computer. Only installation and sign-in are read, never an account or a conversation. */
-export type FoundAgent={id:string;installed:boolean;version:string|null;signedIn:boolean|null;installing:boolean;source:'NPM'|'WINGET'|'PAGE';package:string|null;page:string};
+export type FoundAgent={id:string;installed:boolean;version:string|null;signedIn:boolean|null;installing:boolean;source:'NPM'|'WINGET'|'PAGE'|'ADDED';package:string|null;page:string;/** Only for an app the owner added. */command?:string};
+export const isOwn=(row:FoundAgent)=>row.source==='ADDED';
 export type RulesState='CURRENT'|'OUTDATED'|'EDITED'|'MISSING'|'UNSUPPORTED';
 /** `state` is one of RulesState, or the reason the file could not be read or written. */
 export type RulesRow={id:string;state:RulesState|string;skills:'CURRENT'|'OUTDATED'|'EDITED'|'MISSING';path:string|null};
-export type AgentSetupApi={scan:()=>Promise<FoundAgent[]>;install:(id:string)=>Promise<FoundAgent>;open:(id:string,page:boolean)=>Promise<void>;rules:(rules:AgentRules)=>Promise<RulesRow[]>;applyRules:(agents:string[],rules:AgentRules)=>Promise<RulesRow[]>;removeRules:()=>Promise<void>};
+export type AgentSetupApi={scan:()=>Promise<FoundAgent[]>;install:(id:string)=>Promise<FoundAgent>;open:(id:string,page:boolean)=>Promise<void>;addOwn:(name:string,command:string)=>Promise<string>;removeOwn:(id:string)=>Promise<void>;rules:(rules:AgentRules)=>Promise<RulesRow[]>;applyRules:(agents:string[],rules:AgentRules)=>Promise<RulesRow[]>;removeRules:()=>Promise<void>};
 export const desktopAgentSetup:AgentSetupApi={
  scan:()=>invoke('agent_setup_scan'),install:id=>invoke('agent_setup_install',{id}),open:(id,page)=>invoke('agent_setup_open',{id,page}),
+ addOwn:(name,command)=>invoke('added_agent_save',{name,command}),removeOwn:id=>invoke('added_agent_remove',{id}),
  rules:rules=>invoke('agent_rules_status',{rules}),applyRules:(agents,rules)=>invoke('agent_rules_apply',{agents,rules}),removeRules:()=>invoke('agent_rules_remove'),
 };
 
 export const NODE='NODE';
-const names:Record<string,string>={...agentName,OPENCODE:'OpenCode',GEMINI:'Gemini CLI',COPILOT:'GitHub Copilot CLI',QWEN:'Qwen Code',KIMI:'Kimi Code',CODEBUDDY:'CodeBuddy',GROK:'Grok Build',PI:'Pi',CURSOR:'Cursor CLI',GOOSE:'goose',KIRO:'Kiro CLI',HERMES:'Hermes Agent'};
-export const nameOf=(id:string)=>names[id]??id;
+const names:Record<string,string>={...Object.fromEntries(ACP_AGENTS.map(agent=>[agent.id,agent.label])),...agentName,PI:'Pi'};
+export const nameOf=(id:string)=>names[id]??addedLabel(id)??id;
 /** Starling is connected to these as a main agent. Every app in the ACP table can be handed work too. */
 export const isLead=(id:string):id is SetupAgent=>SETUP_AGENTS.includes(id as SetupAgent);
 export const siteOf=(page:string)=>{try{const url=new URL(page);return url.host.replace(/^www\./,'')+url.pathname.replace(/\/$/,'');}catch{return page;}};

@@ -2,7 +2,8 @@ import {AgentMark} from '../workbench/AgentLogo';
 import {useState} from 'react';
 import {Check,ChevronDown,Download,ExternalLink,LoaderCircle,LogIn} from 'lucide-react';
 import {t} from '../../i18n';
-import {NODE,isLead,nameOf,siteOf,type AgentSetupApi,type FoundAgent} from './agentSetup';
+import {AddOwnAgent} from './AddOwnAgent';
+import {NODE,isLead,isOwn,nameOf,siteOf,type AgentSetupApi,type FoundAgent} from './agentSetup';
 import type {SetupAgent} from './firstRunModel';
 
 /** Starling can hand work to these, so a missing one is offered in plain sight. */
@@ -41,7 +42,7 @@ export function AgentOffers({api,found,rows,onFound,onInstalled}:{api:AgentSetup
 
 /** The AI apps on this computer, the ones that can still be added, and which one the owner talks to. */
 export function AgentPicker({api,found,onFound,picked,onToggle,lead,onLead}:{api:AgentSetupApi;found:FoundAgent[];onFound:(rows:FoundAgent[])=>void;picked:string[];onToggle:(id:string,on:boolean)=>void;lead:SetupAgent|null;onLead:(id:SetupAgent)=>void}){
- const apps=found.filter(row=>row.id!==NODE),ready=apps.filter(row=>row.installed),missing=apps.filter(row=>!row.installed);
+ const apps=found.filter(row=>row.id!==NODE),ready=apps.filter(row=>row.installed),missing=apps.filter(row=>!row.installed&&!isOwn(row));
  const [open,setOpen]=useState(!ready.length),[find,setFind]=useState(''),[looking,setLooking]=useState(false);
  const core=missing.filter(row=>CORE.includes(row.id)),more=missing.filter(row=>!CORE.includes(row.id));
  const listed=(find.trim()?missing:more).filter(row=>nameOf(row.id).toLowerCase().includes(find.trim().toLowerCase()));
@@ -58,6 +59,7 @@ export function AgentPicker({api,found,onFound,picked,onToggle,lead,onLead}:{api
    <button type="button" className="first-run-text" disabled={looking} onClick={()=>void rescan()}>{t(looking?'正在查找…':'重新查找')}</button>
   </div>
   {open&&<div className="agent-catalog"><input type="search" aria-label={t('搜索 Agent')} placeholder={t('搜索 Agent 名称')} value={find} onChange={event=>setFind(event.target.value)}/>
-   <AgentOffers api={api} found={found} rows={listed} onFound={onFound} onInstalled={id=>onToggle(id,true)}/>{!listed.length&&<p className="agent-none">{t(find.trim()?'没有找到这个名字。':'目录里的都已经装好了。')}</p>}</div>}
+   <AgentOffers api={api} found={found} rows={listed} onFound={onFound} onInstalled={id=>onToggle(id,true)}/>{!listed.length&&<p className="agent-none">{t(find.trim()?'没有找到这个名字。':'目录里的都已经装好了。')}</p>}
+   {(!find.trim()||!listed.length)&&<AddOwnAgent api={api} onFound={onFound} onAdded={id=>onToggle(id,true)}/>}</div>}
  </div>;
 }

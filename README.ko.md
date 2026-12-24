@@ -23,7 +23,7 @@ Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상
 - **앱은 하나만 엽니다**: 메인 에이전트가 요청을 받아 나누고, 맡기고, 확인합니다. 여러 창 사이에서 복사하고 붙여넣을 필요가 없습니다.
 - **에이전트가 정말로 쓸 수 있습니다**: 화면에서 할 수 있는 일은 MCP나 명령줄로도 할 수 있고, 쓰기마다 확인할 수 있는 기록이 돌아옵니다. 이미 보냈을지 모르는 메시지를 스스로 다시 보내지 않습니다.
 - **사용량은 일하는 데 씁니다**: Starling은 직접 모델을 호출하지 않습니다. 작업 한 차례가 끝날 때마다가 아니라 결과물, 질문, 막힘이 있을 때만 관리자를 깨우도록 설정할 수 있습니다.
-- **이미 쓰는 에이전트가 모두 한 팀으로**: Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code 등 어느 회사의 것이든 한 팀에서 일을 받습니다.
+- **이미 쓰는 에이전트가 모두 한 팀으로**: 35가지를 지원합니다. Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Copilot CLI, Cursor CLI, Qwen Code, Kimi Code 등 어느 회사의 것이든 한 팀에서 일을 받습니다. 목록에 없어도 ACP를 지원하면 이름과 시작 명령만 넣어 추가할 수 있습니다.
 - **가볍습니다**: Rust와 Tauri로 만들었고, 브라우저를 함께 넣는 대신 Windows에 있는 WebView를 씁니다.
 
 ## 무엇이 있나요
@@ -45,11 +45,13 @@ Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상
 
 ## 지원하는 앱
 
+<img src="docs/assets/starling/works-with.png" width="100%" alt="Claude Code · Codex · Antigravity · Pi · OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi" />
+
 | 앱 | 일을 맡길 수 있음 | Starling을 쓸 수 있음 |
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | 예 | 예 |
 | Pi | 하위 작업만 | 아니요 |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | 예 | 예 |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi | 예 | 예 |
 | 웹의 Claude, ChatGPT, Gemini | 아니요 | 예, MCP 주소 입력 |
 
 일을 맡기기 전에 해당 앱에서 한 번 로그인하세요.

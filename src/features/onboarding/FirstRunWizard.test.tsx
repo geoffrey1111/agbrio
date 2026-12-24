@@ -25,7 +25,7 @@ function computer(ids:string[]=['CLAUDE_CODE','CODEX','OPENCODE'],signedOut:stri
  const apps=['CLAUDE_CODE','CODEX','ANTIGRAVITY','OPENCODE','GEMINI','CURSOR','NODE'].map(id=>row(id,ids.includes(id)||id==='NODE')),written=new Map<string,string>(),states=new Map<string,string>();
  const rows=(text:string):RulesRow[]=>apps.filter(item=>item.id!=='NODE').map(item=>({id:item.id,state:states.get(item.id)??(!written.has(item.id)?'MISSING':written.get(item.id)===text?'CURRENT':'OUTDATED'),skills:written.has(item.id)?'CURRENT':'MISSING',path:null}));
  const setup={scan:vi.fn(async()=>structuredClone(apps)),install:vi.fn(async(id:string)=>{const item=apps.find(value=>value.id===id)!;item.installed=true;return {...item};}),open:vi.fn(async()=>{}),
-  rules:vi.fn(async rules=>rows(rules.text)),applyRules:vi.fn(async(list:string[],rules)=>{for(const id of list)if(!states.has(id))written.set(id,rules.text);return rows(rules.text).filter(item=>list.includes(item.id));}),removeRules:vi.fn(async()=>{written.clear();})} satisfies AgentSetupApi;
+  rules:vi.fn(async rules=>rows(rules.text)),applyRules:vi.fn(async(list:string[],rules)=>{for(const id of list)if(!states.has(id))written.set(id,rules.text);return rows(rules.text).filter(item=>list.includes(item.id));}),removeRules:vi.fn(async()=>{written.clear();}),addOwn:vi.fn(async()=>'ADDED_My_Agent'),removeOwn:vi.fn(async()=>{})} satisfies AgentSetupApi;
  return {setup,apps,written,states};
 }
 const primary=()=>document.querySelector('.first-run-primary') as HTMLButtonElement;

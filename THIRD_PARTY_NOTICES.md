@@ -32,6 +32,8 @@ package attribution and license URL are retained in the `third-party/` inventory
 copyright/license header stays in the distributed JavaScript chunk.
 
 The app marks in `src/assets/agents/` come from [LobeHub Icons](https://github.com/lobehub/lobe-icons)
-(MIT, `third-party/licenses/lobe-icons-LICENSE.txt`). The marks themselves are trademarks of their
+(MIT, `third-party/licenses/lobe-icons-LICENSE.txt`) and the
+[ACP Registry](https://github.com/agentclientprotocol/registry) (Apache-2.0,
+`third-party/licenses/Apache-2.0.txt`). The marks themselves are trademarks of their
 owners. Starling shows them only to say which app a conversation runs in, and is not affiliated with
 or endorsed by any of them.

@@ -23,7 +23,7 @@ Claude Code、Codex、Antigravity、Pi は今までどおり使えます。話�
 - **開くアプリは 1 つ**：メインのエージェントが依頼を受け、分けて、渡して、確かめます。ウィンドウの間でコピーと貼り付けを繰り返す必要はありません。
 - **エージェントが本当に使える**：画面でできることは、MCP でもコマンドラインでもできます。書き込みのたびに確認用の控えが返ります。送信済みかもしれないメッセージを勝手に送り直すことはありません。
 - **利用枠は仕事に使う**：Starling 自身はモデルを呼び出しません。管理役を起こすのを、作業の区切りごとではなく、納品、質問、行き詰まりのときだけに設定できます。
-- **手持ちのエージェントがそのままチームに**：Claude Code、Codex、Antigravity、OpenCode、Gemini CLI、Copilot CLI、Qwen Code、Kimi Code など、どの会社のものでも同じチームで仕事を受けます。
+- **手持ちのエージェントがそのままチームに**：35 種類に対応。Claude Code、Codex、Antigravity、OpenCode、Gemini CLI、Copilot CLI、Cursor CLI、Qwen Code、Kimi Code など、どの会社のものでも同じチームで仕事を受けます。一覧にないものも、ACP に対応していれば名前と起動コマンドを入れるだけで加えられます。
 - **軽い**：Rust と Tauri で作り、Windows に入っている WebView を使います。ブラウザを同梱しません。
 
 ## できること
@@ -45,11 +45,13 @@ Claude Code、Codex、Antigravity、Pi は今までどおり使えます。話�
 
 ## 対応アプリ
 
+<img src="docs/assets/starling/works-with.png" width="100%" alt="Claude Code · Codex · Antigravity · Pi · OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi" />
+
 | アプリ | 仕事を渡せる | Starling を使える |
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | はい | はい |
 | Pi | サブタスクのみ | いいえ |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | はい | はい |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi | はい | はい |
 | Web 版の Claude、ChatGPT、Gemini | いいえ | はい（MCP アドレスを入力） |
 
 仕事を渡す前に、そのアプリで一度サインインしてください。

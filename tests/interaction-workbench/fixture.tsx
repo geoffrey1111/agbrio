@@ -8,6 +8,7 @@ import {CodexConnection,type CodexConnectionStatus} from '../../src/features/wor
 import {demoManagement,demoConversation} from './demo-management';
 import {tour,tourHistory,tourLanguage,tourWatches} from './demo-tour';
 import {setLanguagePreference} from '../../src/i18n/locale';
+import {ACP_AGENTS} from '../../src/features/workbench/acpAgents';
 import type {AgentSetupApi,FoundAgent,RulesRow} from '../../src/features/onboarding/agentSetup';
 import {UsageBoard,type UsageSource} from '../../src/features/workbench/UsageBoard';
 import type {CodexQuotaSnapshot} from '../../src/features/workbench/CodexQuota';
@@ -56,7 +57,7 @@ const preview=document.documentElement.hasAttribute('data-offline-preview')||new
 document.documentElement.toggleAttribute('data-offline-preview',preview);
 document.documentElement.toggleAttribute('data-tour',tour);
 if(preview)markSessionLive(true);
-const overviewApi:OverviewApi={shared:async()=>({state:'CONNECTED',ready:true,desktopConnected:true}) as Awaited<ReturnType<OverviewApi['shared']>>,pi:async()=>({installed:true,scopes:[{enabled:true}]}),devices:async()=>[{}],update:async()=>({state:'UP_TO_DATE',currentVersion:'0.1.35-rc.290'}) as Awaited<ReturnType<OverviewApi['update']>>};
+const overviewApi:OverviewApi={shared:async()=>({state:'CONNECTED',ready:true,desktopConnected:true}) as Awaited<ReturnType<OverviewApi['shared']>>,pi:async()=>({installed:true,scopes:[{enabled:true}]}),devices:async()=>[{}],update:async()=>({state:'UP_TO_DATE',currentVersion:'0.1.35-rc.291'}) as Awaited<ReturnType<OverviewApi['update']>>};
 const args=new URLSearchParams(location.search);
 const phone=args.has('phone');
 const pause=async()=>{await new Promise(resolve=>setTimeout(resolve,300));};
@@ -66,7 +67,7 @@ const assistants:AssistantSettingsApi={view:async()=>{await pause();failure('ass
 const pi:Awaited<ReturnType<typeof piSettingsApi.read>>={installed:true,version:'0.62.1',administratorBackend:{ready:false},scopes:[],assistantGrants:[{id:'fixture-grant',label:'演示助手'}]};
 const readPi=async()=>{await pause();failure('pi');return structuredClone(pi);};
 const piApi:typeof piSettingsApi={read:readPi,prepareAdministrator:async()=>{pi.administratorBackend={ready:true};return readPi();},authorize:async(root,writable)=>{pi.scopes.push({id:crypto.randomUUID(),root,writable,enabled:true,generation:1});return readPi();},authorizeWorkspace:async input=>{pi.scopes.push({id:crypto.randomUUID(),root:input.roots[0]??'D:/项目',writable:input.writable,enabled:true,generation:1,policy:input});return readPi();},revoke:async id=>{pi.scopes=pi.scopes.filter(s=>s.id!==id);return readPi();}};
-let update:UpdateView={state:'IDLE',currentVersion:'0.1.35-rc.290',version:null,notes:null,releaseUrl:null,downloaded:0,total:null,error:null};
+let update:UpdateView={state:'IDLE',currentVersion:'0.1.35-rc.291',version:null,notes:null,releaseUrl:null,downloaded:0,total:null,error:null};
 const updater:UpdateApi={setAutoInstall:async enabled=>{await pause();return update={...update,autoInstall:enabled};},status:async()=>update,check:async()=>{await pause();failure('update');return update={...update,state:'AVAILABLE',version:'0.1.36-demo',notes:'演示更新：检查、下载和安装都在这个页面模拟。'};},download:async()=>{await pause();return update={...update,state:'READY'};},install:async(_,confirmed)=>{await pause();if(!confirmed)throw Error('UPDATE_TASK_RUNNING');update={...update,state:'UP_TO_DATE',currentVersion:'0.1.36-demo'};},openRelease:async()=>{}};
 let conn={method:'CUSTOM_HTTPS',origin:'https://example.invalid',port:47114,configured:true};
 let devices=[{id:'demo-device',label:'演示手机',createdAt:now/1000,expiresAt:now/1000+86400}];
@@ -76,10 +77,10 @@ const notifications:DeliveryApi={desktop:!phone,settings:async()=>{await pause()
 const connection=async():Promise<CodexConnectionStatus>=>{await pause();failure('codex');return {enabled:true,ready:true,desktopConnected:true,state:'LIGHT_CONNECTED'};};
 // Every platform state the owner can meet: ready, signed out, not installed, limits known and unknown.
 const app=(id:string,installed:boolean,version='1.4.2',source:FoundAgent['source']='NPM',signedIn:boolean|null=null):FoundAgent=>({id,installed,version:installed?version:null,signedIn,installing:false,source,package:source==='PAGE'?null:`demo-${id.toLowerCase()}`,page:`https://example.invalid/${id.toLowerCase()}`});
-const apps:FoundAgent[]=[app('CLAUDE_CODE',true,'2.1.354','WINGET',true),app('CODEX',true,'0.128.0','NPM',true),app('ANTIGRAVITY',true,'1.107.0','PAGE'),app('PI',true,'0.62.1'),app('OPENCODE',true,'1.3.0'),app('GEMINI',true,'0.31.0','NPM',false),app('CURSOR',true,'2026.12.1','PAGE'),app('COPILOT',false),app('QWEN',false),app('KIMI',false),app('CODEBUDDY',false),app('GROK',false),app('GOOSE',false,'','PAGE'),app('KIRO',false,'','PAGE'),app('HERMES',false,'','PAGE'),app('NODE',true,'24.1.0','WINGET')];
+const apps:FoundAgent[]=[app('CLAUDE_CODE',true,'2.1.354','WINGET',true),app('CODEX',true,'0.128.0','NPM',true),app('ANTIGRAVITY',true,'1.107.0','PAGE'),app('PI',true,'0.62.1'),app('OPENCODE',true,'1.3.0'),app('GEMINI',true,'0.31.0','NPM',false),app('CURSOR',true,'2026.12.1','PAGE'),...ACP_AGENTS.filter(agent=>!['ANTIGRAVITY','OPENCODE','GEMINI','CURSOR'].includes(agent.id)).map(agent=>app(agent.id,false)),app('NODE',true,'24.1.0','WINGET')];
 const ruled=new Set(['CLAUDE_CODE','CODEX']);
 const ruleRows=():RulesRow[]=>apps.filter(row=>row.id!=='NODE').map(row=>({id:row.id,state:ruled.has(row.id)?'CURRENT':'MISSING',skills:ruled.has(row.id)?'CURRENT':'MISSING',path:null}));
-const agentSetup:AgentSetupApi={scan:async()=>{await pause();return structuredClone(apps);},install:async id=>{await new Promise(resolve=>setTimeout(resolve,1500));const row=apps.find(item=>item.id===id)!;row.installed=true;row.version='1.0.0';return {...row};},open:async()=>{},rules:async()=>ruleRows(),applyRules:async ids=>{ids.forEach(id=>ruled.add(id));return ruleRows().filter(row=>ids.includes(row.id));},removeRules:async()=>ruled.clear()};
+const agentSetup:AgentSetupApi={scan:async()=>{await pause();return structuredClone(apps);},install:async id=>{await new Promise(resolve=>setTimeout(resolve,1500));const row=apps.find(item=>item.id===id)!;row.installed=true;row.version='1.0.0';return {...row};},open:async()=>{},addOwn:async(name,command)=>{await new Promise(resolve=>setTimeout(resolve,900));if(command.startsWith('broken'))throw Error('ADDED_AGENT_NOT_ACP');const id=`ADDED_${name.replace(/ /g,'_')}`;apps.push({id,installed:true,version:null,signedIn:null,installing:false,source:'ADDED',package:null,page:'',command});return id;},removeOwn:async id=>{apps.splice(apps.findIndex(item=>item.id===id),1);},rules:async()=>ruleRows(),applyRules:async ids=>{ids.forEach(id=>ruled.add(id));return ruleRows().filter(row=>ids.includes(row.id));},removeRules:async()=>ruled.clear()};
 const entry:EntryApi={mcp:async()=>args.has('noaddress')?null:'https://my-computer.example.invalid/mcp',cli:async()=>args.has('noaddress')?null:'D:/apps/Starling/app-control/control.ps1'};
 const hours=(n:number)=>Math.round(now/1000)+n*3600;
 const limit=(slot:string,remainingPercent:number,windowDurationMins:number,resetsAt:number|null)=>({slot,remainingPercent,usedPercent:100-remainingPercent,windowDurationMins,resetsAt});

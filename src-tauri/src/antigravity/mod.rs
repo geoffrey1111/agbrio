@@ -46,12 +46,12 @@ pub(crate) struct Service {
 }
 impl Default for Service {
     fn default() -> Self {
-        Self { slots: acp::AGENTS.iter().map(|_| Mutex::new(None)).collect() }
+        Self { slots: (0..acp::AGENTS.len() + acp::MAX_ADDED).map(|_| Mutex::new(None)).collect() }
     }
 }
 impl Service {
     fn slot(&self, agent: &AcpAgent) -> &Mutex<Option<Arc<Client>>> {
-        &self.slots[acp::AGENTS.iter().position(|row| row.id == agent.id).unwrap_or(0)]
+        &self.slots[acp::all().position(|row| row.id == agent.id).unwrap_or(0)]
     }
 }
 struct Active {
@@ -412,6 +412,22 @@ fn observed_client(core:&RouterCore,agent:&AcpAgent)->Result<Option<Arc<Client>>
  let slot=service.slot(agent).lock().map_err(|_|"ANTIGRAVITY_SERVICE_UNAVAILABLE")?;
  Ok(slot.as_ref().filter(|c|!c.rpc.closed()).cloned())
 }
+fn hello() -> Value {
+    json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"Starling","version":crate::app_control::version()}})
+}
+/// Starts an app once and asks whether it speaks the protocol. No conversation, no model.
+pub(crate) fn speaks_acp(command: Command) -> Result<(), String> {
+    let rpc = rpc::Rpc::start_owned(command, Arc::new(|_| {})).map_err(|_| "ADDED_AGENT_NOT_STARTED")?;
+    let (_, answer) = rpc.begin("initialize", hello()).map_err(|_| "ADDED_AGENT_NOT_ACP")?;
+    match answer.recv_timeout(Duration::from_secs(60)) {
+        Ok(Ok(init)) if init["protocolVersion"] == 1 => Ok(()),
+        _ => Err("ADDED_AGENT_NOT_ACP".into()),
+    }
+}
+/// A changed or removed app lets go of the process it was started with, unless it is working.
+pub(crate) fn let_go(core: &RouterCore, agent: &AcpAgent) {
+    let _ = unload_idle(core, agent, 0);
+}
 fn client(core: &RouterCore, agent: &'static AcpAgent) -> Result<Arc<Client>, String> {
     let service = service(core)?;
     let mut slot = service
@@ -440,7 +456,7 @@ fn client(core: &RouterCore, agent: &'static AcpAgent) -> Result<Arc<Client>, St
             }
         }),
     )?;
-    let init=rpc.request("initialize",json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"Starling","version":crate::app_control::version()}}))?;
+    let init=rpc.request("initialize",hello())?;
     if init["protocolVersion"] != 1 {
         return Err("ANTIGRAVITY_PROTOCOL_UNSUPPORTED".into());
     }
@@ -476,7 +492,8 @@ fn client(core: &RouterCore, agent: &'static AcpAgent) -> Result<Arc<Client>, St
     });
     Ok(c)
 }
-/// The app's own ACP command, from the fixed table. Nothing a caller sends becomes part of it.
+/// The app's own ACP command, from the fixed table or as the owner typed it on this computer.
+/// Nothing a caller sends becomes part of it.
 fn launch(agent: &AcpAgent, permission_mode: &str) -> Result<Command, String> {
     if is_agy(agent) {
         let mut cmd = Command::new(executable()?);
@@ -1235,7 +1252,7 @@ pub(crate) fn catalog(
     let mut failure = "ANTIGRAVITY_SERVICE_UNAVAILABLE_READ_ONLY".to_string();
     let mut read = false;
     // Only the apps already running are asked; none is started to fill a list.
-    for agent in acp::AGENTS {
+    for agent in acp::all() {
         let Some(client) = observed_client(core, agent)? else { continue };
         match client_catalog(&client) {
             Ok(rows) => { read = true; all.complete &= rows.complete; all.threads.extend(rows.threads); }
@@ -1911,7 +1928,7 @@ fn retire(service: &Service, agent: &AcpAgent) {
 }
 pub(crate) fn unload_idle_sessions(core: &RouterCore, max_idle_ms: i64) -> Result<Value, String> {
     let mut total = json!({"unloadedCount":0,"unloadedThreadIds":[],"remainingLoadedCount":0,"clientRunning":false});
-    for agent in acp::AGENTS {
+    for agent in acp::all() {
         let part = unload_idle(core, agent, max_idle_ms)?;
         for key in ["unloadedCount", "remainingLoadedCount"] {
             total[key] = json!(total[key].as_u64().unwrap_or(0) + part[key].as_u64().unwrap_or(0));
@@ -1990,7 +2007,7 @@ pub(crate) fn maintain(core: &RouterCore) {
         .name("agy-idle-unload".into())
         .spawn(move || {
             let _reset = Reset;
-            for agent in acp::AGENTS {
+            for agent in acp::all() {
                 // The others keep one whole process alive, and reopening them costs no tokens.
                 let _ = unload_idle(&core, agent, if is_agy(agent) { 60 } else { 15 } * 60_000);
             }
@@ -2010,7 +2027,7 @@ pub(crate) fn reconcile_orphaned_sending(core: &RouterCore, at: i64) -> usize {
     reconcile_orphaned_sending_now(core, at)
 }
 fn reconcile_orphaned_sending_now(core: &RouterCore, at: i64) -> usize {
-    acp::AGENTS.iter().map(|agent| reconcile_agent(core, agent, at)).sum()
+    acp::all().map(|agent| reconcile_agent(core, agent, at)).sum()
 }
 fn reconcile_agent(core: &RouterCore, agent: &AcpAgent, at: i64) -> usize {
     let Ok(stale) = core.store.stale_sending_watch_replies(agent.prefix, at.saturating_sub(60_000)) else {

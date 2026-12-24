@@ -13,7 +13,7 @@ import {Bell,ChevronDown,ChevronLeft,ChevronRight,Link2,MessageSquare,Search,X} 
 import {SwipeDeleteRow} from "./SwipeDeleteRow";
 import {AnimatePresence,LayoutGroup,motion,useReducedMotion} from "motion/react";
 import {avatarFor} from "./avatarPool";
-import {badgeLogo,type AvatarKind} from "./AgentLogo";
+import {badgeLogo,initials,type AvatarKind} from "./AgentLogo";
 import {ModelBadge} from "./ModelBadge";
 import {watchRuntime} from "./modelLabel";
 import {type BridgeActivity} from "./bridgeActivity";
@@ -37,8 +37,8 @@ const isClaude=(id:string)=>id.startsWith("claude_code:");
 const spring={type:"spring",stiffness:520,damping:39,mass:.7} as const;
 /** Persistent DiceBear avatar plus a small provider badge. */
 export function ConversationAvatar({id,kind}:{id:string;kind:AvatarKind}){
- const reduced=useReducedMotion();
- return <motion.span className="v6-avatar" aria-hidden initial={reduced?false:{opacity:.35}} animate={{opacity:1}} transition={{duration:reduced?0:.14}}><img src={avatarFor(id)} alt="" draggable={false}/><i className={`v6-badge v6-${kind}`} data-logo={kind!=="bridge"||undefined} style={badgeLogo(kind)}>{kind==="bridge"&&<Link2 size={10} strokeWidth={2.6}/>}</i></motion.span>;
+ const reduced=useReducedMotion(),logo=badgeLogo(kind),letter=!logo&&kind!=="bridge";
+ return <motion.span className="v6-avatar" aria-hidden initial={reduced?false:{opacity:.35}} animate={{opacity:1}} transition={{duration:reduced?0:.14}}><img src={avatarFor(id)} alt="" draggable={false}/><i className={`v6-badge v6-${kind}`} data-logo={Boolean(logo)||undefined} data-letter={letter||undefined} style={logo}>{kind==="bridge"&&<Link2 size={10} strokeWidth={2.6}/>}{letter&&initials(kind,1)}</i></motion.span>;
 }
 const folder=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??"";
 export const when=(value:number)=>{if(!value)return"";const minutes=(Date.now()-value)/60000;if(minutes<1)return uiText("刚刚");if(minutes<60)return tc("{0} 分钟",Math.floor(minutes));const date=new Date(value);return minutes<1440?new Intl.DateTimeFormat(getLanguage(),{hour:"2-digit",minute:"2-digit"}).format(date):new Intl.DateTimeFormat(getLanguage(),{month:"numeric",day:"numeric"}).format(date);};

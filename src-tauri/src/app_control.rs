@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 pub(crate) const API_VERSION: u32 = 1;
 /// Installed ACP apps other than Antigravity, which has settings of its own above.
-fn acp_providers()->Vec<serde_json::Value>{router_core::acp::AGENTS.iter().filter(|agent|agent.id!="ANTIGRAVITY"&&crate::antigravity::available(agent).is_ok()).map(|agent|serde_json::json!({"provider":agent.id,"identity":format!("{}<nativeSessionId>",agent.prefix)})).collect()}
+fn acp_providers()->Vec<serde_json::Value>{router_core::acp::all().filter(|agent|agent.id!="ANTIGRAVITY"&&crate::antigravity::available(agent).is_ok()).map(|agent|serde_json::json!({"provider":agent.id,"identity":format!("{}<nativeSessionId>",agent.prefix)})).collect()}
 pub(crate) fn version() -> &'static str {
     option_env!("VITE_AGBRIO_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }

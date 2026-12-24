@@ -23,7 +23,7 @@ Claude Code、Codex、Antigravity、Pi 照常使用。你只跟其中一個說�
 - **你只開一個視窗**：主 Agent 接需求、拆工作、派工、驗收。你不必再於幾個視窗之間複製貼上。
 - **Agent 真的能用它**：介面上能做的事，Agent 用 MCP 或命令列都能做，每次寫入都有回執可查。可能已經送出的訊息，不會自己再送一次。
 - **額度花在做事上**：Starling 自己不呼叫任何模型。你可以設成只在交付、提問、卡住時才喚醒管理對話，不必每做完一輪就叫一次。
-- **你有的 Agent 都能進隊**：Claude Code、Codex、Antigravity、OpenCode、Gemini CLI、Copilot CLI、Qwen Code、Kimi Code 等主流 Agent，不論來自哪家，都在一支隊伍裡接工作。
+- **你有的 Agent 都能進隊**：已支援 35 家：Claude Code、Codex、Antigravity、OpenCode、Gemini CLI、Copilot CLI、Cursor CLI、Qwen Code、Kimi Code 等，不論來自哪家，都在一支隊伍裡接工作。名單外的，只要支援 ACP，填個名字和啟動命令就能加進來。
 - **輕**：以 Rust 和 Tauri 寫成，直接使用 Windows 內建的 WebView，不必再裝一個瀏覽器核心。
 
 ## 有什麼
@@ -45,11 +45,13 @@ Claude Code、Codex、Antigravity、Pi 照常使用。你只跟其中一個說�
 
 ## 支援哪些
 
+<img src="docs/assets/starling/works-with.png" width="100%" alt="Claude Code · Codex · Antigravity · Pi · OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi" />
+
 | 應用程式 | 能被派工 | 能用 Starling |
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | 能 | 能 |
 | Pi | 能接子任務 | 不能 |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | 能 | 能 |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi | 能 | 能 |
 | 網頁版 Claude、ChatGPT、Gemini | 不能 | 能，填一個 MCP 位址 |
 
 第一次派工前，先在那個應用程式裡登入好。

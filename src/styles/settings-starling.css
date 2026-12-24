@@ -17,8 +17,8 @@ html .r2-router .r2-settings.settings-index:not([hidden]){max-width:880px}
 html .r2-router .r2-settings .settings-runtime-open{align-self:flex-start}
 html .r2-router .r2-settings .settings-note{margin:0;max-width:64ch;font-size:var(--v7-fs-2);line-height:1.6;color:var(--v7-muted)}
 .agent-looking{margin:0 2px;font-size:var(--v7-fs-2);color:var(--v7-muted)}
-html .r2-router .r2-settings :is(.agent-rescan,.agent-actions button,.usage-others button,.settings-runtime-open){display:inline-flex;align-items:center;gap:7px;flex:none;min-height:36px;padding:0 12px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-bg-sunken);color:var(--v7-ink);font:inherit;font-size:var(--v7-fs-2);font-weight:500;cursor:pointer}
-html .r2-router .r2-settings :is(.agent-rescan,.agent-actions button,.usage-others button,.settings-runtime-open):hover{background:var(--v7-selected)}
+html .r2-router .r2-settings :is(.agent-rescan,.agent-whole,.agent-actions button,.usage-others button,.settings-runtime-open){display:inline-flex;align-items:center;gap:7px;flex:none;min-height:36px;padding:0 12px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-bg-sunken);color:var(--v7-ink);font:inherit;font-size:var(--v7-fs-2);font-weight:500;cursor:pointer}
+html .r2-router .r2-settings :is(.agent-rescan,.agent-whole,.agent-actions button,.usage-others button,.settings-runtime-open):hover{background:var(--v7-selected)}
 .agent-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:14px;border-top:1px solid var(--v7-line)}
 html .r2-router .r2-settings .agent-copy .r2-copy-label{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 16px;border:0;border-radius:var(--v7-r-ctl);background:var(--v7-ink);color:var(--v7-surface);font:inherit;font-size:var(--v7-fs-2);font-weight:600}
 html .r2-router .r2-settings .agent-copy .r2-copy-label:disabled{background:var(--v7-bg-sunken);color:var(--v7-muted);opacity:1}
@@ -30,6 +30,7 @@ html .r2-router .r2-settings .agent-copy .r2-copy-label:disabled{background:var(
 .agent-offers[data-grid] ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
 .agent-offers[data-grid] li{padding:4px 10px 4px 16px;border-radius:var(--v7-r-card);background:var(--v7-surface);box-shadow:0 0 0 1px var(--v7-line)}
 .agent-offers[data-grid] li:has(.agent-source,.agent-error){grid-column:1/-1}
+html .r2-router .r2-settings .agent-whole{margin-top:12px}
 html .r2-router .r2-settings .agent-offers button{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:36px;padding:0 12px;border:0;border-radius:9px;background:var(--v7-bg-sunken);color:var(--v7-ink);font:inherit;font-size:13px;font-weight:500;cursor:pointer}
 html .r2-router .r2-settings .agent-offers button:hover{background:var(--v7-selected)}
 html .r2-router .r2-settings .agent-offers .first-run-copy{background:var(--v7-ink);color:var(--v7-surface)}

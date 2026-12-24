@@ -13,13 +13,17 @@ public static class AgbrioReleaseMemory {
 }
 '@
 }
+# A busy computer can ask for more room: STARLING_BUILD_START_GB and STARLING_BUILD_STOP_GB raise the limits, never lower them.
+# STARLING_BUILD_NO_WAIT=1 throws RESOURCE_PAUSE instead of waiting, for a caller that must give a shared lock back first.
+$ReleaseStartBytes=[Math]::Max(4.5,[double]($env:STARLING_BUILD_START_GB ?? 0))*1GB
+$ReleaseStopBytes=[Math]::Max(2.5,[double]($env:STARLING_BUILD_STOP_GB ?? 0))*1GB
 function Wait-ReleaseResources {
  $last=[DateTime]::MinValue
  while($true){
   if(([IO.DriveInfo]::new('D:\')).AvailableFreeSpace -lt 20000000000){throw 'D_BELOW_20GB_STOP_BUILD'}
   $free=[AgbrioReleaseMemory]::Available()
-  if($free -ge 4.5GB){return}
-  if(([DateTime]::UtcNow-$last).TotalSeconds -ge 30){Write-Host ('RESOURCE_WAIT freeBytes='+$free+' requiredBytes='+4.5GB);$last=[DateTime]::UtcNow}
+  if($free -ge $ReleaseStartBytes){return};if($env:STARLING_BUILD_NO_WAIT -eq '1'){throw 'RESOURCE_PAUSE_BEFORE_START'}
+  if(([DateTime]::UtcNow-$last).TotalSeconds -ge 30){Write-Host ('RESOURCE_WAIT freeBytes='+$free+' requiredBytes='+$ReleaseStartBytes);$last=[DateTime]::UtcNow}
   Start-Sleep -Seconds 1
  }
 }
@@ -67,7 +71,7 @@ function Invoke-ReleaseProcess {
      $lastResource=[DateTime]::UtcNow
      if(([IO.DriveInfo]::new('D:\')).AvailableFreeSpace -lt 20000000000){$child.Kill($true);$child.WaitForExit();throw 'D_BELOW_20GB_OWN_BUILD_STOPPED'}
      $free=[AgbrioReleaseMemory]::Available()
-     if($free -lt 2.5GB){Write-Host ('MEMORY_STOP_OWN_CHILD pid='+$child.Id+' freeBytes='+$free);$child.Kill($true);$child.WaitForExit();$lowMemory=$true}
+     if($free -lt $ReleaseStopBytes){Write-Host ('MEMORY_STOP_OWN_CHILD pid='+$child.Id+' freeBytes='+$free);$child.Kill($true);$child.WaitForExit();$lowMemory=$true}
     }
     if(!$child.HasExited -and ([DateTime]::UtcNow-$lastPriority).TotalSeconds -ge 5){$lastPriority=[DateTime]::UtcNow;Set-ReleaseChildPriorities $child.Id}
     if(!$child.HasExited -and ([DateTime]::UtcNow-$last).TotalSeconds -ge 30){Write-Host ('BUILD_PROCESS_STILL_RUNNING pid='+$child.Id);$last=[DateTime]::UtcNow}
@@ -75,7 +79,7 @@ function Invoke-ReleaseProcess {
    }
    if(!$lowMemory){if($child.ExitCode -ne 0){throw ('RELEASE_CHILD_EXIT_'+$child.ExitCode)};return}
   }finally{$child.Dispose()}
-  if(!$MemoryRestartSafe){throw 'RESOURCE_PAUSE_RECONCILE_NO_AUTOMATIC_REPLAY'}
-  $jobs=[Math]::Max(1,[int][Math]::Floor($jobs/2));$env:CARGO_BUILD_JOBS=[string]$jobs;Write-Host ('MEMORY_PAUSED_BUILD_ONLY_RESUME_AT_4_5GIB maxJobs='+$jobs)
+  if(!$MemoryRestartSafe -or $env:STARLING_BUILD_NO_WAIT -eq '1'){throw 'RESOURCE_PAUSE_RECONCILE_NO_AUTOMATIC_REPLAY'}
+  $jobs=[Math]::Max(1,[int][Math]::Floor($jobs/2));$env:CARGO_BUILD_JOBS=[string]$jobs;Write-Host ('MEMORY_PAUSED_BUILD_ONLY resumeAtBytes='+$ReleaseStartBytes+' maxJobs='+$jobs)
  }
 }

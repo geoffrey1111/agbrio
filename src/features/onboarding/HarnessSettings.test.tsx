@@ -7,7 +7,7 @@ const path=async()=>'C:/cli.ps1';
 function files(start:Record<string,string>){
  const written=new Map(Object.entries(start)),row=(id:string,text:string):RulesRow=>({id,state:!written.has(id)?'MISSING':written.get(id)==='EDITED'?'EDITED':written.get(id)===text?'CURRENT':'OUTDATED',skills:'CURRENT',path:null});
  const ids=['CLAUDE_CODE','CODEX','GEMINI'];
- const api={scan:vi.fn(async()=>ids.map(id=>({id,installed:id!=='GEMINI'}) as FoundAgent)),install:vi.fn(),open:vi.fn(),rules:vi.fn(async rules=>ids.map(id=>row(id,rules.text))),applyRules:vi.fn(async(list:string[],rules)=>{for(const id of list)written.set(id,rules.text);return list.map(id=>row(id,rules.text));}),removeRules:vi.fn(async()=>{written.clear();})} satisfies AgentSetupApi;
+ const api={scan:vi.fn(async()=>ids.map(id=>({id,installed:id!=='GEMINI'}) as FoundAgent)),install:vi.fn(),open:vi.fn(),addOwn:vi.fn(),removeOwn:vi.fn(),rules:vi.fn(async rules=>ids.map(id=>row(id,rules.text))),applyRules:vi.fn(async(list:string[],rules)=>{for(const id of list)written.set(id,rules.text);return list.map(id=>row(id,rules.text));}),removeRules:vi.fn(async()=>{written.clear();})} satisfies AgentSetupApi;
  return {api,written};
 }
 const state=(name:string)=>screen.getByText(name).closest('li')!;

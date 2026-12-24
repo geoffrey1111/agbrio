@@ -182,3 +182,28 @@ fn another_app_can_lead_an_area_and_be_told_when_a_member_asks() {
     settled(&core, &reply);
     assert!(core.store.watch_reply(&reply).unwrap().unwrap().text.contains("exact-question"));
 }
+
+#[test]
+fn an_app_the_owner_adds_must_answer_first_and_then_takes_work_like_the_others() {
+    let _turn = crate::added_agents::test_turn();
+    let (dir, core) = start(&[]);
+    let node = |args: &[&std::ffi::OsStr]| { let mut cmd = Command::new("node"); cmd.args(args); cmd };
+    speaks_acp(node(&[dir.path().join("agent.cjs").as_os_str(), dir.path().as_os_str()])).unwrap();
+    assert_eq!(speaks_acp(node(&["-e".as_ref(), "console.log('hello')".as_ref()])).unwrap_err(), "ADDED_AGENT_NOT_ACP");
+    assert_eq!(speaks_acp(Command::new(dir.path().join("missing.exe"))).unwrap_err(), "ADDED_AGENT_NOT_STARTED");
+    sign_in(dir.path());
+    let agent = acp::add("Fixture App", "node", &[]).unwrap();
+    let request = uuid::Uuid::new_v4().to_string();
+    core.store.claim_owner_conversation_creation(&request, &json!({"requestId":request})).unwrap();
+    let key = create_empty(&core, agent, &request, &dir.path().to_string_lossy(), None, None).unwrap()["threadId"].as_str().unwrap().to_owned();
+    assert_eq!(key, "added_Fixture_App:ses_1");
+    let sent = say(&core, &key, "SEND", "hello", Default::default()).unwrap();
+    settled(&core, &sent);
+    assert_eq!(texts(&core, &key), ["hello", "small:hello"]);
+    assert_eq!(state(&core, &key).unwrap()["provider"], json!("ADDED_Fixture_App"));
+    // Taken off the list, it starts nothing new and its conversation can still be read.
+    let gone = acp::add("Fixture App", "", &[]).unwrap();
+    let_go(&core, gone);
+    assert!(available(gone).is_err());
+    assert_eq!(texts(&core, &key), ["hello", "small:hello"]);
+}

@@ -23,6 +23,26 @@ const AGENTS: &[Agent] = &[
     Agent { id: "GOOSE", command: "goose", source: Source::Page, page: "https://github.com/block/goose" },
     Agent { id: "KIRO", command: "kiro-cli", source: Source::Page, page: "https://kiro.dev/cli" },
     Agent { id: "HERMES", command: "hermes", source: Source::Page, page: "https://hermesagent.com" },
+    Agent { id: "DROID", command: "droid", source: Source::Npm("droid"), page: "https://factory.ai/product/cli" },
+    Agent { id: "CLINE", command: "cline", source: Source::Npm("cline"), page: "https://cline.bot/cli" },
+    Agent { id: "KILO", command: "kilo", source: Source::Npm("@kilocode/cli"), page: "https://kilo.ai/docs/code-with-ai/platforms/cli" },
+    Agent { id: "JUNIE", command: "junie", source: Source::Npm("@jetbrains/junie"), page: "https://junie.jetbrains.com/docs/junie-cli.html" },
+    Agent { id: "DEVIN", command: "devin", source: Source::Page, page: "https://docs.devin.ai/cli" },
+    Agent { id: "MUSE", command: "muse", source: Source::Page, page: "https://dev.meta.ai/docs/muse-code" },
+    Agent { id: "VIBE", command: "vibe", source: Source::Page, page: "https://github.com/mistralai/mistral-vibe" },
+    Agent { id: "AUGGIE", command: "auggie", source: Source::Page, page: "https://docs.augmentcode.com/cli/overview" },
+    Agent { id: "QODER", command: "qodercli", source: Source::Npm("@qoder-ai/qodercli"), page: "https://qoder.com/cli" },
+    Agent { id: "MINIMAX", command: "mcode", source: Source::Npm("@minimax-ai/code"), page: "https://agent.minimax.io" },
+    Agent { id: "OPENCLAW", command: "openclaw", source: Source::Npm("openclaw"), page: "https://github.com/openclaw/openclaw" },
+    Agent { id: "DUO", command: "duo", source: Source::Page, page: "https://docs.gitlab.com/user/gitlab_duo_cli/set_up/" },
+    Agent { id: "BOB", command: "bob", source: Source::Npm("@ibm/bob"), page: "https://bob.ibm.com/docs/shell/getting-started/install-and-setup" },
+    Agent { id: "POOLSIDE", command: "pool", source: Source::Page, page: "https://github.com/poolsideai/pool" },
+    Agent { id: "COMMANDCODE", command: "command-code", source: Source::Npm("command-code"), page: "https://commandcode.ai/docs/quickstart" },
+    Agent { id: "STAKPAK", command: "stakpak", source: Source::Page, page: "https://github.com/stakpak/agent" },
+    Agent { id: "AUTOHAND", command: "autohand", source: Source::Npm("autohand-cli"), page: "https://github.com/autohandai/code-cli" },
+    Agent { id: "DIMCODE", command: "dimcode", source: Source::Npm("dimcode"), page: "https://dimagent.cn/docs" },
+    Agent { id: "DIRAC", command: "dirac", source: Source::Npm("dirac-cli"), page: "https://dirac.run" },
+    Agent { id: "KIMCHI", command: "kimchi", source: Source::Page, page: "https://kimchi.dev" },
 ];
 /// Needed by the npm-based installs. Offered on its own, never installed silently.
 const NODE: Agent = Agent { id: "NODE", command: "npm", source: Source::Winget("OpenJS.NodeJS.LTS"), page: "https://nodejs.org/" };
@@ -62,6 +82,8 @@ fn search_path() -> Vec<PathBuf> {
     folders
 }
 fn find(folders: &[PathBuf], name: &str) -> Option<PathBuf> {
+    if name.is_empty() { return None; }
+    if Path::new(name).is_absolute() { return Some(PathBuf::from(name)).filter(|path| path.is_file()); }
     let names: &[&str] = if cfg!(windows) { &["exe", "cmd"] } else { &[""] };
     folders.iter().flat_map(|folder| names.iter().map(move |extension| folder.join(name).with_extension(extension))).find(|path| path.is_file())
 }
@@ -100,7 +122,8 @@ fn version(agent: &Agent, path: &Path) -> Option<String> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Found { id: &'static str, installed: bool, version: Option<String>, signed_in: Option<bool>, installing: bool, source: &'static str, package: Option<&'static str>, page: &'static str }
+pub(crate) struct Found { id: &'static str, installed: bool, version: Option<String>, signed_in: Option<bool>, installing: bool, source: &'static str, package: Option<&'static str>, page: &'static str, /// How the owner starts an app they added.
+    #[serde(skip_serializing_if = "Option::is_none")] command: Option<String> }
 static INSTALLING: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
 fn installing(id: &str) -> bool { INSTALLING.lock().is_ok_and(|running| running.as_ref().is_some_and(|ids| ids.contains(id))) }
 
@@ -120,7 +143,7 @@ fn look(agent: &'static Agent, folders: &[PathBuf]) -> Found {
     Found {
         id: agent.id, installed: path.is_some(), version: path.as_deref().and_then(|path| version(agent, path)),
         signed_in: path.as_deref().filter(|_| agent.id == "CODEX").and_then(codex_signed_in),
-        installing: installing(agent.id), source, package, page: agent.page,
+        installing: installing(agent.id), source, package, page: agent.page, command: None,
     }
 }
 fn scan() -> Vec<Found> {
@@ -130,6 +153,9 @@ fn scan() -> Vec<Found> {
         let codex = scope.spawn(|| look(&AGENTS[1], &folders));
         let mut rows: Vec<Found> = AGENTS.iter().chain(std::iter::once(&NODE)).filter(|agent| agent.id != "CODEX").map(|agent| look(agent, &folders)).collect();
         if let Ok(row) = codex.join() { rows.insert(1, row); }
+        rows.extend(crate::added_agents::in_use().into_iter().map(|(agent, command)| Found {
+            id: agent.id, installed: find(&folders, agent.program).is_some(), version: None, signed_in: None, installing: false, source: "ADDED", package: None, page: "", command: Some(command),
+        }));
         rows
     })
 }
@@ -253,6 +279,10 @@ fn rules_path(id: &str, home: &Path, variable: impl Fn(&str) -> Option<PathBuf>)
         "COPILOT" => home.join(".copilot/copilot-instructions.md"),
         "CODEBUDDY" => home.join(".codebuddy/CODEBUDDY.md"),
         "PI" => home.join(".pi/agent/AGENTS.md"),
+        "QODER" => home.join(".qoder/AGENTS.md"),
+        "JUNIE" => home.join(".junie/AGENTS.md"),
+        "COMMANDCODE" => home.join(".commandcode/AGENTS.md"),
+        "CLINE" => home.join(".agents/AGENTS.md"),
         _ => return None,
     })
 }

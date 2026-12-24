@@ -6,13 +6,13 @@ import {resolve} from 'node:path';
 const target=process.argv[2],page=process.argv[3]??'workbench',search=process.argv[4]??'';
 if(!target)throw new Error('Pass an output HTML path');
 const home=import.meta.dirname,dir=page==='first-run'?resolve(home,'../first-run'):home;
-const result=await build({entryPoints:[resolve(dir,'fixture.tsx')],bundle:true,format:'iife',jsx:'automatic',minify:true,write:false,outdir:dir,loader:{'.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env':'{}',...(search?{'location.search':JSON.stringify(search)}:{})},external:['/fonts/*','/avatars/*'],plugins:[{name:'raw-assets',setup(builder){
+const result=await build({entryPoints:[resolve(dir,'fixture.tsx')],bundle:true,format:'iife',jsx:'automatic',minify:true,write:false,outdir:dir,loader:{'.png':'dataurl','.svg':'dataurl'},define:{'import.meta.env':'{}','import.meta.glob':'agentMarks',...(search?{'location.search':JSON.stringify(search)}:{})},external:['/fonts/*','/avatars/*'],plugins:[{name:'raw-assets',setup(builder){
  builder.onResolve({filter:/\?raw$/},args=>({path:resolve(args.resolveDir,args.path.slice(0,-4)),namespace:'raw'}));
  builder.onLoad({filter:/.*/,namespace:'raw'},async args=>({contents:await readFile(args.path,'utf8'),loader:'text'}));
- // Same as the app's build: an address with no double quote in it, so it can sit inside url("...").
- builder.onResolve({filter:/\?inline$/},args=>({path:resolve(args.resolveDir,args.path.slice(0,-7)),namespace:'inline-svg'}));
- builder.onLoad({filter:/.*/,namespace:'inline-svg'},async args=>({contents:'data:image/svg+xml;base64,'+(await readFile(args.path)).toString('base64'),loader:'text'}));
 }}]});
+// The app's build reads this folder itself. Same address form: no double quote, so it can sit inside url("...").
+const markDir=resolve(home,'../../src/assets/agents');
+const marks=Object.fromEntries(await Promise.all((await readdir(markDir)).filter(f=>f.endsWith('.svg')).map(async file=>['agents/'+file,'data:image/svg+xml;base64,'+(await readFile(resolve(markDir,file))).toString('base64')])));
 const css=result.outputFiles.find(f=>f.path.endsWith('.css')).text.replace(/@font-face\s*\{[^{}]*\/fonts\/[^{}]*\}/g,'');
 const avatarDir=resolve(dir,'../../public/avatars');
 const avatarFiles=await readdir(avatarDir);
@@ -20,7 +20,7 @@ const avatarData=Object.fromEntries(await Promise.all(avatarFiles.filter(f=>f.en
 const js=result.outputFiles.find(f=>f.path.endsWith('.js')).text.replace(/<\/script/gi,'<\\/script');
 const source=await readFile(resolve(dir,'index.html'),'utf8');
 const api=`<script>
-const avatarData=${JSON.stringify(avatarData)};
+const avatarData=${JSON.stringify(avatarData)},agentMarks=()=>(${JSON.stringify(marks)});
 const srcProperty=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
 Object.defineProperty(HTMLImageElement.prototype,'src',{...srcProperty,set(src){
  const name=typeof src==='string'&&src.startsWith('/avatars/')?src.slice(9):null;

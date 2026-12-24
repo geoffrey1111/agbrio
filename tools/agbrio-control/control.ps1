@@ -5,7 +5,7 @@ param(
  [string]$Title='互动审批看板',
  [string]$NoticeBindingFile='',
  [string]$ZoneId='',
- [ValidateSet('CLAUDE_CODE','CODEX','ANTIGRAVITY','OPENCODE','GEMINI','COPILOT','QWEN','KIMI','CODEBUDDY','GROK','CURSOR','GOOSE','KIRO','HERMES')][string]$Provider='CLAUDE_CODE',
+ [ValidatePattern('^(CLAUDE_CODE|CODEX|ANTIGRAVITY|OPENCODE|GEMINI|COPILOT|QWEN|KIMI|CODEBUDDY|GROK|CURSOR|GOOSE|KIRO|HERMES|DROID|CLINE|KILO|JUNIE|DEVIN|MUSE|VIBE|AUGGIE|QODER|MINIMAX|OPENCLAW|DUO|BOB|POOLSIDE|COMMANDCODE|STAKPAK|AUTOHAND|DIMCODE|DIRAC|KIMCHI|ADDED_[A-Z0-9_]{1,32})$')][string]$Provider='CLAUDE_CODE',
  [string]$SessionId='',
  [string]$GoalObjective='',
  [string]$ExpectedGoalFingerprint='',
@@ -267,6 +267,11 @@ try {
    $view=Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId
    if(!$view.goal){throw 'GOAL_NO_LONGER_EXISTS'}
    if($ExpectedGeneration -gt 0 -and $ExpectedGeneration -ne $view.goalControls.target.generation){throw 'GOAL_TARGET_CHANGED'}
+   if($ExpectedGoalFingerprint -and $ExpectedGoalFingerprint -cne $view.goal.fingerprint){throw 'GOAL_CHANGED_REFRESH'}
+   # A stopped Goal may be left over from older work, so it is shown first and resumed only by its fingerprint.
+   if(!$ExpectedGoalFingerprint -and $view.goal.status -ne 'active'){
+    @{state='GOAL_CONFIRM_REQUIRED';threadId=$SessionId;goal=$view.goal;nativeWritePerformed=$false;requiredNextAction='Read goal.objective, createdAt and updatedAt. If it is still the current task, run ResumeCodexGoal again with -ExpectedGoalFingerprint <goal.fingerprint> and the same RequestId. If it is old work, leave it paused and use ContinueConversation or a normal message.'};break
+   }
    $ChangeJson=@{action='RESUME_GOAL';threadId=$SessionId;input=@{target=$view.goalControls.target;expectedGoalFingerprint=$view.goal.fingerprint}}|ConvertTo-Json -Depth 8 -Compress
    Invoke-Control 'CONVERSATION_COMMAND' $owner.instanceId $RequestId
   }

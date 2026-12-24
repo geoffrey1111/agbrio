@@ -5,7 +5,7 @@ $errors=$null
 $tree=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../tools/agbrio-control/control.ps1'),[ref]$null,[ref]$errors)
 if($errors.Count){throw 'CLI parse failed'}
 $switch=$tree.Find({param($n)$n -is [Management.Automation.Language.SwitchStatementAst] -and $n.Condition.Extent.Text -eq '$Command'},$true)
-$SessionId='00000000-0000-4000-8000-000000000001';$RequestId=[guid]::NewGuid();$ExpectedGeneration=0;$ExpectedInstance='fixture';$ChangeJson=''
+$SessionId='00000000-0000-4000-8000-000000000001';$RequestId=[guid]::NewGuid();$ExpectedGeneration=0;$ExpectedGoalFingerprint='';$ExpectedInstance='fixture';$ChangeJson=''
 $script:calls=@();$script:prior=$null
 function Exact-Executable{'D:/fictional/Host.exe'}
 function Exact-Owner{param($owner,$exe)$owner}
@@ -25,6 +25,12 @@ function Run-Branch([string]$name){
  if(!$clause){throw "CLI command missing: $name"}
  . ([scriptblock]::Create("switch('$name'){ '$name' "+$clause.Item2.Extent.Text+' }'))
 }
+$shown=Run-Branch ResumeCodexGoal
+if($shown.state -ne 'GOAL_CONFIRM_REQUIRED' -or $shown.goal.fingerprint -ne 'original' -or ($script:calls.action -join ',') -ne 'GOAL_RECEIPT,READ_GOAL'){throw 'A stopped Goal must be shown before anything resumes it'}
+$ExpectedGoalFingerprint='another';$script:calls=@();$refused=$false
+try{$null=Run-Branch ResumeCodexGoal}catch{$refused=$_.Exception.Message -eq 'GOAL_CHANGED_REFRESH'}
+if(!$refused -or $script:calls.action -contains 'RESUME_GOAL'){throw 'A different Goal was resumed'}
+$ExpectedGoalFingerprint='original';$script:calls=@()
 $first=Run-Branch ResumeCodexGoal
 if(($script:calls.action -join ',') -ne 'GOAL_RECEIPT,READ_GOAL,RESUME_GOAL'){throw 'Resume must reconcile before its bounded read and offer'}
 if($script:calls[-1].id -ne "$RequestId" -or $script:calls[-1].payload.input.expectedGoalFingerprint -ne 'original'){throw 'Lost original request or Goal identity'}

@@ -2,6 +2,7 @@
 import {createRoot} from 'react-dom/client';
 import {useSyncExternalStore,type ReactNode} from 'react';
 import {DesktopFirstRun} from '../../src/features/onboarding/DesktopFirstRun';
+import {ACP_AGENTS} from '../../src/features/workbench/acpAgents';
 import type {FoundAgent,RulesRow} from '../../src/features/onboarding/agentSetup';
 import type {FirstRunApi} from '../../src/features/onboarding/firstRunApi';
 import type {ManagedConversation,ManagementSnapshot} from '../../src/features/workbench/managementZoneApi';
@@ -23,7 +24,7 @@ let claudeOpened=false;
 const consent=params.get('scenario')==='consent',wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,params.has('fast')?0:ms));
 const app=(id:string,installed:boolean,source:FoundAgent['source']='NPM',page='https://www.npmjs.com/',version='1.0.0'):FoundAgent=>({id,installed,version:installed?version:null,signedIn:installed&&['CLAUDE_CODE','CODEX'].includes(id)?true:null,installing:false,source,package:source==='PAGE'?null:'demo-package',page});
 const empty=params.has('nodetect');
-const apps:FoundAgent[]=[app('CLAUDE_CODE',!empty,'WINGET','https://code.claude.com/','2.1.0'),app('CODEX',!empty,'NPM','https://github.com/openai/codex','0.80.0'),app('ANTIGRAVITY',false,'PAGE','https://antigravity.google/'),app('OPENCODE',!empty,'NPM','https://opencode.ai/'),app('GEMINI',false,'NPM','https://github.com/google-gemini/gemini-cli'),app('COPILOT',false),app('QWEN',false),app('KIMI',false),app('CURSOR',false,'PAGE','https://cursor.com/cli'),app('GOOSE',false,'PAGE','https://goose-docs.ai/'),app('NODE',!empty,'WINGET','https://nodejs.org/')];
+const apps:FoundAgent[]=[app('CLAUDE_CODE',!empty,'WINGET','https://code.claude.com/','2.1.0'),app('CODEX',!empty,'NPM','https://github.com/openai/codex','0.80.0'),app('ANTIGRAVITY',false,'PAGE','https://antigravity.google/'),app('OPENCODE',!empty,'NPM','https://opencode.ai/'),app('GEMINI',false,'NPM','https://github.com/google-gemini/gemini-cli'),...ACP_AGENTS.filter(agent=>!['ANTIGRAVITY','OPENCODE','GEMINI'].includes(agent.id)).map(agent=>app(agent.id,false)),app('NODE',!empty,'WINGET','https://nodejs.org/')];
 const written=new Map<string,string>();
 const rulesPath:Record<string,string>={CLAUDE_CODE:'C:/Users/demo/.claude/CLAUDE.md',CODEX:'C:/Users/demo/.codex/AGENTS.md',OPENCODE:'C:/Users/demo/.config/opencode/AGENTS.md'};
 const ruleRows=(text:string):RulesRow[]=>apps.filter(row=>row.id!=='NODE').map(row=>({id:row.id,state:row.source==='PAGE'&&row.id!=='ANTIGRAVITY'?'UNSUPPORTED':!written.has(row.id)?'MISSING':written.get(row.id)===text?'CURRENT':'OUTDATED',skills:written.has(row.id)?'CURRENT':'MISSING',path:rulesPath[row.id]??null}));
@@ -34,7 +35,7 @@ const LOCAL_MCP='http://127.0.0.1:47114/mcp';
 const request={requestId:'f'.repeat(64),clientName:'Claude Code · 我的管理助手',redirectUri:'http://127.0.0.1:4567/callback',resource:'',expiresAt:Date.now()+600000};
 const api:FirstRunApi={
  setup:{scan:async()=>{await wait(900);events.push('SCAN');return structuredClone(apps);},install:async id=>{await wait(1600);events.push('INSTALL:'+id);const row=apps.find(item=>item.id===id)!;row.installed=true;row.version='1.0.0';return {...row};},open:async(id,page)=>{events.push((page?'SITE:':'OPEN:')+id);},
-  rules:async rules=>ruleRows(rules.text),applyRules:async(ids,rules)=>{await wait(700);events.push('RULES_WRITTEN');for(const id of ids)written.set(id,rules.text);return ruleRows(rules.text).filter(row=>ids.includes(row.id));},removeRules:async()=>{written.clear();}},
+  rules:async rules=>ruleRows(rules.text),applyRules:async(ids,rules)=>{await wait(700);events.push('RULES_WRITTEN');for(const id of ids)written.set(id,rules.text);return ruleRows(rules.text).filter(row=>ids.includes(row.id));},removeRules:async()=>{written.clear();},addOwn:async(name,command)=>{await wait(900);const id=`ADDED_${name.replace(/ /g,'_')}`;apps.push({id,installed:true,version:null,signedIn:null,installing:false,source:'ADDED',package:null,page:'',command});return id;},removeOwn:async()=>{}},
  setupMcp:async()=>{mcpStarted=true;events.push('MCP_CONFIGURED');if(!consent)void wait(1200).then(()=>{oauthAllowed=true;});notify();return {phase:'AUTHORIZING',endpoint:LOCAL_MCP,automatic:!consent};},
  mcpStatus:async()=>({phase:oauthAllowed?'AUTHORIZED':mcpStarted?'AUTHORIZING':'NOT_STARTED',endpoint:LOCAL_MCP,automatic:!consent}),
  authorizations:async()=>mcpStarted&&!oauthAllowed?[{...request,resource:LOCAL_MCP}]:[],

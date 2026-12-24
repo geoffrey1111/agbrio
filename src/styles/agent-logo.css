@@ -6,3 +6,4 @@ html .v6-avatar .v6-badge[data-logo]{width:19px;height:19px;right:-4px;bottom:-4
 html .v6-pi-child-list .v6-avatar .v6-badge[data-logo],html .v6-todo-title .v6-avatar .v6-badge[data-logo]{width:16px;height:16px}
 .agent-mark+strong{flex:1;min-width:0;text-align:start}
 html .first-run-agent-options .agent-mark{flex:0 0 32px;min-width:32px}
+html .v6-avatar .v6-badge[data-letter]{background:var(--v7-ink);color:var(--v7-surface)}

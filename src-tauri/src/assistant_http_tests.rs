@@ -640,6 +640,7 @@ fn mcp_async_question_response_uses_exact_card_and_one_durable_answer(){
 
 #[test]
 fn agent_model_discovery_matches_capabilities_and_keeps_legacy_scope_closed() {
+ let _turn=crate::added_agents::test_turn();
  let(_dir,core,old_gid,_)=fixture();let old=core.store.assistant_grant(&old_gid).unwrap();
  let g=core.store.create_assistant_instance_grant(router_core::store::assistant::InstanceGrantInput{label:"Discovery fixture".into(),rules:old.rules,expires_at:now_ms()+600000}).unwrap();
  let listed=crate::assistant_mcp::rpc(&core,&g.id,json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
@@ -647,7 +648,7 @@ fn agent_model_discovery_matches_capabilities_and_keeps_legacy_scope_closed() {
  assert_eq!(listed["result"]["tools"],caps["tools"]);
  let rows=listed["result"]["tools"].as_array().unwrap();
  let models=rows.iter().filter(|v|v["name"]=="starling_list_agent_models").collect::<Vec<_>>();assert_eq!(models.len(),1);
- assert_eq!(models[0]["inputSchema"]["properties"]["provider"]["enum"],json!(["CLAUDE_CODE","ANTIGRAVITY","OPENCODE","GEMINI","COPILOT","QWEN","KIMI","CODEBUDDY","GROK","CURSOR","GOOSE","KIRO","HERMES"]));
+ assert_eq!(models[0]["inputSchema"]["properties"]["provider"]["enum"],json!(std::iter::once("CLAUDE_CODE").chain(router_core::acp::AGENTS.iter().map(|agent|agent.id)).collect::<Vec<_>>()));
  let legacy=crate::assistant_mcp::rpc(&core,&old_gid,json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
  assert!(!legacy["result"]["tools"].as_array().unwrap().iter().any(|v|v["name"]=="starling_list_agent_models"));
 }

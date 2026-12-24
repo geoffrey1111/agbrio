@@ -1,4 +1,1 @@
-declare module "*.svg?inline" {
- const url: string;
- export default url;
-}
+/// <reference types="vite/types/importMeta.d.ts" />

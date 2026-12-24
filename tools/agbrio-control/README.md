@@ -10,7 +10,8 @@ The owner/manager chooses the installation window.
 $control = 'D:/apps/AI Work Router/app-control/control.ps1'
 & $control -Command ReadCodexGoal -SessionId '<exact Codex thread UUID>'
 $request = [guid]::NewGuid() # retain this before the write
-& $control -Command ResumeCodexGoal -SessionId '<same UUID>' -RequestId $request
+& $control -Command ResumeCodexGoal -SessionId '<same UUID>' -RequestId $request # shows a stopped Goal
+& $control -Command ResumeCodexGoal -SessionId '<same UUID>' -RequestId $request -ExpectedGoalFingerprint '<goal.fingerprint>'
 & $control -Command ReadCodexGoalReceipt -SessionId '<same UUID>' -RequestId $request
 ```
 
@@ -21,6 +22,12 @@ original receipt, then pins the current Goal fingerprint and generation. A runni
 thread returns ALREADY_RUNNING; paused/blocked/usageLimited Goals use the shared
 native status-only resume. An idle active Goal uses the existing ContinueConversation
 path. No Goal is created, copied or reopened after complete.
+
+A paused, blocked or usageLimited Goal can be left over from work that ended long
+ago, so ResumeCodexGoal without `-ExpectedGoalFingerprint` only returns
+GOAL_CONFIRM_REQUIRED with the Goal's objective and times and writes nothing. Resume
+it with that fingerprint when it is still the current task; otherwise leave it
+paused and use ContinueConversation or a normal message.
 
 Paused watches, pending permissions/queues and uncertain writes stay blocked.
 Finite token budgets require an explicit owner decision/clear first; this command
@@ -375,7 +382,7 @@ for partial outcomes, unsupported owners and explicit subsequent resume.
 
 Starling checks zone executors on the existing Host clock (no extra daemon or thread):
 - Quiet `>= 60 min` without native events (`lastNativeEventAt`): notifies the zone manager once per stalled turn and surfaces on `WatchStatus` (`runningConversations[].stalled`, `quietMinutes`, `stallStatus`, `quietExemption`).
-- Quiet `>= 120 min` without exemption: stops the exact `controllableTurnId`, confirms the native turn stopped, then either lets pre-existing queued replies drain, invokes `ResumeCodexGoal` for a Codex thread with a current Goal, or sends one `【Starling 自动恢复】` prompt for AGY / non-Goal Codex, logging to the chain and notifying the zone manager. Each turn is recovered at most once; a post-recovery turn that stalls again only alerts the zone manager and root/owner without looping.
+- Quiet `>= 120 min` without exemption: stops the exact `controllableTurnId`, confirms the native turn stopped, then either lets pre-existing queued replies drain, resumes the Goal the stopped turn was working on (a paused Goal last touched before that turn began stays paused), or sends one `【Starling 自动恢复】` prompt for AGY / non-Goal Codex, logging to the chain and notifying the zone manager. Each turn is recovered at most once; a post-recovery turn that stalls again only alerts the zone manager and root/owner without looping.
 - Register an exemption before a genuinely long quiet run (e.g. full Unity test or build):
 ```powershell
 $cli = 'D:/apps/AI Work Router/app-control/control.ps1'

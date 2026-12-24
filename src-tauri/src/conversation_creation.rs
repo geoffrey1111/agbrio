@@ -53,7 +53,7 @@ pub(crate) fn command(core: &RouterCore, input: Command) -> Result<Value, String
                 json!({"providers":[{"id":"CODEX","label":"Codex","available":models.is_ok(),"reason":models.as_ref().err(),"models":models.as_ref().ok().map(|v|&v["models"])},{"id":"CLAUDE_CODE","label":"Claude Code","available":claude.is_ok(),"reason":claude.as_ref().err(),"models":claude.as_ref().ok().map(|v|&v["models"])},{"id":"ANTIGRAVITY","label":"Antigravity","available":antigravity.is_ok(),"reason":antigravity.as_ref().err(),"models":antigravity.as_ref().ok().map(|v|&v["models"]),"creationDefaults":antigravity.as_ref().ok().map(|v|&v["creationDefaults"])}],"projects":projects,"models":models.as_ref().ok().map(|v|&v["models"]).unwrap_or(&Value::Null)});
             // Only what is installed: the rest would be a list of things that cannot be chosen.
             if let Some(rows)=options["providers"].as_array_mut(){
-                for agent in router_core::acp::AGENTS.iter().filter(|agent|agent.id!="ANTIGRAVITY"&&crate::antigravity::available(agent).is_ok()){
+                for agent in router_core::acp::all().filter(|agent|agent.id!="ANTIGRAVITY"&&crate::antigravity::available(agent).is_ok()){
                     let known=crate::antigravity::agent_models(core,agent).unwrap_or_default();
                     rows.push(json!({"id":agent.id,"label":agent.label,"available":true,"reason":null,"models":known["models"]}));
                 }

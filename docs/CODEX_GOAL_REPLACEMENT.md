@@ -31,7 +31,8 @@ then the old record is cleared and a new Goal is created paused, with a null
 token budget and fresh accounting. The old Goal is recorded as `SUPERSEDED`,
 never falsely marked complete. A previously missing Goal needs no clear.
 Creating the new Goal does not resume it. When management is ready, use a fresh
-saved RequestId with `ResumeCodexGoal` for that new paused Goal.
+saved RequestId with `ResumeCodexGoal` and the new Goal's
+`-ExpectedGoalFingerprint` for that new paused Goal.
 
 The receipt's `result` includes `operation`, immutable `intent`, `beforeGoal`,
 `phase`, `pendingStep`, `oldDisposition`, and the confirmed new `goal` on success.

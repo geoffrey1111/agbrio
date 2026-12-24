@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxTail = 8 * 1024 * 1024, chunkSize = 65536, maxLine = 262144;
 const eventNames = /"(?:task_started|turn_started|task_complete|turn_completed|turn_aborted|task_failed|turn_failed)"/;
+/** Every app driven over ACP keeps `<app>:<native id>`; the other two providers have their own prefix. */
+const acp = id => {const at=id.indexOf(':'),app=id.slice(0,at);return at>0 && at<id.length-1 && !['claude_code','pi'].includes(app) && /^(?:[a-z]+|added_[A-Za-z0-9_]{1,32})$/.test(app) ? app==='antigravity' && !uuid.test(id.slice(at+1)) ? null : app.startsWith('added_') ? 'ADDED_'+app.slice(6) : app.toUpperCase() : null;};
 function root(p) { const v=path.resolve(p).replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();return v.startsWith('//?/') ? v.slice(4) : v; }
 function database(p) { const db = new DatabaseSync(p, {readOnly:true}); db.exec('PRAGMA busy_timeout=50'); return db; }
 function boundary(line) {
@@ -47,12 +49,13 @@ export function readActive(profile, home) {
   const lookup=native?.prepare('SELECT cwd,rollout_path FROM threads WHERE id=?');const running=[],unconfirmed=[];
   const pending=profileDb.prepare('SELECT status FROM watch_replies WHERE id=? AND thread_id=?');
   for(const watch of rows) {
-   if(watch.thread_id.startsWith('antigravity:') && uuid.test(watch.thread_id.slice(12))) {
+   const provider=acp(watch.thread_id);
+   if(provider) {
     try {
      const snapshot={state:watch.snapshot_state,turnId:watch.snapshot_turn};if(!['RUNNING','ACTION_REQUIRED'].includes(snapshot.state))continue;
      const replyId=typeof snapshot.turnId==='string' && snapshot.turnId.startsWith('managed:acp-agent:') ? snapshot.turnId.slice('managed:acp-agent:'.length) : '';
      if(!uuid.test(replyId)||watch.error_code||pending.get(replyId,watch.thread_id)?.status!=='SENDING')throw Error('unconfirmed');
-     running.push({provider:'ANTIGRAVITY',state:snapshot.state,threadId:watch.thread_id,turnId:snapshot.turnId,turnIdKind:'AGBRIO_ACP_OBSERVATION',label:watch.label.slice(0,80),basis:'PERSISTED_ACP_PENDING_PROMPT',observedAt:watch.checked_at});
+     running.push({provider,state:snapshot.state,threadId:watch.thread_id,turnId:snapshot.turnId,turnIdKind:'AGBRIO_ACP_OBSERVATION',label:watch.label.slice(0,80),basis:'PERSISTED_ACP_PENDING_PROMPT',observedAt:watch.checked_at});
     }catch {unconfirmed.push({threadId:watch.thread_id,errorCode:'ACP_SNAPSHOT_UNCONFIRMED'});}
     continue;
    }

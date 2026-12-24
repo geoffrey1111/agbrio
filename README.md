@@ -23,7 +23,7 @@ Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one o
 - **You open one app**: Your main agent takes the request, splits it up, hands it out and checks the work. You stop copying messages between windows.
 - **Agents can really use it**: Everything you can do on screen, an agent can do through MCP or the command line, and every write returns a receipt it can check. A message that may already have been sent is never sent again by itself.
 - **Your quota goes into the work**: Starling never calls a model itself. You can set a manager to be woken only for a delivery, a question or a blocker, instead of every turn an executor finishes.
-- **Bring the agents you already have**: Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Copilot CLI, Qwen Code, Kimi Code and more work in one team, whoever makes them.
+- **Bring the agents you already have**: 35 agents work in one team, whoever makes them: Claude Code, Codex, Antigravity, OpenCode, Gemini CLI, Copilot CLI, Cursor CLI, Qwen Code, Kimi Code and more. Any other agent that speaks ACP joins with a name and its start command.
 - **Light**: Rust and Tauri, using the WebView already in Windows instead of shipping a browser.
 
 ## What you get
@@ -45,11 +45,13 @@ Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one o
 
 ## Works with
 
+<img src="docs/assets/starling/works-with.png" width="100%" alt="Claude Code · Codex · Antigravity · Pi · OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi" />
+
 | App | Can be given work | Can use Starling |
 | --- | --- | --- |
 | Claude Code · Codex · Antigravity | Yes | Yes |
 | Pi | Subtasks | No |
-| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes | Yes | Yes |
+| OpenCode · Gemini CLI · Copilot CLI · Qwen Code · Kimi Code · CodeBuddy · Grok Build · Cursor CLI · goose · Kiro CLI · Hermes · Factory Droid · Cline · Kilo Code · Junie · Devin CLI · Muse Code · Mistral Vibe · Auggie CLI · Qoder CLI · MiniMax Code · OpenClaw · GitLab Duo CLI · IBM Bob · Poolside · Command Code · Stakpak · Autohand Code · DimCode · Dirac · Kimchi | Yes | Yes |
 | Claude, ChatGPT and Gemini on the web | No | Yes, through an MCP address |
 
 Sign in once inside an app before you hand it work.
