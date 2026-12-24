@@ -12,10 +12,10 @@ function files(start:Record<string,string>){
 }
 const state=(name:string)=>screen.getByText(name).closest('li')!;
 it('shows only installed apps, writes on request, follows a changed rule and can take everything out again',async()=>{
- const f=files({});render(<HarnessSettings readPath={path} api={f.api}/>);await screen.findByText('Claude Code');expect(screen.queryByText('Gemini CLI')).toBeNull();expect(f.api.applyRules).not.toHaveBeenCalled();
- await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'写进这些 Agent'}));});await waitFor(()=>expect(state('Codex')).toHaveAttribute('data-state','DONE'));expect(appliedAgents()).toEqual(['CLAUDE_CODE','CODEX']);
+ const f=files({});render(<HarnessSettings readPath={path} api={f.api}/>);await screen.findByText('Claude Code');expect(screen.queryByText('Gemini CLI')).toBeNull();expect(f.api.applyRules).not.toHaveBeenCalled();expect(screen.getByRole('status')).toHaveTextContent('还没有生效');
+ await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'写进这些 Agent'}));});await waitFor(()=>expect(state('Codex')).toHaveAttribute('data-state','DONE'));expect(appliedAgents()).toEqual(['CLAUDE_CODE','CODEX']);expect(screen.getByRole('status')).toHaveTextContent('正在生效：Claude Code、Codex');
  fireEvent.click(screen.getByRole("switch",{name:/汇报格式/}));await waitFor(()=>expect(f.api.applyRules).toHaveBeenCalledTimes(2),{timeout:3000});expect(f.written.get('CODEX')).not.toContain('第一行只能以这几个标记');
- await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'全部撤掉'}));});expect(appliedAgents()).toEqual([]);await waitFor(()=>expect(state('Codex')).toHaveAttribute('data-state','TODO'));
+ await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'全部撤掉'}));});expect(appliedAgents()).toEqual([]);await waitFor(()=>expect(state('Codex')).toHaveAttribute('data-state','TODO'));expect(screen.getByRole('status')).toHaveTextContent('还没有生效');
 });
 it('leaves a section the owner edited until they ask to restore it',async()=>{
  rememberApplied(['CLAUDE_CODE','CODEX']);const f=files({CODEX:'EDITED',CLAUDE_CODE:'old'});

@@ -110,7 +110,8 @@ mod macos_tests {
     #[test]
     fn unavailable_native_features_fail_before_process_or_settings_work() {
         assert_eq!(crate::pi::installation().err().unwrap(), super::UNSUPPORTED);
-        assert!(!crate::shared_codex::status().ready);
-        assert_eq!(crate::shared_codex::launch().err().unwrap(), super::UNSUPPORTED);
+        let codex = crate::codex_light::status();
+        assert!(!codex.ready && !codex.enabled);
+        assert_eq!(codex.state, "UNSUPPORTED");
     }
 }

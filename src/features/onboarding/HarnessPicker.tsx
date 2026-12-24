@@ -3,7 +3,7 @@ import {Lock} from 'lucide-react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import {t,useLanguage} from '../../i18n';
 import {CopyAction} from '../workbench/NativeReaderActions';
-import {appliedAgents,desktopAgentSetup,hasAgentSetup,rememberApplied,rulesWritten,syncRules,type AgentSetupApi,type RulesRow} from './agentSetup';
+import {appliedAgents,desktopAgentSetup,hasAgentSetup,nameOf,rememberApplied,rulesWritten,syncRules,type AgentSetupApi,type RulesRow} from './agentSetup';
 import {RulesTargets} from './RulesTargets';
 import {teamSetupPrompt} from './teamSetupPrompt';
 import {REQUIRED,RULES,agentRules,harnessText,readHarness,writeHarness,type HarnessChoice} from './starterHarness';
@@ -11,9 +11,10 @@ import './harness.css';
 
 export const readCliPath=()=>isTauri()?invoke<{localMaintenance:{cliPath:string|null}}>('app_capabilities').then(value=>value.localMaintenance.cliPath,()=>null):Promise.resolve(null);
 
-export function HarnessPicker({value,onChange,cliPath,copy=true,children}:{children?:ReactNode;value:HarnessChoice;onChange:(value:HarnessChoice)=>void;cliPath:string|null;copy?:boolean}){
+export function HarnessPicker({value,onChange,cliPath,copy=true,status,children}:{status?:ReactNode;children?:ReactNode;value:HarnessChoice;onChange:(value:HarnessChoice)=>void;cliPath:string|null;copy?:boolean}){
  useLanguage();const text=harnessText(value,cliPath);
  return <div className="harness">
+  {status}
   <div className="harness-source" role="radiogroup" aria-label={t('用哪套规范')}>
    {([['BUILTIN','用自带的','和你现有的规范一起用，每条都能关'],['OWN','只用我自己的','只加两条必选的，其他听你的']] as const).map(([id,label,note])=><label key={id}><input type="radio" name="harness-source" checked={value.source===id} onChange={()=>onChange({...value,source:id})}/><span><strong>{t(label)}</strong><small>{t(note)}</small></span></label>)}
   </div>
@@ -38,8 +39,10 @@ export function HarnessSettings({readPath=readCliPath,api=hasAgentSetup()?deskto
  useEffect(()=>{if(!api||path===undefined)return;const timer=setTimeout(()=>{void (async()=>{try{await syncRules(api,path,value);await look();setError('');}catch{setError(t('暂时读不到各个 Agent 的规范文件，请稍后再试。'));}})();},rows.length?800:0);return()=>clearTimeout(timer);},[api,path,value]);
  async function change(run:()=>Promise<void>){if(working.current)return;working.current=true;setBusy(true);setError('');try{await run();await look();}catch{setError(t('没有完成，请再试一次。'));}finally{working.current=false;setBusy(false);}}
  const write=(ids:string[])=>change(async()=>{const done=await api!.applyRules(ids,agentRules(value,path??null));rememberApplied([...appliedAgents(),...done.filter(rulesWritten).map(row=>row.id)]);});
- const open=rows.filter(row=>row.state!=='UNSUPPORTED'&&row.state!=='EDITED'&&!rulesWritten(row)).map(row=>row.id),written=rows.some(row=>row.state==='EDITED'||rulesWritten(row));
- return <HarnessPicker value={value} cliPath={path??null} onChange={next=>{setValue(next);writeHarness(next);}}>
+ const open=rows.filter(row=>row.state!=='UNSUPPORTED'&&row.state!=='EDITED'&&!rulesWritten(row)).map(row=>row.id),active=rows.filter(row=>['EDITED','OUTDATED'].includes(row.state)||rulesWritten(row)),written=active.length>0;
+ // The choice alone changes nothing on this computer, so the page opens with what is really in force.
+ const status=api&&rows.length>0?<p className="harness-status" role="status" data-active={written}><strong>{written?t('正在生效：{0}',active.map(row=>nameOf(row.id)).join(t('、'))):t('还没有生效')}</strong><small>{written?t('加在它们原有规范的前面，原来的内容照常有效。'):t('你的 Agent 现在只用它们自己原来的规范。点了“写进这些 Agent”，下面这套才会用上。')}</small></p>:null;
+ return <HarnessPicker value={value} cliPath={path??null} status={status} onChange={next=>{setValue(next);writeHarness(next);}}>
   {api&&rows.length>0&&<section className="harness-targets"><h3>{t('在哪些 Agent 里生效')}</h3><RulesTargets rows={rows} busy={busy} action={row=>row.state==='EDITED'?<button type="button" disabled={busy} onClick={()=>void write([row.id])}>{t('恢复成这套')}</button>:null}/>
    {(open.length>0||written)&&<div className="harness-actions">{open.length>0&&<button type="button" data-main disabled={busy} onClick={()=>void write(open)}>{t(written?'写进剩下的':'写进这些 Agent')}</button>}{written&&<button type="button" disabled={busy} onClick={()=>void change(async()=>{await api.removeRules();rememberApplied([]);})}>{t('全部撤掉')}</button>}</div>}
    <p>{t('加在你原有规范的前面，原来的内容一个字不改。改了上面的规则，这里会自动更新。')}</p></section>}

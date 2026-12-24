@@ -3008,5 +3008,10 @@
   "更改有效期会自动保存，下次连接签发新凭据时生效。": "Changes are saved automatically and apply when a new credential is issued.",
   "重新连接 Claude Code 插件": "Reconnect Claude Code plugin",
   "执行中断": "Interrupted",
-  "Mac 上要自己连一次，步骤在下面。": "On a Mac you connect this one yourself. The steps are below."
+  "Mac 上要自己连一次，步骤在下面。": "On a Mac you connect this one yourself. The steps are below.",
+  "正在生效：{0}": "Active in: {0}",
+  "还没有生效": "Not active yet",
+  "加在它们原有规范的前面，原来的内容照常有效。": "Added above their existing rules, which still apply.",
+  "你的 Agent 现在只用它们自己原来的规范。点了“写进这些 Agent”，下面这套才会用上。": "Your agents are using only their own existing rules. The set below takes effect after you choose “Write to these agents”.",
+  "、": ", "
 }

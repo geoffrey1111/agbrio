@@ -1,6 +1,8 @@
 .harness{display:grid;gap:16px;width:100%;color:var(--v7-ink)}
 /* The settings page stacks its labels; these are rows wherever they are shown. */
 html .harness :is(.harness-source,.harness-rules) label{flex-direction:row;color:var(--v7-ink)}
+.harness-status{margin:0;padding:12px 16px;border-radius:12px;background:var(--v7-bg-sunken)}.harness-status :is(strong,small){display:block}
+.harness-status[data-active=true] strong{color:var(--v7-run)}
 .harness-source{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .harness-source label{display:flex;align-items:center;min-height:68px;padding:12px 16px;border-radius:12px;background:var(--v7-surface);box-shadow:inset 0 0 0 1px var(--v7-line);cursor:pointer}
 .harness-source label:has(input:checked){background:var(--v7-selected);box-shadow:inset 0 0 0 1px var(--v7-line-strong)}
