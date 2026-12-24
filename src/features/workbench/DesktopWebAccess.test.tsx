@@ -27,7 +27,7 @@ it('keeps the old URL after a failed HTTPS verification',async()=>{
 });
 it("issues a code only on explicit action and revokes the exact displayed device",async()=>{
  const api={devices:vi.fn().mockResolvedValue([{id:"device-exact",label:"我的手机",createdAt:1,expiresAt:Date.now()/1000+3600}]),issue:vi.fn().mockResolvedValue({code:"123456",expiresAt:Date.now()/1000+300}),revoke:vi.fn().mockResolvedValue({}),url:vi.fn().mockResolvedValue("https://router.example/mobile")} satisfies WebAccessApi;
- render(<DesktopWebAccess api={api}/>);fireEvent.click(screen.getByRole("button",{name:"手机/网页登录"}));await screen.findByRole("button",{name:"生成配对码"});expect(api.issue).not.toHaveBeenCalled();
+ render(<DesktopWebAccess api={api}/>);fireEvent.click(screen.getByRole("button",{name:"手机/网页登录"}));await waitFor(()=>expect(screen.getByRole("button",{name:"生成配对码"})).toBeEnabled());expect(api.issue).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"生成配对码"}));expect(await screen.findByLabelText("一次性配对码")).toHaveTextContent("123456");
  await waitFor(()=>expect(screen.getByRole("button",{name:"退出此设备：我的手机"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"退出此设备：我的手机"}));expect(api.revoke).not.toHaveBeenCalled();fireEvent.click(screen.getByRole("button",{name:"退出此设备"}));await waitFor(()=>expect(api.revoke).toHaveBeenCalledWith("device-exact"));
 });
