@@ -4,18 +4,20 @@ use super::*;
 use super::codex_notices::{Notice,Subscription,notice,subscription};
 use std::collections::BTreeMap;
 const WINDOW:i64=5*60_000;
+/// Same rule as the reporting filter: a marker opening any paragraph counts, so
+/// a progress line written first cannot delay a blocked line.
+fn urgent(text:&str)->bool{management_reporting::paragraph_starts(text).any(|p|["【待审】","【卡住】","【找总管理】"].iter().any(|mark|p.starts_with(mark)))}
 pub(super) fn record_final(c:&Connection,thread:&str,generation:i64,turn:&str,text:&str)->Result<(),String>{
- let first=text.lines().map(str::trim).find(|s|!s.is_empty()).unwrap_or("");
- let urgent=first.starts_with("【待审】")||first.starts_with("【卡住】")||first.starts_with("【找总管理】");
+ let urgent=urgent(text);
  c.execute("INSERT INTO management_notice_final_flags VALUES(?1,?2,?3,?4) ON CONFLICT(thread_id,generation,turn_id) DO UPDATE SET urgent=MAX(urgent,excluded.urgent)",params![thread,generation,turn,urgent]).map_err(db_error)?;Ok(())
 }
 fn ordinary(c:&Connection,s:&Subscription,n:&Notice)->Result<bool,String>{
  if s.management_zone_id.is_none()||n.kind!="TURN_RESULT"||!matches!(n.source_state.to_ascii_uppercase().as_str(),"COMPLETED"|"RESULT_READY"|"COMPLETE")||n.request_id.is_some(){return Ok(false)}
- let urgent=if let Some(id)=n.turn_id.strip_prefix("managed:acp-agent:"){
+ let is_urgent=if let Some(id)=n.turn_id.strip_prefix("managed:acp-agent:"){
   let text:Option<String>=c.query_row("SELECT m.text FROM managed_public_messages m JOIN watch_replies r ON r.id=?2 AND r.thread_id=m.thread_id AND r.generation=?3 AND r.status='SENT' WHERE m.thread_id=?1 AND m.id='acp-agent:'||r.id AND m.role='assistant'",params![s.binding.thread_id,id,s.binding.generation],|r|r.get(0)).optional().map_err(db_error)?;
-  match text{Some(text)=>{let first=text.lines().map(str::trim).find(|v|!v.is_empty()).unwrap_or("");first.starts_with("【待审】")||first.starts_with("【卡住】")||first.starts_with("【找总管理】")},None=>true}
+  text.is_none_or(|text|urgent(&text))
  }else{c.query_row("SELECT urgent FROM management_notice_final_flags WHERE thread_id=?1 AND generation=?2 AND turn_id=?3",params![s.binding.thread_id,s.binding.generation,n.turn_id],|r|r.get::<_,bool>(0)).optional().map_err(db_error)?.unwrap_or(true)};
- Ok(!urgent)
+ Ok(!is_urgent)
 }
 fn receiver(c:&Connection,s:&Subscription)->Option<management_zones::Conversation>{
  let id=if s.receiver_provider=="CLAUDE_CODE"{format!("claude_code:{}",s.binding.receiver_sid)}else{s.binding.receiver_sid.clone()};management_zones::conversation(c,&id).ok()
@@ -208,10 +210,11 @@ impl RouterStore{
   s.publish_management_event(&source,1,"q","QUESTION","ACTION_REQUIRED",Some("permission-request"),now()).unwrap();s.publish_management_event(&source,1,"f","TURN_RESULT","failed",None,now()).unwrap();
   assert_eq!(s.management_codex_deliveries().unwrap().len(),4);assert!(roots(&s).is_empty());
  }
- #[test]fn superseded_only_does_not_wake_and_changed_source_route_fences_digest(){
-  let(_d,s,_,manager,source)=fixture();let zone=create(&s,"stale",&manager);add(&s,&zone,&source,1).unwrap();publish(&s,&source,"old","【交付】old",now()-WINDOW-1);
-  s.with_connection(|c|{c.execute("UPDATE codex_watches SET snapshot_json=json_set(snapshot_json,'$.turnId','newer'),checked_at=?2 WHERE thread_id=?1",params![source,now()]).map_err(db_error)?;Ok(())}).unwrap();prep(&s,&manager);assert!(roots(&s).is_empty());
-  publish(&s,&source,"newer","【交付】new",now());prep(&s,&manager);let batch=roots(&s);assert_eq!(batch.len(),1);assert!(batch[0].1.contains("older noticeIds:"));
+ #[test]fn superseded_only_is_announced_once_after_the_wait_and_changed_source_route_fences_digest(){
+  let(_d,s,_,manager,source)=fixture();let zone=create(&s,"stale",&manager);add(&s,&zone,&source,1).unwrap();publish(&s,&source,"old","【交付】old",now());prep(&s,&manager);assert!(roots(&s).is_empty());
+  s.with_connection(|c|{c.execute("UPDATE codex_watches SET snapshot_json=json_set(snapshot_json,'$.turnId','newer'),checked_at=?2 WHERE thread_id=?1",params![source,now()]).map_err(db_error)?;c.execute("UPDATE claude_codex_notices SET created_at=created_at-?1",[WINDOW+1]).map_err(db_error)?;Ok(())}).unwrap();prep(&s,&manager);
+  let first=roots(&s);assert_eq!(first.len(),1);assert!(first[0].1.contains("superseded noticeIds:"));assert!(!first[0].1.contains("turnId: old"));prep(&s,&manager);assert_eq!(roots(&s).len(),1);
+  publish(&s,&source,"newer","【交付】new",now()-WINDOW-1);prep(&s,&manager);let batch:Vec<_>=roots(&s).into_iter().filter(|(_,text)|text.contains("turnId: newer")).collect();assert_eq!(batch.len(),1);
   s.with_connection(|c|{c.execute("UPDATE codex_watches SET generation=2 WHERE thread_id=?1",[&source]).map_err(db_error)?;assert!(validate(c,&batch[0].0).is_err());Ok(())}).unwrap();
  }
 }

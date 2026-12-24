@@ -632,7 +632,9 @@ impl RouterStore {
         assert!(s.report_needs_final_marker(&source,1,"routine").unwrap());
         s.record_report_final(&source,1,"routine","普通状态检查完成，无新增交付").unwrap();s.publish_management_event(&source,1,"routine","TURN_RESULT","completed",None,now()).unwrap();assert!(s.management_codex_deliveries().unwrap().is_empty());
         s.publish_management_event(&source,1,"question","QUESTION","ACTION_REQUIRED",Some("question-1"),now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),1);
-        s.record_report_final(&source,1,"delivery","【交付】fixture review artifact").unwrap();s.publish_management_event(&source,1,"delivery","TURN_RESULT","completed",None,now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),2);
+        s.record_report_final(&source,1,"delivery","【交付】fixture review artifact").unwrap();s.publish_management_event(&source,1,"delivery","TURN_RESULT","completed",None,now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),1);
+        // An ordinary delivery waits for the five-minute batch.
+        s.with_connection(|c|{c.execute("UPDATE claude_codex_notices SET created_at=created_at-300001 WHERE turn_id='delivery'",[]).map_err(db_error)?;Ok(())}).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),2);
         s.publish_management_event(&source,1,"failed","TURN_RESULT","UNKNOWN",None,now()).unwrap();assert_eq!(s.management_codex_deliveries().unwrap().len(),3);
         let view=s.management_zones().unwrap();assert_eq!(view["zones"][0]["members"][0]["subscriptions"][0]["reportingMode"],"IMPORTANT");
         assert!(change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"MEMBER_REPORTING","zoneId":zone,"revision":3,"threadId":source,"generation":2,"reportMode":"OFF"})).is_err());
@@ -651,6 +653,8 @@ impl RouterStore {
         for(id,label)in [(&manager,"Codex manager"),(&source,"Executor")]{s.enable_codex_watch(id,label,&root,&codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:"must not enter topology".into()}).unwrap();}
         (d,s,format!("claude_code:{sid}"),manager,source)
     }
+    /// SESSION_START proves identity only; the transcript watcher then reports the idle turn.
+    pub(in crate::store) fn observed_idle(s:&RouterStore,sid:&str){s.with_connection(|c|{assert_eq!(c.execute("UPDATE claude_sessions SET state='COMPLETE',checked_at=?2 WHERE session_id=?1",params![sid,now()]).map_err(db_error)?,1);Ok(())}).unwrap();}
     pub(in crate::store) fn create(s:&RouterStore,label:&str,manager:&str)->String{change(s,json!({"requestId":Uuid::new_v4().to_string(),"action":"CREATE","name":label,"managerId":manager})).unwrap()["zoneId"].as_str().unwrap().into()}
     #[test] fn offline_claude_notices_are_visible_without_mutation_or_resend(){
         let(_d,s,claude,_,source)=fixture();let zone=create(&s,"Offline manager",&claude);add(&s,&zone,&source,1).unwrap();
@@ -667,7 +671,7 @@ impl RouterStore {
     }
     #[test] fn recovered_receiver_offers_original_backlog_question_first_and_never_replays_unknown(){
         let(d,s,_,_,source)=fixture();let pair=s.create_claude_connection().unwrap();let sid=Uuid::new_v4().to_string();let instance=Uuid::new_v4().to_string();let root=d.path().to_string_lossy().to_string();
-        s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+        s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();observed_idle(&s,&sid);
         let zone=create(&s,"Recovered receiver",&format!("claude_code:{sid}"));add(&s,&zone,&source,1).unwrap();
         for (turn,at) in [("oldest",now()-4*3600000),("later",now()-3*3600000),("ambiguous",now()-2*3600000)] {s.publish_management_event(&source,1,turn,"TURN_RESULT","completed",None,at).unwrap();}
         s.publish_management_event(&source,1,"question-turn","QUESTION","ACTION_REQUIRED",Some("pending-question"),now()).unwrap();
@@ -688,7 +692,7 @@ impl RouterStore {
         let sid=Uuid::new_v4().to_string();
         let pair=s.create_claude_connection().unwrap();
         let mut publisher=crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:Uuid::new_v4().to_string(),sequence:1,cwd:cwd.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None};
-        s.ingest_claude_event(&pair.token,&publisher).unwrap();
+        s.ingest_claude_event(&pair.token,&publisher).unwrap();observed_idle(&s,&sid);
         let parent=create(&s,"Parent",&format!("claude_code:{sid}"));
         let child=create(&s,"Child",&source);
         change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"REPORTING","zoneId":child,"revision":1,"reportMode":"IMPORTANT","reportTargetZoneId":parent})).unwrap();
@@ -728,7 +732,7 @@ impl RouterStore {
         assert_eq!(delivery()["blocker"],"CLAUDE_PUBLISHER_RELOAD_REQUIRED");
         assert!(s.codex_notice_sync(&renewed.token,&p).is_err());
         publisher.event_id=Uuid::new_v4().to_string();publisher.instance_id=Uuid::new_v4().to_string();
-        s.ingest_claude_event(&renewed.token,&publisher).unwrap();
+        s.ingest_claude_event(&renewed.token,&publisher).unwrap();observed_idle(&s,&sid);
         p.instance_id=publisher.instance_id;
         let second=s.codex_notice_sync(&renewed.token,&p).unwrap()["notice"].clone();
         assert_eq!(second["turnId"],"second");
@@ -993,7 +997,7 @@ impl RouterStore {
         let(d,s,original,_,source)=fixture();let zone=create(&s,"Handover",&original);add(&s,&zone,&source,1).unwrap();
         s.publish_management_event(&source,1,"","QUESTION","ACTION_REQUIRED",Some("exact-request"),now()).unwrap();
         let pair=s.create_claude_connection().unwrap();let sid=Uuid::new_v4().to_string();let instance=Uuid::new_v4().to_string();let root=d.path().to_string_lossy().to_string();
-        s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+        s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:Uuid::new_v4().to_string(),session_id:sid.clone(),instance_id:instance.clone(),sequence:1,cwd:root.clone(),version:"2.1.317".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();observed_idle(&s,&sid);
         change(&s,json!({"requestId":Uuid::new_v4().to_string(),"action":"APPOINT","zoneId":zone,"revision":2,"managerId":format!("claude_code:{sid}")})).unwrap();
         let mut command:codex_notices::Command=serde_json::from_value(json!({"sessionId":sid,"instanceId":instance,"cwd":root,"action":"OFFER"})).unwrap();
         let offered=s.codex_notice_sync(&pair.token,&command).unwrap();assert_eq!(offered["notice"]["requestId"],"exact-request");assert_eq!(offered["notice"]["turnId"],"");

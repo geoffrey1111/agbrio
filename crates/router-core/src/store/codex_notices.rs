@@ -563,7 +563,7 @@ mod backfill_query_regression {
   let cwd=d.path().to_string_lossy().to_string();
   let pair=s.create_claude_connection().unwrap();
   let top_sid=id();let top_inst=id();
-  s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:id(),session_id:top_sid.clone(),instance_id:top_inst.clone(),sequence:1,cwd:cwd.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+  s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:id(),session_id:top_sid.clone(),instance_id:top_inst.clone(),sequence:1,cwd:cwd.clone(),version:"2.1.309".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();super::super::management_zones::tests::observed_idle(&s,&top_sid);
   let snap=codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
   let mgr_tid="antigravity:zone-mgr";
   let exec_tid="antigravity:zone-exec";
@@ -593,7 +593,7 @@ mod backfill_query_regression {
   let cwd=d.path().to_string_lossy().to_string();
   let pair=s.create_claude_connection().unwrap();
   let sid=id();let inst=id();
-  s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:id(),session_id:sid.clone(),instance_id:inst.clone(),sequence:1,cwd:cwd.clone(),version:"2.1.352".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();
+  s.ingest_claude_event(&pair.token,&crate::claude_code::Event{event_id:id(),session_id:sid.clone(),instance_id:inst.clone(),sequence:1,cwd:cwd.clone(),version:"2.1.352".into(),kind:"SESSION_START".into(),turn_id:None,text:None,completed_at:None}).unwrap();super::super::management_zones::tests::observed_idle(&s,&sid);
   let snap=codex_watch::WatchSnapshot{state:"IDLE".into(),turn_id:None,item_id:None,text:String::new()};
   let exec="01a28541-d8b7-7e63-a335-bf8a9fec8573";
   s.enable_codex_watch(exec,"PM",&cwd,&snap).unwrap();
