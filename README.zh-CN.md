@@ -8,13 +8,13 @@
 
 Claude Code、Codex、Antigravity、Pi 照常用。你只跟其中一个说话，它通过 Starling 给其他 Agent 派活、验收，只把需要你定的事带回来。
 
-**[下载 Windows 版](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[在浏览器里试试](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac 测试版](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
+**[下载 Windows 版](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[在浏览器里试试](https://starling.geoffreygroup.cc)** &nbsp;·&nbsp; [Mac 测试版](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 [English](README.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
 </div>
 
-<a href="https://starling-agents.pages.dev"><img src="docs/assets/starling/zh/hero.png" width="100%" alt="管理区" /></a>
+<a href="https://starling.geoffreygroup.cc"><img src="docs/assets/starling/zh/hero.png" width="100%" alt="管理区" /></a>
 
 <div align="center"><sub>真实界面，演示数据。</sub></div>
 
