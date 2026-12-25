@@ -8,13 +8,13 @@
 
 Claude Code, Codex, Antigravity, Pi는 지금처럼 쓰세요. 말을 거는 상대는 하나면 됩니다. 그 에이전트가 Starling을 통해 다른 에이전트에게 일을 맡기고, 결과를 확인하고, 당신이 정해야 할 것만 가져옵니다.
 
-**[Windows용 다운로드](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[브라우저에서 써 보기](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac 베타](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
+**[Windows용 다운로드](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[브라우저에서 써 보기](https://starling.geoffreygroup.cc)** &nbsp;·&nbsp; [Mac 베타](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · **한국어**
 
 </div>
 
-<a href="https://starling-agents.pages.dev"><img src="docs/assets/starling/en/hero.png" width="100%" alt="관리자가 있는 구역" /></a>
+<a href="https://starling.geoffreygroup.cc"><img src="docs/assets/starling/en/hero.png" width="100%" alt="관리자가 있는 구역" /></a>
 
 <div align="center"><sub>실제 화면, 데모 데이터.</sub></div>
 
