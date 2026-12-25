@@ -8,13 +8,13 @@
 
 Keep using Claude Code, Codex, Antigravity and Pi as they are. You talk to one of them; it hands work to the others through Starling, checks the results, and brings you only what needs you.
 
-**[Download for Windows](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[Try it in the browser](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac beta](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
+**[Download for Windows](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[Try it in the browser](https://starling.geoffreygroup.cc)** &nbsp;·&nbsp; [Mac beta](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 **English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
 </div>
 
-<a href="https://starling-agents.pages.dev"><img src="docs/assets/starling/en/hero.png" width="100%" alt="Areas with a manager" /></a>
+<a href="https://starling.geoffreygroup.cc"><img src="docs/assets/starling/en/hero.png" width="100%" alt="Areas with a manager" /></a>
 
 <div align="center"><sub>Real interface, demo data.</sub></div>
 
