@@ -57,17 +57,19 @@ const preview=document.documentElement.hasAttribute('data-offline-preview')||new
 document.documentElement.toggleAttribute('data-offline-preview',preview);
 document.documentElement.toggleAttribute('data-tour',tour);
 if(preview)markSessionLive(true);
-const overviewApi:OverviewApi={shared:async()=>({state:'CONNECTED',ready:true,desktopConnected:true}) as Awaited<ReturnType<OverviewApi['shared']>>,pi:async()=>({installed:true,scopes:[{enabled:true}]}),devices:async()=>[{}],update:async()=>({state:'UP_TO_DATE',currentVersion:'0.1.35-rc.291'}) as Awaited<ReturnType<OverviewApi['update']>>};
+const overviewApi:OverviewApi={shared:async()=>({state:'CONNECTED',ready:true,desktopConnected:true}) as Awaited<ReturnType<OverviewApi['shared']>>,pi:async()=>({installed:true,scopes:[{enabled:true}]}),devices:async()=>[{}],update:async()=>({state:'UP_TO_DATE',currentVersion:'0.1.35-rc.292'}) as Awaited<ReturnType<OverviewApi['update']>>};
 const args=new URLSearchParams(location.search);
 const phone=args.has('phone');
 const pause=async()=>{await new Promise(resolve=>setTimeout(resolve,300));};
 const failure=(key:string)=>{if(args.get('fail')===key)throw Error('DEMO_'+key.toUpperCase());};
-const grantView:Awaited<ReturnType<AssistantSettingsApi['view']>>={bridges:[],grants:[],mcpUrl:'https://example.invalid/mcp'};
-const assistants:AssistantSettingsApi={view:async()=>{await pause();failure('assistant');return structuredClone(grantView);},create:async input=>{await pause();grantView.grants.push({...input,id:crypto.randomUUID(),scope:'INSTANCE',workstreamId:'',sourceRole:'',rules:[],revokedAt:null});},revoke:async id=>{await pause();grantView.grants=grantView.grants.filter(g=>g.id!==id);},openHelp:async()=>{}};
+/** ?grant=3 shows a connection that ends in three days; ?grant=-1 one that ended yesterday. */
+const grantDays=Number(args.get('grant'));
+const grantView:Awaited<ReturnType<AssistantSettingsApi['view']>>={bridges:[],grants:grantDays?[{id:'demo-grant',label:'claude',scope:'INSTANCE',approvalMode:'CONVERSATION_REVIEW',workstreamId:'',sourceRole:'BOTH',rules:[],createdAt:Date.now()-20*86400000,expiresAt:Date.now()+grantDays*86400000,revokedAt:null}]:[],mcpUrl:'https://example.invalid/mcp'};
+const assistants:AssistantSettingsApi={view:async()=>{await pause();failure('assistant');return structuredClone(grantView);},create:async input=>{await pause();grantView.grants.push({...input,id:crypto.randomUUID(),scope:'INSTANCE',workstreamId:'',sourceRole:'',rules:[],revokedAt:null});},revoke:async id=>{await pause();grantView.grants=grantView.grants.filter(g=>g.id!==id);},renew:async id=>{await pause();const row=grantView.grants.find(g=>g.id===id);if(row)row.expiresAt=Date.now()+30*86400000;},openHelp:async()=>{}};
 const pi:Awaited<ReturnType<typeof piSettingsApi.read>>={installed:true,version:'0.62.1',administratorBackend:{ready:false},scopes:[],assistantGrants:[{id:'fixture-grant',label:'演示助手'}]};
 const readPi=async()=>{await pause();failure('pi');return structuredClone(pi);};
 const piApi:typeof piSettingsApi={read:readPi,prepareAdministrator:async()=>{pi.administratorBackend={ready:true};return readPi();},authorize:async(root,writable)=>{pi.scopes.push({id:crypto.randomUUID(),root,writable,enabled:true,generation:1});return readPi();},authorizeWorkspace:async input=>{pi.scopes.push({id:crypto.randomUUID(),root:input.roots[0]??'D:/项目',writable:input.writable,enabled:true,generation:1,policy:input});return readPi();},revoke:async id=>{pi.scopes=pi.scopes.filter(s=>s.id!==id);return readPi();}};
-let update:UpdateView={state:'IDLE',currentVersion:'0.1.35-rc.291',version:null,notes:null,releaseUrl:null,downloaded:0,total:null,error:null};
+let update:UpdateView={state:'IDLE',currentVersion:'0.1.35-rc.292',version:null,notes:null,releaseUrl:null,downloaded:0,total:null,error:null};
 const updater:UpdateApi={setAutoInstall:async enabled=>{await pause();return update={...update,autoInstall:enabled};},status:async()=>update,check:async()=>{await pause();failure('update');return update={...update,state:'AVAILABLE',version:'0.1.36-demo',notes:'演示更新：检查、下载和安装都在这个页面模拟。'};},download:async()=>{await pause();return update={...update,state:'READY'};},install:async(_,confirmed)=>{await pause();if(!confirmed)throw Error('UPDATE_TASK_RUNNING');update={...update,state:'UP_TO_DATE',currentVersion:'0.1.36-demo'};},openRelease:async()=>{}};
 let conn={method:'CUSTOM_HTTPS',origin:'https://example.invalid',port:47114,configured:true};
 let devices=[{id:'demo-device',label:'演示手机',createdAt:now/1000,expiresAt:now/1000+86400}];
@@ -115,6 +117,7 @@ function Fixture(){
   claudeManagerWakePanel={preview?<ClaudeManagerWakeSettings api={wakeApi}/>:undefined}
   codexRecoveryPanel={preview&&!phone?<CodexRecovery api={recoveryApi}/>:undefined}
   antigravitySettingsPanel={preview&&!phone?<AntigravitySettings api={agyApi}/>:undefined}
+  grantApi={preview?assistants:undefined}
   assistantPanel={preview?<AssistantSettings api={assistants} scope="others"/>:<p>演示助手连接</p>}
   bridgePanel={<Dialog.Root><Dialog.Trigger asChild><button type="button">打开转发审阅</button></Dialog.Trigger><Dialog.Portal><Dialog.Overlay className="r2-relay-overlay"/><Dialog.Content className="r2-relay" aria-describedby={undefined} onEscapeKeyDown={event=>{if(event.target instanceof Element&&event.target.closest('.r2-draft-menu'))event.preventDefault();}}><Dialog.Close id="fixture-relay-close" hidden/><RelayReviewSurface review={review} busy={false} oldReview={false} sourceLabel="界面与交互设计管理（桌面工作区）" targetLabel="手机与桌面交付执行团队 / 2026 年 11 月完整交互验收 / 只读演示会话" media={forbidden} error={null} connectionAction={sent?<p role="status">演示确认，未发送真实内容</p>:null} change={setReview} attachmentChange={()=>{}} submit={()=>setSent(true)} close={()=>document.getElementById('fixture-relay-close')?.click()} discard={()=>setReview(initial)} checkStatus={()=>{}}/></Dialog.Content></Dialog.Portal></Dialog.Root>}/>
  </>;

@@ -306,6 +306,36 @@ fn standard_oauth_registration_pkce_callback_and_exchange_persist_one_pair() {
 }
 
 #[test]
+fn sign_in_may_use_the_hosts_own_local_page_but_no_other_plain_http() {
+    let ask = |page: &dyn Fn(&str) -> String, replies: usize| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let metadata = json!({"issuer":origin,"authorization_endpoint":page(&origin),"registration_endpoint":format!("{origin}/oauth/register"),"token_endpoint":format!("{origin}/oauth/token")});
+        let mut all = vec![
+            (200, metadata),
+            (201, json!({"client_id":"new-fixture-client"})),
+        ];
+        all.truncate(replies);
+        let (base, _, server) = fixture_at(listener, all);
+        let result = oauth::begin(seeded(base.clone()));
+        server.join().unwrap();
+        (base, result)
+    };
+    let (base, own) = ask(&|origin| format!("{origin}/oauth/authorize"), 2);
+    assert!(own.unwrap()["authorizationUrl"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("{base}/oauth/authorize?")));
+    for other in [
+        "http://127.0.0.1:1/oauth/authorize",
+        "http://consent.fixture.invalid/oauth/authorize",
+    ] {
+        let (_, refused) = ask(&|_| other.to_owned(), 1);
+        assert_eq!(refused.unwrap_err(), "CONSENT_ENDPOINT_INVALID", "{other}");
+    }
+}
+
+#[test]
 fn negotiated_modern_protocol_can_forward_events_without_replay() {
     let (base, count, server) = fixture(vec![(
         200,

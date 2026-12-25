@@ -21,7 +21,7 @@ it('one press installs, allows and signs in, then says what an open chat still n
 });
 it('says when Claude is already connected, with nothing left to press',async()=>{
  render(<ClaudeAgentPage api={make({snapshot:vi.fn(async()=>({claudeLoaded:true,hasGrant:true,mcpUrl:null}))})}/>);
- expect(await screen.findByRole('heading',{name:'已连好'})).toBeVisible();expect(screen.queryByRole('button')).toBeNull();
+ expect(await screen.findByRole('heading',{name:'已连好'})).toBeVisible();expect(screen.getAllByRole('button')).toHaveLength(1);expect(screen.getByRole('button',{name:'重新连接'})).toBeEnabled();
 });
 it('offers another try and the manual way when it fails',async()=>{
  const api=make({installClaude:vi.fn(async()=>{throw Error('X');})});

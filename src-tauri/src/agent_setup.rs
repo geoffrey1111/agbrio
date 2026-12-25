@@ -10,7 +10,7 @@ struct Agent { id: &'static str, command: &'static str, source: Source, page: &'
 const AGENTS: &[Agent] = &[
     Agent { id: "CLAUDE_CODE", command: "claude", source: Source::Winget("Anthropic.Claude"), page: "https://claude.com/download" },
     Agent { id: "CODEX", command: "codex", source: Source::Npm("@openai/codex"), page: "https://github.com/openai/codex" },
-    Agent { id: "ANTIGRAVITY", command: "agy", source: Source::Page, page: "https://antigravity.google/download" },
+    Agent { id: "ANTIGRAVITY", command: "agy", source: Source::Winget("Google.AntigravityCLI"), page: "https://antigravity.google/download" },
     Agent { id: "OPENCODE", command: "opencode", source: Source::Npm("opencode-ai"), page: "https://github.com/anomalyco/opencode" },
     Agent { id: "GEMINI", command: "gemini", source: Source::Npm("@google/gemini-cli"), page: "https://github.com/google-gemini/gemini-cli" },
     Agent { id: "COPILOT", command: "copilot", source: Source::Npm("@github/copilot"), page: "https://github.com/github/copilot-cli" },
@@ -105,6 +105,26 @@ fn locate(agent: &Agent, folders: &[PathBuf]) -> Option<PathBuf> {
         _ => find(folders, agent.command),
     }
 }
+/// "Antigravity 2.43.1" or "Antigravity IDE", not the command line that Starling itself starts.
+fn is_antigravity_window(name: &str) -> bool {
+    let name = name.trim();
+    (name == "Antigravity" || name.starts_with("Antigravity ")) && !name.starts_with("Antigravity CLI") && !name.starts_with("Antigravity Tools")
+}
+/// The maker's window app is on this computer. It has no command line, so it cannot be handed work by itself.
+fn window_app(agent: &Agent) -> bool {
+    if agent.id != "ANTIGRAVITY" { return false; }
+    #[cfg(windows)]
+    {
+        use winreg::{enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}, RegKey};
+        if [("LOCALAPPDATA", "Programs"), ("ProgramFiles", "")].iter().any(|(root, folder)| std::env::var_os(root).is_some_and(|root| PathBuf::from(root).join(folder).join("Antigravity/Antigravity.exe").is_file())) { return true; }
+        // Installed to a folder of the owner's choice.
+        [(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")].iter().any(|(root, key)| {
+            RegKey::predef(*root).open_subkey(key).is_ok_and(|list| list.enum_keys().flatten().any(|name| list.open_subkey(name).and_then(|app| app.get_value::<String, _>("DisplayName")).is_ok_and(|name| is_antigravity_window(&name))))
+        })
+    }
+    #[cfg(not(windows))]
+    { Path::new("/Applications/Antigravity.app").is_dir() }
+}
 /// npm keeps the installed package beside its command.
 fn npm_version(command: &Path, package: &str) -> Option<String> {
     let path = command.parent()?.join("node_modules").join(package).join("package.json");
@@ -122,7 +142,8 @@ fn version(agent: &Agent, path: &Path) -> Option<String> {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Found { id: &'static str, installed: bool, version: Option<String>, signed_in: Option<bool>, installing: bool, source: &'static str, package: Option<&'static str>, page: &'static str, /// How the owner starts an app they added.
+pub(crate) struct Found { id: &'static str, installed: bool, version: Option<String>, signed_in: Option<bool>, installing: bool, /// Only its window app is here; the command line Starling needs is not.
+    window_only: bool, source: &'static str, package: Option<&'static str>, page: &'static str, /// How the owner starts an app they added.
     #[serde(skip_serializing_if = "Option::is_none")] command: Option<String> }
 static INSTALLING: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
 fn installing(id: &str) -> bool { INSTALLING.lock().is_ok_and(|running| running.as_ref().is_some_and(|ids| ids.contains(id))) }
@@ -143,7 +164,7 @@ fn look(agent: &'static Agent, folders: &[PathBuf]) -> Found {
     Found {
         id: agent.id, installed: path.is_some(), version: path.as_deref().and_then(|path| version(agent, path)),
         signed_in: path.as_deref().filter(|_| agent.id == "CODEX").and_then(codex_signed_in),
-        installing: installing(agent.id), source, package, page: agent.page, command: None,
+        installing: installing(agent.id), window_only: path.is_none() && window_app(agent), source, package, page: agent.page, command: None,
     }
 }
 fn scan() -> Vec<Found> {
@@ -154,7 +175,7 @@ fn scan() -> Vec<Found> {
         let mut rows: Vec<Found> = AGENTS.iter().chain(std::iter::once(&NODE)).filter(|agent| agent.id != "CODEX").map(|agent| look(agent, &folders)).collect();
         if let Ok(row) = codex.join() { rows.insert(1, row); }
         rows.extend(crate::added_agents::in_use().into_iter().map(|(agent, command)| Found {
-            id: agent.id, installed: find(&folders, agent.program).is_some(), version: None, signed_in: None, installing: false, source: "ADDED", package: None, page: "", command: Some(command),
+            id: agent.id, installed: find(&folders, agent.program).is_some(), version: None, signed_in: None, installing: false, window_only: false, source: "ADDED", package: None, page: "", command: Some(command),
         }));
         rows
     })
@@ -368,6 +389,13 @@ mod tests {
         assert_eq!(ids.len(), AGENTS.len());
         assert_eq!(AGENTS[1].id, "CODEX");
         assert!(AGENTS.iter().all(|agent| agent.page.starts_with("https://")));
+    }
+    #[test]
+    fn the_antigravity_window_app_is_told_apart_from_its_command_line() {
+        for name in ["Antigravity", "Antigravity 2.43.1", "Antigravity IDE", "Antigravity (User)"] { assert!(is_antigravity_window(name), "{name}"); }
+        for name in ["Antigravity CLI", "Antigravity CLI 1.6.4", "Antigravity Tools Lite", "AntigravityX", "My Antigravity", ""] { assert!(!is_antigravity_window(name), "{name}"); }
+        assert!(matches!(agent("ANTIGRAVITY").unwrap().source, Source::Winget("Google.AntigravityCLI")));
+        assert!(!window_app(agent("CODEX").unwrap()));
     }
     #[test]
     fn an_npm_failure_passes_on_its_reason_word_only() {

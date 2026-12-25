@@ -156,7 +156,7 @@ impl OwnerSignIn{
     let mut auth=self.0.lock().map_err(|_|"ASSISTANT_AUTH_UNAVAILABLE")?;if auth.fault{return Err("ASSISTANT_AUTH_STORE_INVALID".into());}auth.prune();
     let mut waiting=auth.intents.iter().filter(|(_,i)|i.local&&i.client.local&&i.expires>=since+INTENT_SECONDS&&crate::owner_authorization::local_callback(&i.redirect)).map(|(id,i)|(id.clone(),i.clone()));
     let Some((id,intent))=waiting.next()else{return Ok(None)};if waiting.next().is_some(){return Err("CLAUDE_AUTH_REQUEST_AMBIGUOUS".into());}drop(waiting);
-    let grant=core.store.assistant_grants()?.into_iter().filter(|g|g.scope=="INSTANCE"&&g.approval_mode=="CONVERSATION_REVIEW"&&core.store.assistant_grant(&g.id).is_ok()).max_by_key(|g|g.created_at).ok_or("CLAUDE_AUTH_GRANT_MISSING")?;
+    let grant=core.store.assistant_grants()?.into_iter().filter(|g|g.scope=="INSTANCE"&&g.approval_mode=="CONVERSATION_REVIEW"&&core.store.assistant_grant(&g.id).is_ok()).max_by_key(|g|g.expires_at).ok_or("CLAUDE_AUTH_GRANT_MISSING")?;
     allow(&mut auth,&id,intent,&grant).map(Some).map_err(|error|error.1)
  }
 }
@@ -254,6 +254,7 @@ async fn mcp_response(state:&MobileHttpState,headers:HeaderMap,mut input:serde_j
 }
 pub(super) async fn grants(State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<Vec<router_core::store::assistant::AssistantGrant>>{authenticated(&headers,&state,false).await?;state.core.store.assistant_grants().map(Json).map_err(core_error)}
 pub(super) async fn revoke(Path(gid):Path<String>,State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<serde_json::Value>{authenticated(&headers,&state,true).await?;state.core.store.revoke_assistant_grant(&gid).map_err(core_error)?;Ok(Json(serde_json::json!({"revoked":true})))}
+pub(super) async fn renew(Path(gid):Path<String>,State(state):State<MobileHttpState>,headers:HeaderMap)->ApiResult<router_core::store::assistant::AssistantGrant>{authenticated(&headers,&state,true).await?;crate::renew_grant(&state.core,&gid).map(Json).map_err(core_error)}
 
 #[cfg(test)]
 #[path="assistant_http_tests.rs"]

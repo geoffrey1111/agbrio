@@ -17,6 +17,8 @@
 .setup-map :is(line,ellipse){fill:none;stroke:var(--v7-line-strong);stroke-width:1.25;vector-effect:non-scaling-stroke}
 .setup-map ellipse,.setup-map line[data-empty]{stroke-dasharray:2 6;stroke-linecap:round}
 .setup-node{position:absolute;display:grid;justify-items:center;gap:4px;width:112px;transform:translate(-50%,-28px);text-align:center;font-size:13px;line-height:1.35;color:var(--v7-ink-2)}
+/* A member at the edge of the ring ends where the map ends. */
+.setup-node:not([data-lead]){width:min(112px,24%)}
 .setup-node .v6-avatar{position:relative;display:block;width:52px;height:52px;border-radius:50%;box-shadow:0 0 0 6px var(--v7-bg)}
 .setup-node .v6-avatar img{width:100%;height:100%;border-radius:50%;background:var(--v7-bg-sunken)}
 .setup-node .v6-badge{position:absolute;right:-2px;bottom:-2px;display:grid;place-items:center;width:18px;height:18px;border-radius:6px;font-size:10px;font-style:normal}

@@ -17,12 +17,12 @@ export function ClaudeAgentPage({api=desktopFirstRunApi,switches,children}:{api?
  const accept=useCallback((next:SetupSnapshot)=>setData(old=>({...old,...next})),[]);
  useEffect(()=>{alive.current=true;void read().catch(()=>{if(alive.current)setUnread(true);});return()=>{alive.current=false;};},[read]);
  const link=useConnectAgents({api,agents:CLAUDE,active:true,read,accept}),row=link.links.CLAUDE_CODE,running=row?.state==='RUNNING'||row?.state==='OWNER';
- const connect=async()=>{setError('');if(await link.run())await read().catch(()=>undefined);agentsChanged();};
+ const connect=async(again=false)=>{setError('');if(await link.run(again))await read().catch(()=>undefined);agentsChanged();};
  const button=<button type="button" className="r2-action" disabled={running} onClick={()=>void connect()}><Link2 size={16} aria-hidden/>{t(row?.state==='FAILED'?'再连一次':'一键连接')}</button>;
  const ready=Boolean(data?.claudeLoaded&&data.hasGrant);
  const state=running?<AgentState tone={row!.state==='OWNER'?'todo':'busy'} title={t(row!.state==='OWNER'?'等你点一下':'正在连接…')} note={row!.note}/>
   :row?.state==='FAILED'?<AgentState tone="bad" title={t('没有连上')} note={row.note}>{button}</AgentState>
-  :ready?<AgentState tone="ok" title={t('已连好')} note={t('可以给它派活，也能收到它的结果。')}/>
+  :ready?<AgentState tone="ok" title={t('已连好')} note={t('可以给它派活，也能收到它的结果。如果 Claude 提示要登录 Starling，点重新连接。')}><button type="button" onClick={()=>void connect(true)}><Link2 size={16} aria-hidden/>{t('重新连接')}</button></AgentState>
   :row?.state==='DONE'?<AgentState tone="todo" title={t('装好了，还差一步')} note={t('新开的 Claude 对话会自己连上。已经开着的，等它空闲时把这条命令发给它。')}><CopyAction showLabel text="/reload-plugins" label={t('复制重载命令')}/></AgentState>
   :unread?<AgentState tone="todo" title={t('暂时读不到连接状态')} note={t('可以直接点一键连接，会先检查再动手。')}>{button}</AgentState>
   :data?<AgentState tone="todo" title={t('还没有连着的 Claude 对话')} note={t('点一次，装插件、授权、登录都会自动做完。')}>{button}</AgentState>

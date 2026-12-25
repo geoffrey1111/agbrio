@@ -103,7 +103,10 @@ pub fn begin(broker: Arc<Broker>) -> Result<Value, String> {
                 .ok_or("OAUTH_METADATA_INVALID")?,
         )
         .map_err(|_| "OAUTH_METADATA_INVALID")?;
-        if authorization.scheme() != "https"
+        // Starling's own entrance on this computer is plain http; every other address needs https.
+        let own = url::Url::parse(&broker.base)
+            .is_ok_and(|base| base.origin() == authorization.origin());
+        if !(authorization.scheme() == "https" || own)
             || authorization.path() != "/oauth/authorize"
             || !authorization.username().is_empty()
             || authorization.password().is_some()

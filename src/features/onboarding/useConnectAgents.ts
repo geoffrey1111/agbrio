@@ -60,12 +60,11 @@ export function useConnectAgents({api,agents,active,read,accept}:{api:FirstRunAp
    }
    running('CLAUDE_CODE',t('正在登录 Starling，不用你操作…'));
    const before=await api.mcpStatus?.();
-   if(before?.phase!=='AUTHORIZED'){
-    if(!snapshot.hasGrant){await api.grant();const next=await read();if(!next.hasGrant)throw Error('SETUP_NOT_READY');}
-    if(!api.setupMcp)throw Error('CLAUDE_MCP_MANUAL');
-    if(before?.phase!=='AUTHORIZING'){const started=await api.setupMcp();setEndpoint(started.endpoint);}
-    await followLogin();
-   }
+   // A sign-in from earlier may have run out since; the setup asks Claude itself and repeats nothing that still works.
+   if(!snapshot.hasGrant){await api.grant();const next=await read();if(!next.hasGrant)throw Error('SETUP_NOT_READY');}
+   if(!api.setupMcp)throw Error('CLAUDE_MCP_MANUAL');
+   if(before?.phase!=='AUTHORIZING'){const started=await api.setupMcp();setEndpoint(started.endpoint);}
+   await followLogin();
    setRequests([]);return put('CLAUDE_CODE',{state:'DONE',note:t('插件和登录都好了，新开的对话会自动带上')});
   }catch(reason){return put('CLAUDE_CODE',claudeFailure(String(reason)));}
  }
@@ -85,9 +84,9 @@ export function useConnectAgents({api,agents,active,read,accept}:{api:FirstRunAp
    return put('ANTIGRAVITY',{state:'DONE',note:t('可以派活，不用打开它的窗口')});
   }catch{return put('ANTIGRAVITY',{state:'FAILED',note:t('暂时读不到它的状态，请再试一次。')});}
  }
- /** True when every chosen app is connected. Apps that already are stay as they are. */
- async function run():Promise<boolean>{
-  const todo=agents.filter(agent=>links[agent]?.state!=='DONE');
+ /** True when every chosen app is connected. Apps that already are stay as they are, unless the owner asks again. */
+ async function run(again=false):Promise<boolean>{
+  const todo=agents.filter(agent=>again||links[agent]?.state!=='DONE');
   for(const agent of todo)running(agent,t('正在检查…'));
   try{
    const [snapshot,found]=await Promise.all([read(),todo.includes('CODEX')?api.setup?.scan().catch(()=>[])??[]:[]]);

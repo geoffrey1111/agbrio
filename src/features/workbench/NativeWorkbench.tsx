@@ -1,4 +1,5 @@
 import {AutomationEntry} from './AutomationEntry';
+import {GrantExpiryNotice} from './GrantExpiryNotice';
 import {SettingsIndexGroup,SettingsFold,SettingsJumpNav,useSettingsIndex,type SettingsGroup} from "./SettingsIndex";
 import {HostPiAvailability,usePiAvailable} from './HostPiAvailability';
 import {ManagementZones} from "./ManagementZones";
@@ -192,6 +193,7 @@ function NativeWorkbenchBody(props:UnifiedWorkbenchProps) {
     {(surface==="NOTIFICATIONS"||surface==="BOARD")&&!watchChat&&<div className="wb-tabs" role="group" aria-label={uiText("工作台内容")}>{([["NOTIFICATIONS",uiText("待办")],["BOARD",uiText("看板")]] as const).map(([id,label])=><button key={id} type="button" aria-pressed={surface===id} onClick={()=>navigate(id)}>{label}{id==="NOTIFICATIONS"&&todoCount>0&&<b>{todoCount>99?"99+":todoCount}</b>}</button>)}</div>}
     {inSettings&&!settingsSplit&&<SettingsJumpNav groups={settingsGroups} current={settingsCurrent} jump={jumpSettings} compact/>}
     {!online&&<p className="r2-offline" role="status">{uiText("连接中断 · 等待恢复")}</p>}
+    {props.grantApi&&<GrantExpiryNotice api={props.grantApi} onReconnect={()=>jumpTo("CONNECTIONS")}/>}
     <div className={`r2-stage${inReader?" r2-split":""}`}>
       {/* The sidebar already lists every Bridge; the reader uses the full width. */}
       <section ref={content} className="v3-workbench-main r2-content">

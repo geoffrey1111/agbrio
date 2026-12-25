@@ -59,7 +59,11 @@ fn validate_with_budget(profile:&Path,max_directories:usize,budget:Duration)->Re
    let result=std::process::Command::new("cmd.exe").args(["/d","/c","mklink","/J"]).arg(&link).arg(&outside).creation_flags(0x08000000).output().unwrap();assert!(result.status.success());
   }
   #[cfg(unix)]std::os::unix::fs::symlink(&outside,&link).unwrap();
-  assert_eq!(validate(&profile),Err("QUOTA_PROFILE_UNSAFE"));
+  let result=validate(&profile);
+  // Take the link away again: a link left in .build-tmp stops the release script from cleaning it.
+  #[cfg(windows)]fs::remove_dir(&link).unwrap();
+  #[cfg(unix)]fs::remove_file(&link).unwrap();
+  assert_eq!(result,Err("QUOTA_PROFILE_UNSAFE"));
  }
  #[test]fn a_scan_deadline_never_admits_a_profile_without_finishing_its_check(){
   let profile=fixture();fs::create_dir(profile.join(".gemini")).unwrap();

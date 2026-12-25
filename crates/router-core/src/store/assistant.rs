@@ -292,6 +292,25 @@ impl RouterStore {
   if input.expires_at<=now()||input.expires_at>now()+90*86_400_000{return Err("ASSISTANT_GRANT_INVALID".into());}
   self.with_connection(|c|{let gid=id();c.execute("INSERT INTO assistant_grants(id,workstream_id,source_role,binding_revision,label,brief_json,created_at,expires_at,revoked_at,scope,approval_mode) VALUES(?1,NULL,'BOTH',0,?2,'[]',?3,?4,NULL,'INSTANCE','CONVERSATION_REVIEW')",params![gid,input.label,now(),input.expires_at]).map_err(db_error)?;grant(c,&gid)})
  }
+ /// The owner keeps a connection for longer. Apps already signed in with it stay signed in.
+ /// Never shortens, and never brings back a grant that was revoked or has run out.
+ pub fn renew_assistant_instance(&self,gid:&str,expires_at:i64)->Result<AssistantGrant,String>{
+  if expires_at<=now()||expires_at>now()+90*86_400_000{return Err("ASSISTANT_GRANT_INVALID".into());}
+  self.with_connection(|c|{
+   let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db_error)?;let g=active(&tx,gid)?;
+   if g.scope!="INSTANCE"||g.approval_mode!="CONVERSATION_REVIEW"{return Err("ASSISTANT_GRANT_RENEW_UNSUPPORTED".into());}
+   if expires_at<=g.expires_at{return Ok(g);}
+   tx.execute("UPDATE assistant_grants SET expires_at=?2 WHERE id=?1",params![gid,expires_at]).map_err(db_error)?;
+   tx.execute("UPDATE assistant_oauth_refresh SET expires_at=?2 WHERE grant_id=?1 AND revoked_at IS NULL AND expires_at>?3",params![gid,expires_at,now()]).map_err(db_error)?;
+   // An app without refresh holds one token for the whole grant; hourly tokens stay hourly.
+   tx.execute("UPDATE assistant_access SET expires_at=?2 WHERE grant_id=?1 AND expires_at=?3 AND token_hash NOT IN(SELECT access_hash FROM assistant_oauth_refresh)",params![gid,expires_at,g.expires_at]).map_err(db_error)?;
+   let renewed=grant(&tx,gid)?;tx.commit().map_err(db_error)?;Ok(renewed)
+  })
+ }
+ /// Grants some app is signed in with, or was until the grant ran out.
+ pub fn assistant_grants_in_use(&self)->Result<Vec<String>,String>{self.with_connection(|c|{
+  let rows=c.prepare("SELECT grant_id FROM assistant_oauth_refresh WHERE used_at IS NULL AND revoked_at IS NULL UNION SELECT grant_id FROM assistant_access WHERE token_hash NOT IN(SELECT access_hash FROM assistant_oauth_refresh) AND expires_at>?1").map_err(db_error)?.query_map([now()-7*86_400_000],|r|r.get::<_,String>(0)).map_err(db_error)?.collect::<Result<Vec<_>,_>>().map_err(db_error)?;Ok(rows)
+ })}
 }
 
 #[cfg(test)]

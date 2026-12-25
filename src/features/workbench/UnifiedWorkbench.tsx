@@ -16,6 +16,8 @@ export interface UnifiedWorkbenchProps {
   notificationDetail?:boolean;
   devicePanel?:ReactNode;
   assistantPanel?:ReactNode;
+  /** Reads and renews the connections other apps use, for the reminder above every page. */
+  grantApi?:import("./AssistantSettings").AssistantSettingsApi;
   claudeManagerWakePanel?:ReactNode;
   /** Claude Code's own connection, apart from web and other clients. */
   claudePanel?:ReactNode;

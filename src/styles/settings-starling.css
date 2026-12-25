@@ -99,3 +99,12 @@ html .r2-router .r2-settings .agent-request{display:flex;flex-wrap:wrap;align-it
 html .r2-router .r2-settings .settings-fold-body details.agent-page-more{border-top:1px solid var(--v7-line)}
 .settings-fold-body .harness .harness-targets>button,.settings-fold-body .harness>button{justify-self:start}
 @media(min-width:761px) and (max-width:1023px){html .r2-router .r2-settings.settings-index{padding-inline:24px}}
+
+/* a connection about to run out, above every page */
+.grant-notice{display:flex;align-items:center;gap:10px;flex:none;padding:8px 12px 8px 26px;background:var(--v7-accent-soft);color:var(--v7-accent-ink);font-size:var(--v7-fs-2);line-height:1.5}
+.grant-notice>svg{flex:none}
+.grant-notice p{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
+html .r2-router .grant-notice .r2-action{flex:none;min-height:36px;padding:0 14px;border-radius:var(--v7-r-ctl);background:var(--v7-ink);color:var(--v7-surface);font-size:var(--v7-fs-2)}
+html .r2-router .grant-notice .r2-icon{flex:none;width:36px;min-width:36px;min-height:36px;padding:0;background:none;color:inherit}
+.r2-assistant-grant small[data-soon]{color:var(--v7-accent-ink)}
+@media(max-width:760px){.grant-notice{flex-wrap:wrap;padding:10px 8px 10px 16px}.grant-notice p{flex:1 1 calc(100% - 90px)}.grant-notice .r2-action{order:3;margin-left:28px}html .r2-router .grant-notice :is(.r2-action,.r2-icon){min-height:44px}}

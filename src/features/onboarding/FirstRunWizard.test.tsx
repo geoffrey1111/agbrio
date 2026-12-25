@@ -69,6 +69,12 @@ it('offers Pi in plain sight, without opening the list of other agents',async()=
  fireEvent.click(within(screen.getByRole('region',{name:'还没装，可以直接下载'})).getByRole('button',{name:'下载'}));await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'确认安装'}));});
  expect(pc.setup.install.mock.calls).toEqual([['PI']]);expect(screen.getByRole('checkbox',{name:/Pi.*能接子任务/})).toBeChecked();expect(screen.queryByRole('region',{name:'还没装，可以直接下载'})).toBeNull();
 });
+it('recognises the Antigravity window app and adds the command line that is missing',async()=>{
+ const f=setupFixture(),pc=computer();Object.assign(pc.apps.find(row=>row.id==='ANTIGRAVITY')!,{windowOnly:true,source:'WINGET'});f.api.setup=pc.setup;render(<FirstRunWizard api={f.api} initial={f.state} storage={storage()} onExit={vi.fn()}/>);
+ await clickPrimary();const almost=within(screen.getByRole('region',{name:'差一步就能用'}));expect(almost.getByText(/桌面版已经装了/)).toBeVisible();expect(screen.queryByRole('region',{name:'还没装，可以直接下载'})).toBeNull();
+ fireEvent.click(almost.getByRole('button',{name:'装命令行版'}));expect(pc.setup.install).not.toHaveBeenCalled();await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'确认安装'}));});
+ expect(pc.setup.install.mock.calls).toEqual([['ANTIGRAVITY']]);expect(screen.getByRole('checkbox',{name:/Antigravity/})).toBeChecked();expect(screen.queryByRole('region',{name:'差一步就能用'})).toBeNull();
+});
 it('offers the official site when a download fails and never retries by itself',async()=>{
  const f=setupFixture(),pc=computer(['CODEX']);pc.setup.install.mockRejectedValue(Error('AGENT_SETUP_INSTALL_FAILED:EACCES'));f.api.setup=pc.setup;render(<FirstRunWizard api={f.api} storage={storage()} onExit={vi.fn()}/>);
  await clickPrimary();fireEvent.click(screen.getByRole('button',{name:'添加别的 Agent'}));fireEvent.click(screen.getAllByRole('button',{name:'下载'})[0]);await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'确认安装'}));});
@@ -81,9 +87,9 @@ it('one press connects every chosen app without a phone address, a code or a con
  for(const never of [f.api.openAuthorization,f.api.pairCode,f.api.connect,f.api.copyText])expect(never).not.toHaveBeenCalled();
  await clickPrimary();expect(screen.getByRole('heading',{name:'所有 Agent 守同一套规范'})).toBeVisible();
 });
-it('repairs the independently missing plugin even when the sign-in was already completed',async()=>{
+it('repairs the independently missing plugin and checks an earlier sign-in again',async()=>{
  const f=claudeFixture();f.allow();f.state.hasGrant=true;render(<FirstRunWizard api={f.api} initial={f.state} preference={at(['CLAUDE_CODE'],'CONNECT')} storage={storage()} onExit={vi.fn()}/>);
- await clickPrimary();await waitFor(()=>expect(primary()).toHaveTextContent('继续'));expect(f.api.installClaude).toHaveBeenCalledOnce();expect(f.api.setupMcp).not.toHaveBeenCalled();expect(f.api.grant).not.toHaveBeenCalled();
+ await clickPrimary();await waitFor(()=>expect(primary()).toHaveTextContent('继续'));expect(f.api.installClaude).toHaveBeenCalledOnce();expect(f.api.setupMcp).toHaveBeenCalledOnce();expect(f.api.grant).not.toHaveBeenCalled();
 });
 it('opens the exact consent page once when Starling could not finish the sign-in alone',async()=>{
  const f=claudeFixture(false);render(<FirstRunWizard api={f.api} initial={f.state} preference={at(['CLAUDE_CODE'],'CONNECT')} storage={storage()} onExit={vi.fn()}/>);await clickPrimary();

@@ -5,7 +5,7 @@ import {ACP_AGENTS,addedLabel} from '../workbench/acpAgents';
 import {agentRules,readHarness,type AgentRules} from './starterHarness';
 
 /** What is on this computer. Only installation and sign-in are read, never an account or a conversation. */
-export type FoundAgent={id:string;installed:boolean;version:string|null;signedIn:boolean|null;installing:boolean;source:'NPM'|'WINGET'|'PAGE'|'ADDED';package:string|null;page:string;/** Only for an app the owner added. */command?:string};
+export type FoundAgent={id:string;installed:boolean;version:string|null;signedIn:boolean|null;installing:boolean;source:'NPM'|'WINGET'|'PAGE'|'ADDED';package:string|null;page:string;/** Its window app is here, but not the command line Starling hands work to. */windowOnly?:boolean;/** Only for an app the owner added. */command?:string};
 export const isOwn=(row:FoundAgent)=>row.source==='ADDED';
 export type RulesState='CURRENT'|'OUTDATED'|'EDITED'|'MISSING'|'UNSUPPORTED';
 /** `state` is one of RulesState, or the reason the file could not be read or written. */

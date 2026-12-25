@@ -296,6 +296,7 @@ pub(crate) async fn start_with_web_auth(core:RouterCore,config:MobileHttpConfig,
         .route("/v1/mobile/assistant/settings",get(assistant_settings_view).post(assistant_connect_instance))
         .route("/v1/mobile/assistant/grants",get(assistant_http::grants))
         .route("/v1/mobile/assistant/grants/{gid}/revoke",post(assistant_http::revoke))
+        .route("/v1/mobile/assistant/grants/{gid}/renew",post(assistant_http::renew))
         .route("/v1/mobile/auth/session",get(web_auth_session))
         .route("/v1/mobile/auth/pair",post(web_auth_pair).layer(axum::extract::DefaultBodyLimit::max(1024)))
         .route("/v1/mobile/auth/logout",post(web_auth_logout))

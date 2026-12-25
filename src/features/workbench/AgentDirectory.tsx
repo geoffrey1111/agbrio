@@ -28,7 +28,7 @@ export function AgentDirectory({active,panels,setup,access,children}:{active:boo
  return <div className="agent-directory">
   {panels.length+others.length>0&&<section aria-labelledby="agents-work"><header><div><h3 id="agents-work">{t(setup?'能派活的 Agent':'Agent 连接')}</h3>{setup&&<p>{t('Starling 可以把任务交给它们，也能收到它们的结果。')}</p>}</div>{setup&&<button type="button" className="agent-rescan" onClick={()=>void rescan()}><RefreshCw size={15} aria-hidden/>{t('重新查找')}</button>}</header>
    <div className="settings-folds">{panels.map(item=>{const row=of(item.id),absent=row?.installed===false&&item.tone!=='ok',signedOut=row?.installed&&row.signedIn===false;
-    return <SettingsFold key={item.id} id={item.anchor} icon={<AgentMark id={item.id}/>} label={nameOf(item.id)} detail={version(row)} status={absent?t('未安装'):signedOut?t('还没登录'):item.status??(row?.installed?t('已安装'):undefined)} tone={absent?'muted':signedOut?'need':item.tone??(row?.installed?'ok':'muted')} attention={item.attention}>
+    return <SettingsFold key={item.id} id={item.anchor} icon={<AgentMark id={item.id}/>} label={nameOf(item.id)} detail={version(row)} status={absent?t(row?.windowOnly?'差命令行版':'未安装'):signedOut?t('还没登录'):item.status??(row?.installed?t('已安装'):undefined)} tone={absent?(row?.windowOnly?'need':'muted'):signedOut?'need':item.tone??(row?.installed?'ok':'muted')} attention={item.attention}>
      {absent&&setup&&<div className="agent-offers"><AgentOffers api={setup} found={apps.length?found!:[]} rows={[row!]} onFound={accept}/></div>}
      {absent&&setup?<AgentMore>{item.panel}</AgentMore>:item.panel}{row?.installed&&setup&&app(row)}
     </SettingsFold>;})}

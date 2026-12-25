@@ -279,6 +279,11 @@ pub(crate) fn executable() -> Result<PathBuf, String> {
             }
         }
     }
+    // Where Windows' own installer puts a command, even before a new PATH reaches this process.
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        paths.push(PathBuf::from(local).join("Microsoft/WinGet/Links").into());
+    }
     for paths in paths {
         for p in std::env::split_paths(&paths) {
             let candidate = p.join(if cfg!(windows) { "agy.exe" } else { "agy" });

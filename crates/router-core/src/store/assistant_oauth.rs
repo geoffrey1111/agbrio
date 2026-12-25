@@ -89,6 +89,25 @@ impl RouterStore{
   s.with_connection(|c|{c.execute("UPDATE assistant_oauth_refresh SET expires_at=?1",[now()-1]).map_err(db_error)?;Ok(())}).unwrap();
   assert!(s.refresh_assistant_oauth_tokens(&first.refresh_token,"client",RESOURCE,None).is_err());
  }
+ #[test]fn renewing_keeps_signed_in_apps_and_never_revives_or_shortens(){
+  let(_d,s,gid)=fixture();let old=s.assistant_grant(&gid).unwrap().expires_at;let later=now()+30*86_400_000;
+  assert!(s.assistant_grants_in_use().unwrap().is_empty());
+  let first=s.issue_assistant_oauth_tokens(&gid,"claude",RESOURCE).unwrap();let whole=s.issue_assistant_access(&gid,RESOURCE,old).unwrap();
+  let second=s.refresh_assistant_oauth_tokens(&first.refresh_token,"claude",RESOURCE,None).unwrap();
+  assert_eq!(s.assistant_grants_in_use().unwrap(),[gid.clone()]);
+  assert_eq!(s.renew_assistant_instance(&gid,later).unwrap().expires_at,later);
+  let lease=|table:&str,token:&str|s.with_connection(|c|c.query_row(&format!("SELECT expires_at FROM {table} WHERE token_hash=?1"),[hash(token)],|r|r.get::<_,i64>(0)).map_err(db_error)).unwrap();
+  assert_eq!(lease("assistant_oauth_refresh",&second.refresh_token),later);assert_eq!(lease("assistant_access",&whole),later);
+  assert!(lease("assistant_access",&second.access_token)<=old);
+  let third=s.refresh_assistant_oauth_tokens(&second.refresh_token,"claude",RESOURCE,None).unwrap();assert_eq!(lease("assistant_oauth_refresh",&third.refresh_token),later);
+  // The used token is still recognised as a replay.
+  assert_eq!(s.refresh_assistant_oauth_tokens(&first.refresh_token,"claude",RESOURCE,None).err().unwrap(),"ASSISTANT_OAUTH_REFRESH_REPLAY");
+  assert_eq!(s.renew_assistant_instance(&gid,now()+86_400_000).unwrap().expires_at,later);
+  assert!(s.renew_assistant_instance(&gid,now()+91*86_400_000).is_err());
+  s.revoke_assistant_grant(&gid).unwrap();assert_eq!(s.renew_assistant_instance(&gid,later+1000).unwrap_err(),"ASSISTANT_GRANT_REVOKED_OR_EXPIRED");
+  let(_d,s,gid)=fixture();s.with_connection(|c|{c.execute("UPDATE assistant_grants SET expires_at=?1",[now()-1]).map_err(db_error)?;Ok(())}).unwrap();
+  assert_eq!(s.renew_assistant_instance(&gid,later).unwrap_err(),"ASSISTANT_GRANT_REVOKED_OR_EXPIRED");
+ }
  #[test]fn concurrent_refresh_can_succeed_only_once(){
   let(_d,s,gid)=fixture();let first=s.issue_assistant_oauth_tokens(&gid,"client",RESOURCE).unwrap();let s=std::sync::Arc::new(s);let barrier=std::sync::Arc::new(std::sync::Barrier::new(2));
   let jobs:Vec<_>=(0..2).map(|_|{let s=s.clone();let b=barrier.clone();let token=first.refresh_token.clone();std::thread::spawn(move||{b.wait();s.refresh_assistant_oauth_tokens(&token,"client",RESOURCE,None).is_ok()})}).collect();

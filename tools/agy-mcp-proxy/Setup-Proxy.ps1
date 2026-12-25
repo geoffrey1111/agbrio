@@ -71,14 +71,15 @@ if($Phase -eq 'Activate'){
  $native=Join-Path $env:USERPROFILE '.gemini/config/mcp_config.json'
  $original=[IO.File]::ReadAllBytes($native);$before=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($original))
  $config=[Text.Encoding]::UTF8.GetString($original)|ConvertFrom-Json -AsHashtable
- # The entry was called agbrio before 0.1.35-rc.285; an existing one keeps its name.
+ # The entry was called agbrio before 0.1.35-rc.285; activation gives an existing one the current name.
  $entry=@('starling','agbrio')|Where-Object {$config.mcpServers.$_}|Select-Object -First 1
  if(!$entry -or $config.mcpServers.$entry.disabled -eq $true){throw 'Native Starling MCP entry is absent or explicitly disabled'}
  $stamp=[datetime]::Now.ToString('yyyyMMdd-HHmmss-ffff')
  # Backup remains protected on D; no token store is read or copied.
  $backup=Join-Path $root ("native-config-before-$stamp.json")
  [IO.File]::WriteAllBytes($backup,$original)
- $config.mcpServers.$entry=@{command=$installed;args=@('stdio');env=@{};disabled=$false}
+ if($config.mcpServers.agbrio){[void]$config.mcpServers.Remove('agbrio')}
+ $config.mcpServers.starling=@{command=$installed;args=@('stdio');env=@{};disabled=$false}
  $manifest=@{enabled=$true;executable=$installed;sha256=$ExpectedSha256.ToLowerInvariant();upstream=$Upstream;activatedAt=[datetime]::UtcNow.ToString('o');automaticWriteRetry=$false}
  $manifest|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $root 'bridge.json') -Encoding utf8
  if((Get-FileHash -LiteralPath $native).Hash -ine $before){throw 'Native config changed during activation; preserve both versions'}

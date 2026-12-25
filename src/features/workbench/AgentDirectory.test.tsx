@@ -24,6 +24,10 @@ it('lists every installed app once, by what it can do, and offers the rest',asyn
  fireEvent(screen.getByText('OpenCode').closest('details')!,new Event('toggle'));
  await waitFor(()=>expect(screen.getByRole('button',{name:'复制连接提示词'})).toBeEnabled());
 });
+it('says what is missing when only the Antigravity window app is installed',async()=>{
+ render(<AgentDirectory active setup={setup([{...app('ANTIGRAVITY',false),windowOnly:true},app('NODE',true)])} panels={[{id:'ANTIGRAVITY',anchor:'c',panel:<p>agy panel</p>}]}/>);
+ expect(await screen.findByText('差命令行版')).toBeVisible();expect(screen.queryByText('未安装')).toBeNull();
+});
 it('opens a long catalog with the first few apps and shows the rest on request',async()=>{
  render(<AgentDirectory active setup={setup(ACP_AGENTS.map(agent=>app(agent.id,false)))} panels={[]}/>);
  expect(await screen.findByText('OpenCode')).toBeVisible();expect(screen.queryByText('Kimchi')).toBeNull();

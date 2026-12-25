@@ -3077,5 +3077,20 @@
   "没有移除成功，请再试一次。": "This was not removed. Try again.",
   "找不到程序": "Program not found",
   "名字": "Name",
-  "确认移除": "Remove"
+  "确认移除": "Remove",
+  "没有续上，请再点一次。": "Not renewed. Please press again.",
+  "“{0}”的授权已到期，用它连接的应用连不上 Starling 了。": "The connection “{0}” has expired. Apps that use it can no longer reach Starling.",
+  "“{0}”的授权还剩 {1} 天，到期后用它连接的应用会断开。": "The connection “{0}” expires in {1} days. Apps that use it will then disconnect.",
+  "去重新连接": "Reconnect",
+  "正在续期…": "Renewing…",
+  "续期 30 天": "Renew for 30 days",
+  "今天不再提醒": "Not again today",
+  "还剩 {0} 天": "{0} days left",
+  "给 {0} 续期 30 天": "Renew {0} for 30 days",
+  "已续期，已登录的应用不用重新登录": "Renewed. Apps already signed in stay signed in.",
+  "可以给它派活，也能收到它的结果。如果 Claude 提示要登录 Starling，点重新连接。": "You can give it work and receive its results. If Claude asks to sign in to Starling, press Reconnect.",
+  "桌面版已经装了。Starling 靠它的命令行版派活，再装一个就能用。之后和它的对话在 Starling 里进行，不会出现在桌面版里。": "The desktop app is installed. Starling works with its command-line version; add that and it is ready. You then talk to it in Starling, and those conversations do not appear in the desktop app.",
+  "装命令行版": "Add command line",
+  "差一步就能用": "One step away",
+  "差命令行版": "Command line missing"
 }
