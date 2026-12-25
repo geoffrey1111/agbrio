@@ -8,13 +8,13 @@
 
 Claude Code、Codex、Antigravity、Pi は今までどおり使えます。話しかけるのは 1 つだけ。そのエージェントが Starling を通して他のエージェントに仕事を渡し、結果を確かめ、あなたの判断が必要なことだけを持ち帰ります。
 
-**[Windows 版をダウンロード](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[ブラウザで試す](https://starling-agents.pages.dev)** &nbsp;·&nbsp; [Mac ベータ](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
+**[Windows 版をダウンロード](https://github.com/geoffrey1111/starling-agents/releases/latest)** &nbsp;·&nbsp; **[ブラウザで試す](https://starling.geoffreygroup.cc)** &nbsp;·&nbsp; [Mac ベータ](https://github.com/geoffrey1111/starling-agents/releases/tag/macos-beta-2026-12-24-rc289)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · **日本語** · [한국어](README.ko.md)
 
 </div>
 
-<a href="https://starling-agents.pages.dev"><img src="docs/assets/starling/en/hero.png" width="100%" alt="管理役のいるエリア" /></a>
+<a href="https://starling.geoffreygroup.cc"><img src="docs/assets/starling/en/hero.png" width="100%" alt="管理役のいるエリア" /></a>
 
 <div align="center"><sub>実際の画面、デモ用のデータ。</sub></div>
 
